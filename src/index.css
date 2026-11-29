@@ -45,12 +45,12 @@
     line-height: 2;
   }
 
-  /* Smooth, Tactile Compositor-Only Button Animations Across the Entire App */
+  /* Smooth, Tactile Compositor-Only Button Press Bounce Across the Entire App */
   button:not(:disabled),
   a.btn-tactile {
     cursor: pointer;
     transition:
-      transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 175ms cubic-bezier(0.34, 1.56, 0.64, 1),
       box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
       background-color 160ms ease,
       border-color 160ms ease,
@@ -62,7 +62,9 @@
 
   button:not(:disabled):active,
   a.btn-tactile:active {
-    transform: scale(0.965);
+    transform: scale(0.948);
+    transition-duration: 90ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
   }
 
   @media (hover: hover) {
@@ -73,7 +75,8 @@
 
     button:not(:disabled):active,
     a.btn-tactile:active {
-      transform: scale(0.965) translateY(0);
+      transform: scale(0.948) translateY(0);
+      transition-duration: 90ms;
     }
   }
 
@@ -85,6 +88,61 @@
     outline: 2px solid #facc15;
     outline-offset: 2px;
   }
+}
+
+/* Tactile Touch Ripple Glow Overlay (Non-Clipping Host) */
+.hsp-ripple-host {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.hsp-ripple-dot {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  margin-top: -11px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(254, 240, 138, 0.52) 0%,
+    rgba(250, 204, 21, 0.24) 45%,
+    rgba(255, 255, 255, 0) 75%
+  );
+  transform: scale(0);
+  opacity: 0.9;
+  pointer-events: none;
+  animation: hspRippleGlow 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes hspRippleGlow {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(7.5);
+    opacity: 0;
+  }
+}
+
+@keyframes hspToastEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.toast-enter {
+  animation: hspToastEnter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Subtle Shimmer Sweep for Flagship Primary CTAs */
@@ -161,7 +219,9 @@
   a.btn-tactile,
   .btn-shimmer::after,
   .btn-call-pulse,
-  .view-enter {
+  .view-enter,
+  .toast-enter,
+  .hsp-ripple-dot {
     animation: none !important;
     transition: none !important;
     transform: none !important;

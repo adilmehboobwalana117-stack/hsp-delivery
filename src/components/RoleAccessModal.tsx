@@ -454,17 +454,17 @@ export function RoleAccessModal({
           </form>
         )}
 
-        {/* Discreet App Owner Access Strip (No Owner Emails Shown) */}
+        {/* Discreet HSP Admin Office Access Strip (No Admin Emails Shown) */}
         <div className="pt-4 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-zinc-400">
             <ShieldCheck className="w-4 h-4 text-yellow-400 shrink-0" />
             <span>
               {isOwnerUser ? (
                 <span className="text-emerald-300 font-semibold">
-                  App Owner authorized — ready to enter executive dashboard.
+                  HSP Admin Office authorized — ready to enter executive dashboard.
                 </span>
               ) : (
-                <span>App Owner account requires authorized Google sign-in.</span>
+                <span>HSP Admin Office Login requires authorized Google sign-in.</span>
               )}
             </span>
           </div>
@@ -475,7 +475,7 @@ export function RoleAccessModal({
               onClick={() => onSelectRole({ role: 'admin' })}
               className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all whitespace-nowrap"
             >
-              Enter App Owner Mode
+              Enter HSP Admin Office
             </button>
           ) : (
             <button
@@ -483,7 +483,7 @@ export function RoleAccessModal({
               onClick={() => onRequestGoogleSignIn()}
               className="px-4 py-2 rounded-xl bg-zinc-900 border border-amber-500/40 text-amber-300 text-xs font-bold hover:bg-amber-500/15 transition-colors whitespace-nowrap"
             >
-              App Owner Sign In
+              HSP Admin Office Login
             </button>
           )}
         </div>

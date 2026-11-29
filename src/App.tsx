@@ -166,7 +166,7 @@ const ROLE_LABELS: Record<UserRoleMode, string> = {
   rider: 'Rider',
   business: 'Business Owner',
   staff: 'Staff / Manager',
-  admin: 'App Owner',
+  admin: 'HSP Admin Office',
 };
 
 const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string) || '';
@@ -356,6 +356,48 @@ export default function App() {
     if (params.get('note') === '1') {
       setSupportOpen(true);
     }
+  }, []);
+
+  // Global Tactile Button Touch Ripple Glow (Non-Clipping, Compositor-Only)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const handlePointerDown = (ev: PointerEvent) => {
+      if (reducedMotionQuery?.matches) return;
+      const target = ev.target as HTMLElement | null;
+      const btn = target?.closest('button, a.btn-tactile') as HTMLElement | null;
+      if (!btn || (btn as HTMLButtonElement).disabled || btn.getAttribute('aria-disabled') === 'true') {
+        return;
+      }
+      const computedPos = window.getComputedStyle(btn).position;
+      if (computedPos === 'static') {
+        btn.style.position = 'relative';
+      }
+      const rect = btn.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const host = document.createElement('span');
+      host.className = 'hsp-ripple-host';
+      host.setAttribute('aria-hidden', 'true');
+
+      const dot = document.createElement('span');
+      dot.className = 'hsp-ripple-dot';
+      const x = ev.clientX ? ev.clientX - rect.left : rect.width / 2;
+      const y = ev.clientY ? ev.clientY - rect.top : rect.height / 2;
+      dot.style.left = `${x}px`;
+      dot.style.top = `${y}px`;
+
+      host.appendChild(dot);
+      btn.appendChild(host);
+      window.setTimeout(() => {
+        host.remove();
+      }, 450);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown, { passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+    };
   }, []);
 
   // Push Notifications & Toast
@@ -2212,17 +2254,19 @@ export default function App() {
     pushNotification('Review Published', 'Your store review is now live.', 'status');
   };
 
-  // Merchant: Add Business / Store (Requires App Owner Approval & Login ID unless App Owner)
+  // Merchant: Add Business / Store (Requires HSP Admin Office Approval & Login ID unless HSP Admin Office)
   const handleAddRestaurant = async (
     rest: Omit<Restaurant, 'id' | 'ownerId' | 'rating' | 'reviewCount' | 'isOpen'>
   ) => {
     const id = `rest-${Date.now()}`;
     const approvalStatus: BusinessApprovalStatus = isOwner ? 'approved' : 'pending';
     const autoLoginId = isOwner ? `BIZ-${107 + restaurants.length}` : undefined;
+    const cleanBusinessType = (rest.businessType || 'Restaurant').trim().slice(0, 60) || 'Restaurant';
     const created = stripUndefined<Restaurant>({
       ...rest,
+      businessType: cleanBusinessType,
       name: (rest.name || 'New Store').trim().slice(0, 120),
-      cuisine: (rest.cuisine || 'General').trim().slice(0, 80),
+      cuisine: (rest.cuisine || cleanBusinessType || 'General').trim().slice(0, 80),
       city: (rest.city || 'Hasilpur').trim().slice(0, 60),
       address: (rest.address || 'Hasilpur').trim().slice(0, 240),
       ownerEmail: rest.ownerEmail?.trim().toLowerCase().slice(0, 160),
@@ -2250,6 +2294,18 @@ export default function App() {
       }
     }
 
+    // Auto-add custom store category to live categories directory if HSP Admin Office added a new one
+    if (
+      isOwner &&
+      cleanBusinessType.length >= 2 &&
+      !businessCategories.some((c) => c.toLowerCase() === cleanBusinessType.toLowerCase()) &&
+      businessCategories.length < 40
+    ) {
+      void handleUpdateAppSettings({
+        businessCategories: [...businessCategories, cleanBusinessType],
+      });
+    }
+
     if (approvalStatus === 'approved' && autoLoginId) {
       await syncAccessPass(
         {
@@ -2268,14 +2324,14 @@ export default function App() {
       );
     } else {
       pushNotification(
-        'Submitted · Pending App Owner Approval',
-        `${created.name} is saved and awaiting App Owner approval & Business Login ID.`,
+        'Submitted · Pending HSP Admin Office Approval',
+        `${created.name} is saved and awaiting HSP Admin Office approval & Business Login ID.`,
         'status'
       );
     }
   };
 
-  // App Owner / Permitted Staff: Approve or Reject Business Registration
+  // HSP Admin Office / Permitted Staff: Approve or Reject Business Registration
   const handleUpdateBusinessApproval = async (
     restaurantId: string,
     status: 'approved' | 'rejected',
@@ -2285,8 +2341,8 @@ export default function App() {
       isOwner || Boolean(sessionGrant.staffMember?.permissions.canApproveBusinesses);
     if (!canApprove) {
       pushNotification(
-        'App Owner Permission Required',
-        'Please sign in as App Owner or a permitted Manager to approve businesses.',
+        'HSP Admin Office Permission Required',
+        'Please sign in via HSP Admin Office Login or as a permitted Manager to approve businesses.',
         'status'
       );
       return;
@@ -2384,16 +2440,27 @@ export default function App() {
     );
   };
 
-  // App Owner or Business Owner: Update Business Details / Opening & Delivery Timings
+  // HSP Admin Office or Business Owner: Update Business Details, Category, Cover Photo & Timings
   const handleUpdateBusinessDetails = async (
     restaurantId: string,
     updates: Partial<Restaurant>
   ) => {
     const target = restaurants.find((r) => r.id === restaurantId);
+    const nextBusinessType =
+      updates.businessType !== undefined
+        ? updates.businessType.trim().slice(0, 60) || target?.businessType || 'Restaurant'
+        : undefined;
     const cleaned = stripUndefined({
       ...updates,
+      ...(updates.name !== undefined ? { name: updates.name.trim().slice(0, 120) } : {}),
+      ...(nextBusinessType !== undefined ? { businessType: nextBusinessType } : {}),
+      ...(updates.cuisine !== undefined ? { cuisine: updates.cuisine.trim().slice(0, 80) } : {}),
+      ...(updates.address !== undefined ? { address: updates.address.trim().slice(0, 240) } : {}),
+      ...(updates.coverImage !== undefined
+        ? { coverImage: updates.coverImage.slice(0, 120000) }
+        : {}),
       ...(updates.businessLoginId
-        ? { businessLoginId: updates.businessLoginId.trim().toUpperCase() }
+        ? { businessLoginId: updates.businessLoginId.trim().toUpperCase().slice(0, 32) }
         : {}),
       updatedAt: new Date().toISOString(),
     });
@@ -2402,7 +2469,7 @@ export default function App() {
     );
     const isSeedStore = SEED_RESTAURANTS.some((s) => s.id === restaurantId);
     const isStoreOwnerUser =
-      Boolean(user) &&
+      isVerifiedUser &&
       (target?.ownerId === user?.uid ||
         (Boolean(target?.ownerEmail) &&
           target?.ownerEmail?.toLowerCase() === user?.email?.toLowerCase()));
@@ -2411,6 +2478,9 @@ export default function App() {
       const firestorePayload = isOwner
         ? cleaned
         : stripUndefined({
+            businessType: cleaned.businessType,
+            cuisine: cleaned.cuisine,
+            coverImage: cleaned.coverImage,
             businessOpenTime: cleaned.businessOpenTime,
             businessCloseTime: cleaned.businessCloseTime,
             deliveryOpenTime: cleaned.deliveryOpenTime,
@@ -2443,10 +2513,33 @@ export default function App() {
           nextEmail
         );
       }
+      if (
+        nextBusinessType &&
+        nextBusinessType.length >= 2 &&
+        !businessCategories.some((c) => c.toLowerCase() === nextBusinessType.toLowerCase()) &&
+        businessCategories.length < 40
+      ) {
+        void handleUpdateAppSettings({
+          businessCategories: [...businessCategories, nextBusinessType],
+        });
+      }
     }
+
+    const storeLabel = cleaned.name || target?.name || 'Store';
+    const keysChanged = Object.keys(updates);
+    const photoOnly = keysChanged.length === 1 && keysChanged[0] === 'coverImage';
+    const categoryOnly = keysChanged.length === 1 && keysChanged[0] === 'businessType';
     pushNotification(
-      'Business Details Saved',
-      `${cleaned.name || target?.name || 'Business'} timings & record updated.`,
+      photoOnly
+        ? 'Store Photo Saved'
+        : categoryOnly
+          ? 'Store Category Saved'
+          : 'Business Details Saved',
+      photoOnly
+        ? `${storeLabel} cover photo updated and saved automatically.`
+        : categoryOnly
+          ? `${storeLabel} category updated to "${nextBusinessType}".`
+          : `${storeLabel} profile, timings & details saved.`,
       'status'
     );
   };
@@ -2468,7 +2561,7 @@ export default function App() {
       setSessionGrant({ role: 'customer' });
     }
 
-    const nextSettings = stripUndefined<AppSettings>({
+    const nextSettings = sanitizeAppSettingsForFirestore({
       ...appSettings,
       deletedBusinessIds: nextDeletedIds,
       updatedAt: new Date().toISOString(),
@@ -2554,7 +2647,7 @@ export default function App() {
     );
   };
 
-  // Business Owner / App Owner / Admin Manager: Edit Menu Item Price, Compare-At Offer & Photo
+  // Business Owner / HSP Admin Office / Admin Manager: Edit Menu Item Price, Category, Compare-At Offer & Photo
   const handleUpdateMenuItem = async (itemId: string, updates: Partial<MenuItem>) => {
     const target = menuItems.find((m) => m.id === itemId);
     const parentRest = target ? restaurants.find((r) => r.id === target.restaurantId) : undefined;
@@ -2566,7 +2659,12 @@ export default function App() {
       ...(updates.description !== undefined
         ? { description: updates.description.trim().slice(0, 400) }
         : {}),
-      ...(updates.category !== undefined ? { category: updates.category.trim().slice(0, 60) } : {}),
+      ...(updates.category !== undefined
+        ? { category: (updates.category.trim() || 'General Items').slice(0, 60) }
+        : {}),
+      ...(updates.imageUrl !== undefined
+        ? { imageUrl: updates.imageUrl.slice(0, 120000) }
+        : {}),
       ...(updates.pricePkr !== undefined
         ? { pricePkr: Math.max(1, Math.min(100000, Math.round(updates.pricePkr))) }
         : {}),
@@ -2616,9 +2714,21 @@ export default function App() {
         );
       }
     }
+    const itemName = cleaned.name || target?.name || 'Product';
+    const keysChanged = Object.keys(updates);
+    const photoOnly = keysChanged.length === 1 && keysChanged[0] === 'imageUrl';
+    const stockOnly = keysChanged.length === 1 && keysChanged[0] === 'available';
     pushNotification(
-      'Product Updated',
-      `${cleaned.name || target?.name || 'Product'} price & details saved.`,
+      photoOnly
+        ? 'Product Photo Saved'
+        : stockOnly
+          ? 'Stock Status Updated'
+          : 'Product Saved',
+      photoOnly
+        ? `${itemName} photo compressed (WebP) and saved automatically.`
+        : stockOnly
+          ? `${itemName} marked ${updates.available ? 'In Stock' : 'Out of Stock'}.`
+          : `${itemName} category, price & details saved.`,
       'status'
     );
   };
@@ -3234,9 +3344,108 @@ export default function App() {
     [appSettings]
   );
 
+  // Strict schema-allowlisted sanitizer matching firestore.rules isValidAppSettings
+  const sanitizeAppSettingsForFirestore = (raw: AppSettings): AppSettings => {
+    const rawWa = (raw.whatsappNumber || DEFAULT_APP_SETTINGS.whatsappNumber || '').trim();
+    const safeWhatsapp =
+      rawWa.length >= 7 && rawWa.length <= 30
+        ? rawWa
+        : DEFAULT_APP_SETTINGS.whatsappNumber;
+
+    const rawCategories = Array.isArray(raw.businessCategories)
+      ? raw.businessCategories
+          .map((c) => (typeof c === 'string' ? c.trim().slice(0, 60) : ''))
+          .filter((c) => c.length >= 2)
+      : [];
+    const dedupedCategories: string[] = [];
+    const seenCat = new Set<string>();
+    for (const c of rawCategories) {
+      const key = c.toLowerCase();
+      if (!seenCat.has(key)) {
+        seenCat.add(key);
+        dedupedCategories.push(c);
+      }
+      if (dedupedCategories.length >= 40) break;
+    }
+
+    const safeDeletedIds = Array.isArray(raw.deletedBusinessIds)
+      ? raw.deletedBusinessIds
+          .filter((id): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id))
+          .slice(0, 200)
+      : undefined;
+
+    const clampNum = (v: unknown, min: number, max: number): number | undefined => {
+      if (typeof v !== 'number' || Number.isNaN(v)) return undefined;
+      return Math.max(min, Math.min(max, v));
+    };
+    const clampStr = (v: unknown, max: number): string | undefined =>
+      typeof v === 'string' ? v.slice(0, max) : undefined;
+    const asBool = (v: unknown): boolean | undefined =>
+      typeof v === 'boolean' ? v : undefined;
+
+    return stripUndefined<AppSettings>({
+      whatsappNumber: safeWhatsapp,
+      welcomeTitle: clampStr(raw.welcomeTitle, 120),
+      welcomeSubtitle: clampStr(raw.welcomeSubtitle, 240),
+      deletedBusinessIds: safeDeletedIds,
+      businessCategories: dedupedCategories.length > 0 ? dedupedCategories : undefined,
+      customerBaseKm: clampNum(raw.customerBaseKm, 0.5, 50),
+      customerBaseFeePkr: clampNum(raw.customerBaseFeePkr, 0, 50000),
+      customerExtraPerKmPkr: clampNum(raw.customerExtraPerKmPkr, 0, 10000),
+      riderBaseKm: clampNum(raw.riderBaseKm, 0.5, 50),
+      riderBasePayPkr: clampNum(raw.riderBasePayPkr, 0, 50000),
+      riderExtraPerKmPkr: clampNum(raw.riderExtraPerKmPkr, 0, 10000),
+      customerFreeCancelBeforeAccept: asBool(raw.customerFreeCancelBeforeAccept),
+      customerLateCancelFeePkr: clampNum(raw.customerLateCancelFeePkr, 0, 5000),
+      customerRefundWindowHours: clampNum(raw.customerRefundWindowHours, 1, 168),
+      customerPolicyRules: clampStr(raw.customerPolicyRules, 4000),
+      businessResponseSlaMinutes: clampNum(raw.businessResponseSlaMinutes, 1, 60),
+      businessMaxMonthlyCancellations: clampNum(raw.businessMaxMonthlyCancellations, 1, 50),
+      businessCancelPenaltyPkr: clampNum(raw.businessCancelPenaltyPkr, 0, 10000),
+      businessPolicyRules: clampStr(raw.businessPolicyRules, 4000),
+      playAndroidPackageName: clampStr(raw.playAndroidPackageName, 120),
+      playSha256Fingerprint: clampStr(raw.playSha256Fingerprint, 120),
+      playDeveloperName: clampStr(raw.playDeveloperName, 100),
+      playSupportEmail: clampStr(raw.playSupportEmail, 160),
+      playProductionUrl: clampStr(raw.playProductionUrl, 300),
+      maintenanceMode: asBool(raw.maintenanceMode),
+      maintenanceMessage: clampStr(raw.maintenanceMessage, 400),
+      announcementEnabled: asBool(raw.announcementEnabled),
+      announcementText: clampStr(raw.announcementText, 300),
+      acceptingOrders: asBool(raw.acceptingOrders),
+      whatsappOrdersEnabled: asBool(raw.whatsappOrdersEnabled),
+      businessRegistrationEnabled: asBool(raw.businessRegistrationEnabled),
+      codEnabled: asBool(raw.codEnabled),
+      jazzCashEnabled: asBool(raw.jazzCashEnabled),
+      easyPaisaEnabled: asBool(raw.easyPaisaEnabled),
+      cardEnabled: asBool(raw.cardEnabled),
+      globalMinOrderPkr: clampNum(raw.globalMinOrderPkr, 0, 50000),
+      platformCommissionPercent: clampNum(raw.platformCommissionPercent, 0, 50),
+      legalEntityName: clampStr(raw.legalEntityName, 160),
+      legalJurisdiction: clampStr(raw.legalJurisdiction, 120),
+      legalBusinessAddress: clampStr(raw.legalBusinessAddress, 240),
+      minimumAgeYears: clampNum(raw.minimumAgeYears, 13, 21),
+      termsOfServiceRules: clampStr(raw.termsOfServiceRules, 6000),
+      advertisingEnabled: asBool(raw.advertisingEnabled),
+      adBannerDailyRatePkr: clampNum(raw.adBannerDailyRatePkr, 0, 100000),
+      adTopStoreDailyRatePkr: clampNum(raw.adTopStoreDailyRatePkr, 0, 100000),
+      adProductBoostDailyRatePkr: clampNum(raw.adProductBoostDailyRatePkr, 0, 100000),
+      maxActiveBannerAds: clampNum(raw.maxActiveBannerAds, 1, 12),
+      adPaymentJazzCashName: clampStr(raw.adPaymentJazzCashName, 100),
+      adPaymentJazzCashNumber: clampStr(raw.adPaymentJazzCashNumber, 40),
+      adPaymentEasyPaisaName: clampStr(raw.adPaymentEasyPaisaName, 100),
+      adPaymentEasyPaisaNumber: clampStr(raw.adPaymentEasyPaisaNumber, 40),
+      adPaymentBankName: clampStr(raw.adPaymentBankName, 100),
+      adPaymentBankAccountTitle: clampStr(raw.adPaymentBankAccountTitle, 120),
+      adPaymentBankAccountNumber: clampStr(raw.adPaymentBankAccountNumber, 80),
+      adPaymentInstructions: clampStr(raw.adPaymentInstructions, 500),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
   // App Settings Save (WhatsApp, Welcome Banner, Delivery Rates & Business Categories)
   const handleUpdateAppSettings = async (nextSettings: Partial<AppSettings>) => {
-    const cleaned = stripUndefined<AppSettings>({
+    const cleaned = sanitizeAppSettingsForFirestore({
       ...appSettings,
       ...nextSettings,
       whatsappNumber:
@@ -3251,18 +3460,30 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+
+    const categoriesChanged = Boolean(nextSettings.businessCategories);
+
     if (isOwner) {
       try {
         await setDoc(doc(db, 'appSettings', 'public'), cleaned);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, 'appSettings/public');
+        return;
       }
+      pushNotification(
+        categoriesChanged ? 'Store Categories Saved' : 'App Settings Saved',
+        categoriesChanged
+          ? `Live store categories (${cleaned.businessCategories?.length || 0}) synced automatically to Firebase & all screens.`
+          : 'Live configuration (delivery rates, business categories & support settings) saved to Firebase.',
+        'status'
+      );
+    } else {
+      pushNotification(
+        categoriesChanged ? 'Saved Locally · HSP Admin Office Login Needed' : 'Saved Locally',
+        'Sign in via HSP Admin Office Login to sync store categories permanently to Firebase for all users.',
+        'status'
+      );
     }
-    pushNotification(
-      'App Settings Saved',
-      'Live configuration (delivery rates, business categories & support settings) updated.',
-      'status'
-    );
   };
 
   // Rename an existing business category across AppSettings and matching businesses
@@ -3491,8 +3712,8 @@ export default function App() {
         signInWithGoogle();
       } else {
         pushNotification(
-          'App Owner Account Restricted',
-          'Only authorized App Owner accounts can open the App Owner dashboard.',
+          'HSP Admin Office Access Restricted',
+          'Only authorized HSP Admin Office accounts can open the HSP Admin Office dashboard.',
           'status'
         );
       }
@@ -3517,7 +3738,7 @@ export default function App() {
     pushNotification(
       `${ROLE_LABELS[grant.role]} Mode Active`,
       grant.loginId
-        ? `Signed in with Owner-issued ID: ${grant.loginId}`
+        ? `Signed in with HSP Admin Office ID: ${grant.loginId}`
         : `Workspace tailored for ${ROLE_LABELS[grant.role]}.`,
       'status'
     );
@@ -3535,7 +3756,7 @@ export default function App() {
           {mapsQuotaExceeded && (
             <div className="bg-amber-950/90 border-b border-amber-500/40 text-amber-200 px-4 py-2.5 text-xs md:text-sm font-semibold text-center sticky top-0 z-50 shadow-sm">
               <span>
-                Google Maps Platform quota reached. If you are the app owner, visit{' '}
+                Google Maps Platform quota reached. If you are the HSP Admin Office administrator, visit{' '}
                 <a
                   href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
                   target="_blank"
@@ -4029,6 +4250,7 @@ export default function App() {
                   onUpdateBusinessDetails={handleUpdateBusinessDetails}
                   onCreateAdCampaign={handleCreateAdCampaign}
                   onCancelPendingAdCampaign={handleDeleteAdCampaign}
+                  onNotify={(title, body) => pushNotification(title, body, 'status')}
                 />
               )}
 
@@ -4388,41 +4610,91 @@ export default function App() {
               );
             })()}
 
-          {/* Automated Push Notification Toast */}
-          {activeToast && (
-            <div className="fixed top-20 right-4 left-4 sm:left-auto sm:w-96 z-50 bg-[#0E0E14] text-white p-4 rounded-2xl shadow-2xl border border-amber-500/45 flex items-start gap-3 no-print">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500 to-yellow-400 flex items-center justify-center shrink-0">
-                <Bell className="w-4 h-4 text-zinc-950" />
-              </div>
-              <div className="flex-1 min-w-0 space-y-1.5">
-                <p className="text-xs font-extrabold text-yellow-300">{activeToast.title}</p>
-                <p className="text-xs font-medium text-zinc-300 leading-snug">
-                  {activeToast.body}
-                </p>
-                {activeToast.actionLabel && activeToast.onAction && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      activeToast.onAction?.();
-                      setActiveToast(null);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-[11px] font-extrabold hover:brightness-105 transition-all"
-                  >
-                    <MapPin className="w-3 h-3 stroke-[2.5]" />
-                    {activeToast.actionLabel}
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveToast(null)}
-                className="text-zinc-400 hover:text-yellow-300 p-1"
-                aria-label="Dismiss notification"
+          {/* Automated Push & Save Confirmation Notification Toast */}
+          {activeToast && (() => {
+            const titleLower = activeToast.title.toLowerCase();
+            const isSuccessToast =
+              titleLower.includes('saved') ||
+              titleLower.includes('updated') ||
+              titleLower.includes('published') ||
+              titleLower.includes('approved') ||
+              titleLower.includes('attached');
+            const isWarningToast =
+              titleLower.includes('restricted') ||
+              titleLower.includes('required') ||
+              titleLower.includes('needed') ||
+              titleLower.includes('failed');
+
+            return (
+              <div
+                key={activeToast.id}
+                role="status"
+                aria-live="polite"
+                className={`toast-enter fixed top-20 right-4 left-4 sm:left-auto sm:w-96 z-50 bg-[#0E0E14] text-white p-4 rounded-2xl shadow-2xl border flex items-start gap-3 no-print ${
+                  isWarningToast
+                    ? 'border-rose-500/55 shadow-rose-500/15'
+                    : isSuccessToast
+                      ? 'border-emerald-500/55 shadow-emerald-500/15'
+                      : 'border-amber-500/45 shadow-amber-500/15'
+                }`}
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          )}
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    isWarningToast
+                      ? 'bg-gradient-to-br from-rose-500 to-rose-400'
+                      : isSuccessToast
+                        ? 'bg-gradient-to-br from-emerald-500 to-teal-400'
+                        : 'bg-gradient-to-br from-amber-500 to-yellow-400'
+                  }`}
+                >
+                  {isWarningToast ? (
+                    <AlertTriangle className="w-4 h-4 text-zinc-950" />
+                  ) : isSuccessToast ? (
+                    <CheckCircle2 className="w-4 h-4 text-zinc-950" />
+                  ) : (
+                    <Bell className="w-4 h-4 text-zinc-950" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <p
+                    className={`text-xs font-extrabold ${
+                      isWarningToast
+                        ? 'text-rose-300'
+                        : isSuccessToast
+                          ? 'text-emerald-300'
+                          : 'text-yellow-300'
+                    }`}
+                  >
+                    {activeToast.title}
+                  </p>
+                  <p className="text-xs font-medium text-zinc-300 leading-snug">
+                    {activeToast.body}
+                  </p>
+                  {activeToast.actionLabel && activeToast.onAction && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        activeToast.onAction?.();
+                        setActiveToast(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-[11px] font-extrabold hover:brightness-105 transition-all"
+                    >
+                      <MapPin className="w-3 h-3 stroke-[2.5]" />
+                      {activeToast.actionLabel}
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveToast(null)}
+                  className="text-zinc-400 hover:text-yellow-300 p-1"
+                  aria-label="Dismiss notification"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            );
+          })()}
 
           {/* Checkout & Support Drawers (Lazy Mounted When Open) */}
           <Suspense fallback={null}>

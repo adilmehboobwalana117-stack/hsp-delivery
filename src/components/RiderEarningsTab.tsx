@@ -496,7 +496,7 @@ export function RiderEarningsTab({
         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/35 flex items-center justify-between gap-3 text-xs">
           <span className="inline-flex items-center gap-2 font-bold text-amber-200">
             <Sparkles className="w-4 h-4 text-yellow-400" />
-            App Owner Wallet Adjustment / Bonus applied to your account
+            HSP Admin Office Wallet Adjustment / Bonus applied to your account
           </span>
           <span className="font-mono-tabular font-extrabold text-yellow-300 text-sm">
             {ownerAdjustmentPkr > 0 ? `+${formatPkr(ownerAdjustmentPkr)}` : formatPkr(ownerAdjustmentPkr)}

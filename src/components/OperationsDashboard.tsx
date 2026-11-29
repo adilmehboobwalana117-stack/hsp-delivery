@@ -86,6 +86,7 @@ import {
   BUSINESS_TYPES,
   FOOD_IMAGES,
   PAKISTAN_CITIES,
+  PRODUCT_CATEGORIES_BY_TYPE,
   formatPkr,
   getSeedRiderMonthlyEarnings,
   resolveBusinessCategories,
@@ -111,6 +112,7 @@ import { PolicyModalTab } from './CancellationPolicyModal';
 import { DeliveryProofModal } from './DeliveryProofModal';
 import { OrderZoneLogisticsPanel } from './OrderZoneLogisticsPanel';
 import { ZoneDensityMapOverlay } from './ZoneDensityMapOverlay';
+import { EditableCategoryInput } from './EditableCategoryInput';
 import { isActiveLogisticsOrder } from '../utils/deliveryZones';
 import {
   calculateOrderFeeBreakdown,
@@ -503,15 +505,17 @@ export function OperationsDashboard({
   // Business Login ID inputs
   const [bizLoginInputs, setBizLoginInputs] = useState<Record<string, string>>({});
 
-  // Full Business Edit state (App Owner)
+  // Full Business Edit state (HSP Admin Office)
   const [editingBizId, setEditingBizId] = useState<string | null>(null);
   const [bizDraft, setBizDraft] = useState<Partial<Restaurant>>({});
+  const [uploadingBizCover, setUploadingBizCover] = useState(false);
+  const [bizCoverSaved, setBizCoverSaved] = useState(false);
 
-  // Full Rider Edit state (App Owner)
+  // Full Rider Edit state (HSP Admin Office)
   const [editingRiderId, setEditingRiderId] = useState<string | null>(null);
   const [riderDraft, setRiderDraft] = useState<Partial<Rider>>({});
 
-  // Full Staff Edit state (App Owner)
+  // Full Staff Edit state (HSP Admin Office)
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
   const [staffDraft, setStaffDraft] = useState<Partial<StaffMember>>({});
 
@@ -529,6 +533,7 @@ export function OperationsDashboard({
   const [prodDraftImage, setProdDraftImage] = useState('');
   const [prodDraftAvailable, setProdDraftAvailable] = useState(true);
   const [uploadingProdImg, setUploadingProdImg] = useState(false);
+  const [adminProdPhotoSaved, setAdminProdPhotoSaved] = useState(false);
 
   // WhatsApp & Welcome Settings state
   const [whatsappInput, setWhatsappInput] = useState(appSettings.whatsappNumber);
@@ -563,6 +568,7 @@ export function OperationsDashboard({
   const [editingCategoryIndex, setEditingCategoryIndex] = useState<number | null>(null);
   const [editingCategoryDraft, setEditingCategoryDraft] = useState('');
   const [categoryError, setCategoryError] = useState('');
+  const [categorySavedNotice, setCategorySavedNotice] = useState('');
   const [savingCategories, setSavingCategories] = useState(false);
 
   useEffect(() => {
@@ -967,9 +973,17 @@ export function OperationsDashboard({
     }
   };
 
+  const flashCategorySaved = (msg: string) => {
+    setCategorySavedNotice(msg);
+    window.setTimeout(() => {
+      setCategorySavedNotice((curr) => (curr === msg ? '' : curr));
+    }, 3600);
+  };
+
   const handleAddBusinessCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     setCategoryError('');
+    setCategorySavedNotice('');
     const trimmed = newCategoryName.trim();
     if (trimmed.length < 2 || trimmed.length > 60) {
       setCategoryError('Category name must be between 2 and 60 characters.');
@@ -989,6 +1003,9 @@ export function OperationsDashboard({
         businessCategories: [...liveBusinessCategories, trimmed],
       });
       setNewCategoryName('');
+      flashCategorySaved(`"${trimmed}" added & saved automatically.`);
+    } catch {
+      setCategoryError('Could not save store category. Please ensure you are signed in via HSP Admin Office Login.');
     } finally {
       setSavingCategories(false);
     }
@@ -996,6 +1013,7 @@ export function OperationsDashboard({
 
   const handleSaveEditedCategory = async (idx: number) => {
     setCategoryError('');
+    setCategorySavedNotice('');
     const oldName = liveBusinessCategories[idx];
     const trimmed = editingCategoryDraft.trim();
     if (!oldName) return;
@@ -1020,6 +1038,9 @@ export function OperationsDashboard({
       }
       setEditingCategoryIndex(null);
       setEditingCategoryDraft('');
+      flashCategorySaved(`Category updated to "${trimmed}" & saved automatically.`);
+    } catch {
+      setCategoryError('Could not update store category. Please try again.');
     } finally {
       setSavingCategories(false);
     }
@@ -1027,10 +1048,12 @@ export function OperationsDashboard({
 
   const handleDeleteBusinessCategory = async (idx: number) => {
     setCategoryError('');
+    setCategorySavedNotice('');
     if (liveBusinessCategories.length <= 1) {
       setCategoryError('At least one business category must remain active.');
       return;
     }
+    const removedName = liveBusinessCategories[idx];
     setSavingCategories(true);
     try {
       const nextList = liveBusinessCategories.filter((_, i) => i !== idx);
@@ -1039,6 +1062,9 @@ export function OperationsDashboard({
         setEditingCategoryIndex(null);
         setEditingCategoryDraft('');
       }
+      flashCategorySaved(`"${removedName}" removed & saved automatically.`);
+    } catch {
+      setCategoryError('Could not remove store category. Please try again.');
     } finally {
       setSavingCategories(false);
     }
@@ -1046,11 +1072,15 @@ export function OperationsDashboard({
 
   const handleResetBusinessCategories = async () => {
     setCategoryError('');
+    setCategorySavedNotice('');
     setSavingCategories(true);
     try {
       await onUpdateAppSettings({ businessCategories: [...BUSINESS_TYPES] });
       setEditingCategoryIndex(null);
       setEditingCategoryDraft('');
+      flashCategorySaved('Default business categories restored & saved.');
+    } catch {
+      setCategoryError('Could not reset categories. Please try again.');
     } finally {
       setSavingCategories(false);
     }
@@ -1964,12 +1994,12 @@ export function OperationsDashboard({
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-yellow-400">
               {isOwner
-                ? 'App Owner Executive Command'
+                ? 'HSP Admin Office Command'
                 : `${activeStaffMember?.role === 'manager' ? 'Manager' : 'Staff'} Workspace · ID ${activeStaffMember?.loginId || ''}`}
             </p>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-extrabold text-emerald-300">
               <ShieldCheck className="w-3 h-3" />
-              {isOwner ? 'Full Owner Authority' : 'Owner-Permitted Access'}
+              {isOwner ? 'HSP Admin Office Authority' : 'Admin-Permitted Access'}
             </span>
           </div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-white mt-1">
@@ -2483,6 +2513,12 @@ export function OperationsDashboard({
             {categoryError && (
               <p className="text-xs font-bold text-rose-400">{categoryError}</p>
             )}
+            {categorySavedNotice && (
+              <p className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-300 bg-emerald-500/10 border border-emerald-500/35 rounded-lg px-3 py-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                {categorySavedNotice}
+              </p>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {liveBusinessCategories.map((cat, idx) => {
@@ -2850,6 +2886,7 @@ export function OperationsDashboard({
                                     cuisine: biz.cuisine,
                                     city: biz.city,
                                     address: biz.address,
+                                    coverImage: biz.coverImage,
                                     ownerEmail: biz.ownerEmail || '',
                                     ownerPhone: biz.ownerPhone || '',
                                     businessLoginId: biz.businessLoginId || draftId,
@@ -2866,6 +2903,7 @@ export function OperationsDashboard({
                                     deliveryOpenTime: biz.deliveryOpenTime || '10:00',
                                     deliveryCloseTime: biz.deliveryCloseTime || '22:30',
                                   });
+                                  setBizCoverSaved(false);
                                 }
                               }}
                               className="p-2 rounded-lg bg-zinc-900 border border-zinc-700 text-amber-300 hover:border-yellow-400 transition-colors"
@@ -2927,27 +2965,30 @@ export function OperationsDashboard({
                             placeholder="Business Name"
                             className="px-3 py-2 text-xs font-bold bg-zinc-950 text-white rounded-lg border border-zinc-700"
                           />
-                          <select
-                            value={bizDraft.businessType || 'Restaurant'}
-                            onChange={(e) =>
-                              setBizDraft((p) => ({
-                                ...p,
-                                businessType: e.target.value as BusinessType,
-                              }))
-                            }
-                            className="px-3 py-2 text-xs font-bold bg-zinc-950 text-white rounded-lg border border-zinc-700"
-                          >
-                            {Array.from(
-                              new Set([
-                                ...liveBusinessCategories,
-                                ...(bizDraft.businessType ? [bizDraft.businessType] : []),
-                              ])
-                            ).map((bt) => (
-                              <option key={bt} value={bt}>
-                                {bt}
-                              </option>
-                            ))}
-                          </select>
+                          <div>
+                            <EditableCategoryInput
+                              value={bizDraft.businessType || 'Restaurant'}
+                              onChange={(nextVal) =>
+                                setBizDraft((p) => ({
+                                  ...p,
+                                  businessType: nextVal as BusinessType,
+                                }))
+                              }
+                              suggestions={Array.from(
+                                new Set([
+                                  ...liveBusinessCategories,
+                                  ...(bizDraft.businessType ? [bizDraft.businessType] : []),
+                                ])
+                              )}
+                              placeholder="Pick or type store category"
+                              onCommit={async (committed) => {
+                                await onUpdateBusinessDetails(biz.id, {
+                                  businessType: committed as BusinessType,
+                                });
+                              }}
+                              compact
+                            />
+                          </div>
                           <select
                             value={bizDraft.city || 'Hasilpur'}
                             onChange={(e) => setBizDraft((p) => ({ ...p, city: e.target.value }))}
@@ -3131,6 +3172,46 @@ export function OperationsDashboard({
                               }`}
                             />
                           </div>
+                        </div>
+
+                        {/* Auto-Saving Store Cover Photo Upload */}
+                        <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-zinc-950/85 border border-zinc-800">
+                          <div className="w-16 h-12 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-700 shrink-0">
+                            <FoodImage
+                              src={bizDraft.coverImage || biz.coverImage}
+                              alt={bizDraft.name || biz.name}
+                            />
+                          </div>
+                          <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/35 text-xs font-bold text-yellow-300 hover:bg-amber-500/25 cursor-pointer">
+                            <ImagePlus className="w-3.5 h-3.5" />
+                            {uploadingBizCover ? 'Saving WebP...' : 'Upload & Auto-Save Store Photo'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                setUploadingBizCover(true);
+                                setBizCoverSaved(false);
+                                try {
+                                  const compressed = await compressFoodImage(file, 640);
+                                  setBizDraft((p) => ({ ...p, coverImage: compressed }));
+                                  await onUpdateBusinessDetails(biz.id, { coverImage: compressed });
+                                  setBizCoverSaved(true);
+                                  window.setTimeout(() => setBizCoverSaved(false), 3200);
+                                } finally {
+                                  setUploadingBizCover(false);
+                                }
+                              }}
+                              className="hidden"
+                            />
+                          </label>
+                          {bizCoverSaved && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-300">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Photo Saved
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2.5">
@@ -4629,7 +4710,7 @@ export function OperationsDashboard({
         </section>
       )}
 
-      {/* SECTION 4: MANAGERS & STAFF ACCESS CONTROL (APP OWNER ONLY) */}
+      {/* SECTION 4: MANAGERS & STAFF ACCESS CONTROL (HSP ADMIN OFFICE ONLY) */}
       {activeSection === 'staff' && isOwner && (
         <section className="space-y-6">
           <form
@@ -4645,7 +4726,7 @@ export function OperationsDashboard({
                   Add Manager or Staff &amp; Configure Permissions
                 </h2>
                 <p className="text-xs font-semibold text-zinc-400">
-                  Only the authorized App Owner can issue or edit Staff/Manager Emails, Login IDs &amp; permissions.
+                  Only the authorized HSP Admin Office can issue or edit Staff/Manager Emails, Login IDs &amp; permissions.
                 </p>
               </div>
             </div>
@@ -5257,19 +5338,34 @@ export function OperationsDashboard({
                             />
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                            <input
-                              type="text"
-                              value={prodDraftCategory}
-                              onChange={(e) => setProdDraftCategory(e.target.value)}
-                              placeholder="Category"
-                              className="px-3 py-2 text-xs font-bold bg-zinc-950 text-white rounded-lg border border-zinc-700"
-                            />
+                            <div>
+                              <EditableCategoryInput
+                                value={prodDraftCategory}
+                                onChange={setProdDraftCategory}
+                                suggestions={Array.from(
+                                  new Set([
+                                    ...menuItems
+                                      .filter((m) => m.restaurantId === item.restaurantId)
+                                      .map((m) => (m.category || '').trim())
+                                      .filter(Boolean),
+                                    ...(PRODUCT_CATEGORIES_BY_TYPE[
+                                      (restaurants.find((r) => r.id === item.restaurantId)
+                                        ?.businessType || 'Restaurant') as BusinessType
+                                    ] || ['General Items', 'Special Offers']),
+                                    'General Items',
+                                    'Special Offers',
+                                  ])
+                                )}
+                                placeholder="Pick or type custom category"
+                                compact
+                              />
+                            </div>
                             <input
                               type="text"
                               value={prodDraftDesc}
                               onChange={(e) => setProdDraftDesc(e.target.value)}
                               placeholder="Description"
-                              className="sm:col-span-2 px-3 py-2 text-xs font-semibold bg-zinc-950 text-white rounded-lg border border-zinc-700"
+                              className="sm:col-span-2 px-3 py-2 text-xs font-semibold bg-zinc-950 text-white rounded-lg border border-zinc-700 self-start"
                             />
                           </div>
                           <div className="p-3 rounded-lg bg-zinc-950/90 border border-zinc-800 space-y-2">
@@ -5320,7 +5416,7 @@ export function OperationsDashboard({
                             </div>
                             <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/35 text-xs font-bold text-yellow-300 cursor-pointer">
                               <ImagePlus className="w-3.5 h-3.5" />
-                              {uploadingProdImg ? 'WebP...' : 'Upload Photo'}
+                              {uploadingProdImg ? 'Saving WebP...' : 'Upload & Auto-Save Photo'}
                               <input
                                 type="file"
                                 accept="image/*"
@@ -5328,8 +5424,13 @@ export function OperationsDashboard({
                                   const f = e.target.files?.[0];
                                   if (!f) return;
                                   setUploadingProdImg(true);
+                                  setAdminProdPhotoSaved(false);
                                   try {
-                                    setProdDraftImage(await compressFoodImage(f, 640));
+                                    const compressed = await compressFoodImage(f, 640);
+                                    setProdDraftImage(compressed);
+                                    await onUpdateMenuItem(item.id, { imageUrl: compressed });
+                                    setAdminProdPhotoSaved(true);
+                                    window.setTimeout(() => setAdminProdPhotoSaved(false), 3200);
                                   } finally {
                                     setUploadingProdImg(false);
                                   }
@@ -5337,12 +5438,23 @@ export function OperationsDashboard({
                                 className="hidden"
                               />
                             </label>
+                            {adminProdPhotoSaved && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-300">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Photo Saved
+                              </span>
+                            )}
                             <div className="flex flex-wrap gap-1 flex-1">
                               {CATALOG_PRESETS.map((p) => (
                                 <button
                                   key={p.label}
                                   type="button"
-                                  onClick={() => setProdDraftImage(p.url)}
+                                  onClick={async () => {
+                                    setProdDraftImage(p.url);
+                                    await onUpdateMenuItem(item.id, { imageUrl: p.url });
+                                    setAdminProdPhotoSaved(true);
+                                    window.setTimeout(() => setAdminProdPhotoSaved(false), 3200);
+                                  }}
                                   className={`px-2 py-1 rounded text-[10px] font-bold border ${
                                     prodDraftImage === p.url
                                       ? 'bg-yellow-400 text-zinc-950 border-yellow-300'

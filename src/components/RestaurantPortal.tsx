@@ -74,6 +74,7 @@ import {
 import { getPendingPayoutDeductionAdsForStore, isAdCampaignCurrentlyLive } from '../utils/advertising';
 import { BusinessSettlementHistoryPanel } from './BusinessSettlementHistoryPanel';
 import { BusinessAdvertisingPanel } from './BusinessAdvertisingPanel';
+import { EditableCategoryInput } from './EditableCategoryInput';
 
 interface RestaurantPortalProps {
   restaurants: Restaurant[];
@@ -108,6 +109,7 @@ interface RestaurantPortalProps {
   ) => Promise<void>;
   onCreateAdCampaign?: (campaign: AdCampaign) => Promise<void>;
   onCancelPendingAdCampaign?: (adId: string) => Promise<void>;
+  onNotify?: (title: string, body: string) => void;
 }
 
 const QUICK_REJECTION_REASONS = [
@@ -186,6 +188,7 @@ export function RestaurantPortal({
   onUpdateBusinessDetails,
   onCreateAdCampaign,
   onCancelPendingAdCampaign,
+  onNotify,
 }: RestaurantPortalProps) {
   const policy = resolveCancellationPolicies(cancellationPolicies);
   const activeFeePercent = sanitizeFeePercent(platformCommissionPercent, 10);
@@ -248,6 +251,22 @@ export function RestaurantPortal({
   const categoryOptions =
     PRODUCT_CATEGORIES_BY_TYPE[selectedBusinessType] ||
     PRODUCT_CATEGORIES_BY_TYPE['General Store'] || ['General', 'Featured', 'Daily Essentials'];
+  const existingStoreProductCategories = Array.from(
+    new Set(
+      menuItems
+        .filter((m) => m.restaurantId === selectedRestaurantId)
+        .map((m) => (m.category || '').trim())
+        .filter(Boolean)
+    )
+  );
+  const productCategorySuggestions = Array.from(
+    new Set([
+      ...existingStoreProductCategories,
+      ...categoryOptions,
+      'General Items',
+      'Special Offers',
+    ])
+  );
 
   // Add Product / Menu Item form
   const [dishName, setDishName] = useState('');
@@ -308,9 +327,18 @@ export function RestaurantPortal({
     selectedBusiness?.payoutAccountNumber || ''
   );
   const [savingSchedule, setSavingSchedule] = useState(false);
+  const [schedBusinessType, setSchedBusinessType] = useState<string>(
+    selectedBusiness?.businessType || 'Restaurant'
+  );
+  const [savingStoreCategory, setSavingStoreCategory] = useState(false);
+  const [storeCategorySaved, setStoreCategorySaved] = useState(false);
+  const [uploadingStoreCover, setUploadingStoreCover] = useState(false);
+  const [storeCoverSaved, setStoreCoverSaved] = useState(false);
+  const [editPhotoSaved, setEditPhotoSaved] = useState(false);
 
   useEffect(() => {
     if (!selectedBusiness) return;
+    setSchedBusinessType(selectedBusiness.businessType || 'Restaurant');
     setSchedBizOpen(selectedBusiness.businessOpenTime || '09:00');
     setSchedBizClose(selectedBusiness.businessCloseTime || '23:00');
     setSchedDelOpen(selectedBusiness.deliveryOpenTime || '10:00');
@@ -322,6 +350,7 @@ export function RestaurantPortal({
     setSchedPayoutAccountNumber(selectedBusiness.payoutAccountNumber || '');
   }, [
     selectedBusiness?.id,
+    selectedBusiness?.businessType,
     selectedBusiness?.businessOpenTime,
     selectedBusiness?.businessCloseTime,
     selectedBusiness?.deliveryOpenTime,
@@ -602,6 +631,10 @@ export function RestaurantPortal({
     try {
       const compressed = await compressFoodImage(file, 640);
       setDishImage(compressed);
+      onNotify?.(
+        'Product Photo Attached',
+        'WebP photo compressed and ready. Click Publish Product to save item.'
+      );
     } finally {
       setUploadingImg(false);
     }
@@ -614,8 +647,42 @@ export function RestaurantPortal({
     try {
       const compressed = await compressFoodImage(file, 640);
       setRestCoverImage(compressed);
+      onNotify?.(
+        'Store Photo Attached',
+        'Store cover photo compressed (WebP) and ready for registration.'
+      );
     } finally {
       setUploadingCover(false);
+    }
+  };
+
+  const handleAutoSaveStoreCover = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedBusiness || !onUpdateBusinessDetails) return;
+    setUploadingStoreCover(true);
+    setStoreCoverSaved(false);
+    try {
+      const compressed = await compressFoodImage(file, 640);
+      await onUpdateBusinessDetails(selectedBusiness.id, { coverImage: compressed });
+      setStoreCoverSaved(true);
+      window.setTimeout(() => setStoreCoverSaved(false), 3200);
+    } finally {
+      setUploadingStoreCover(false);
+    }
+  };
+
+  const handleAutoSaveStoreCategory = async (nextCategory: string) => {
+    const trimmed = nextCategory.trim().slice(0, 60);
+    if (!selectedBusiness || !onUpdateBusinessDetails || trimmed.length < 2) return;
+    if ((selectedBusiness.businessType || 'Restaurant') === trimmed) return;
+    setSavingStoreCategory(true);
+    setStoreCategorySaved(false);
+    try {
+      await onUpdateBusinessDetails(selectedBusiness.id, { businessType: trimmed });
+      setStoreCategorySaved(true);
+      window.setTimeout(() => setStoreCategorySaved(false), 3200);
+    } finally {
+      setSavingStoreCategory(false);
     }
   };
 
@@ -667,9 +734,15 @@ export function RestaurantPortal({
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingEditImg(true);
+    setEditPhotoSaved(false);
     try {
       const compressed = await compressFoodImage(file, 640);
       setEditItemImage(compressed);
+      if (editingItemId) {
+        await onUpdateMenuItem(editingItemId, { imageUrl: compressed });
+        setEditPhotoSaved(true);
+        window.setTimeout(() => setEditPhotoSaved(false), 3200);
+      }
     } finally {
       setUploadingEditImg(false);
     }
@@ -804,6 +877,9 @@ export function RestaurantPortal({
     setSavingSchedule(true);
     try {
       await onUpdateBusinessDetails(selectedBusiness.id, {
+        ...(schedBusinessType.trim().length >= 2
+          ? { businessType: schedBusinessType.trim().slice(0, 60) }
+          : {}),
         isOpen: schedIsOpen,
         ...(isValidTimeHHMM(schedBizOpen) ? { businessOpenTime: schedBizOpen } : {}),
         ...(isValidTimeHHMM(schedBizClose) ? { businessCloseTime: schedBizClose } : {}),
@@ -846,7 +922,7 @@ export function RestaurantPortal({
               Business &amp; Store Owner Portal
             </h1>
             <p className="text-sm font-semibold text-zinc-400 mt-1">
-              Register any store or restaurant (subject to App Owner approval &amp; Login ID), upload products in WebP, and manage live orders.
+              Register any store or restaurant (subject to HSP Admin Office approval &amp; Login ID), upload products in WebP, and manage live orders.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -1051,7 +1127,7 @@ export function RestaurantPortal({
             <Clock className="w-5 h-5 text-yellow-400 shrink-0" />
             <div>
               <strong className="text-yellow-300">{selectedBusiness.name}</strong> is pending{' '}
-              <strong>App Owner permission</strong>. Once approved, the App Owner will grant your Business Login ID and customers will see your store live.
+              <strong>HSP Admin Office permission</strong>. Once approved, the HSP Admin Office will grant your Business Login ID and customers will see your store live.
             </div>
           </div>
         )}
@@ -1059,7 +1135,7 @@ export function RestaurantPortal({
           <div className="p-4 rounded-2xl bg-rose-950/70 border border-rose-500/40 text-rose-200 flex items-center gap-3 text-xs sm:text-sm font-semibold no-print">
             <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0" />
             <div>
-              Registration for <strong>{selectedBusiness.name}</strong> was not approved by the App Owner. Please contact HSP delivery support or submit updated details.
+              Registration for <strong>{selectedBusiness.name}</strong> was not approved by the HSP Admin Office. Please contact HSP delivery support or submit updated details.
             </div>
           </div>
         )}
@@ -1081,20 +1157,19 @@ export function RestaurantPortal({
                     : 'bg-amber-500/15 text-yellow-300 border-amber-500/35'
                 }`}
               >
-                {isAdmin ? 'App Owner · Instant Approval' : 'Requires App Owner Permission & Login ID'}
+                {isAdmin ? 'HSP Admin Office · Instant Approval' : 'Requires HSP Admin Office Permission & Login ID'}
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
               <div>
-                <label className="block text-xs font-bold text-zinc-400 mb-1.5">
-                  Business Category
-                </label>
-                <select
+                <EditableCategoryInput
+                  label="Business Category"
                   value={restBusinessType}
-                  onChange={(e) => {
-                    const nextType = e.target.value as BusinessType;
-                    setRestBusinessType(nextType);
-                    setRestCoverImage(DEFAULT_COVER_BY_TYPE[nextType]);
+                  onChange={(nextType) => {
+                    setRestBusinessType(nextType as BusinessType);
+                    if (DEFAULT_COVER_BY_TYPE[nextType as BusinessType]) {
+                      setRestCoverImage(DEFAULT_COVER_BY_TYPE[nextType as BusinessType]);
+                    }
                     setRestCuisine(
                       nextType === 'Restaurant'
                         ? 'Desi Karahi, BBQ & Fast Food'
@@ -1108,17 +1183,14 @@ export function RestaurantPortal({
                                 ? 'Phones, Chargers, Audio & Tech'
                                 : nextType === 'Fashion & Boutique'
                                   ? 'Clothing, Footwear & Accessories'
-                                  : 'Daily Essentials & General Goods'
+                                  : nextType.trim() || 'Daily Essentials & General Goods'
                     );
                   }}
-                  className="w-full px-3.5 py-2.5 text-sm font-bold bg-zinc-900 text-yellow-300 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
-                >
-                  {availableCategories.map((bt) => (
-                    <option key={bt} value={bt}>
-                      {bt}
-                    </option>
-                  ))}
-                </select>
+                  suggestions={availableCategories}
+                  placeholder="Pick or type store category"
+                  required
+                  compact
+                />
               </div>
               <div>
                 <label className="block text-xs font-bold text-zinc-400 mb-1.5">
@@ -1507,13 +1579,13 @@ export function RestaurantPortal({
             </div>
             {!isAdmin && (
               <p className="text-xs font-semibold text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3.5 py-2">
-                Note: New business registrations require App Owner approval &amp; Login ID assignment before going live.
+                Note: New business registrations require HSP Admin Office approval &amp; Login ID assignment before going live.
               </p>
             )}
           </form>
         )}
 
-        {/* Business & Delivery Opening / Closing Hours Manager for Selected Store */}
+        {/* Business Profile (Auto-Save Store Photo & Category) + Opening / Closing Timings */}
         {selectedBusiness && onUpdateBusinessDetails && (
           <form
             onSubmit={handleSaveBusinessSchedule}
@@ -1523,10 +1595,10 @@ export function RestaurantPortal({
               <div>
                 <h2 className="text-base font-extrabold text-white flex items-center gap-2">
                   <Clock className="w-5 h-5 text-yellow-400" />
-                  Business &amp; Delivery Timings — {selectedBusiness.name}
+                  Store Profile, Category &amp; Timings — {selectedBusiness.name}
                 </h2>
                 <p className="text-xs font-semibold text-zinc-400 mt-0.5">
-                  Set opening and closing times for your shop and delivery service. Shown live to customers.
+                  Store photo and category changes save automatically to Firebase. Set timings and payout account below.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1563,6 +1635,50 @@ export function RestaurantPortal({
                     </>
                   );
                 })()}
+              </div>
+            </div>
+
+            {/* Auto-Saving Store Cover Photo & Editable Store Category */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-4 rounded-xl bg-zinc-900/75 border border-zinc-800">
+              <div className="flex items-center gap-3.5">
+                <div className="w-20 h-16 rounded-xl overflow-hidden bg-zinc-950 border border-zinc-800 shrink-0">
+                  <FoodImage src={selectedBusiness.coverImage} alt={selectedBusiness.name} />
+                </div>
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold text-white">Store Cover Photo</p>
+                    {storeCoverSaved && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-300">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Saved automatically
+                      </span>
+                    )}
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-xs font-bold text-yellow-300 hover:bg-amber-500/25 cursor-pointer transition-colors">
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    {uploadingStoreCover ? 'Saving WebP Photo...' : 'Upload & Auto-Save Store Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAutoSaveStoreCover}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <EditableCategoryInput
+                  label="Store Category (Pick or Type Custom · Auto-Saves)"
+                  value={schedBusinessType}
+                  onChange={setSchedBusinessType}
+                  suggestions={availableCategories}
+                  placeholder="Pick suggestion or type custom store category..."
+                  onCommit={handleAutoSaveStoreCategory}
+                  saving={savingStoreCategory}
+                  savedLabel={storeCategorySaved ? 'Saved automatically' : undefined}
+                  compact
+                />
               </div>
             </div>
 
@@ -2239,22 +2355,14 @@ export function RestaurantPortal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-zinc-400 mb-1.5">
-                      Product Category
-                    </label>
-                    <select
+                    <EditableCategoryInput
+                      label="Product Category (Pick or Type Custom)"
                       value={dishCategory}
-                      onChange={(e) => setDishCategory(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-sm font-bold bg-zinc-900 text-white rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
-                    >
-                      {categoryOptions.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                      <option value="General Items">General Items</option>
-                      <option value="Special Offers">Special Offers</option>
-                    </select>
+                      onChange={setDishCategory}
+                      suggestions={productCategorySuggestions}
+                      placeholder="Type any category or pick below..."
+                      required
+                    />
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-bold text-zinc-400 mb-1.5">
@@ -2523,19 +2631,21 @@ export function RestaurantPortal({
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                            <input
-                              type="text"
-                              value={editItemCategory}
-                              onChange={(e) => setEditItemCategory(e.target.value)}
-                              placeholder="Category"
-                              className="px-3 py-2 text-xs font-bold bg-zinc-950 text-white rounded-lg border border-zinc-700 focus:outline-none focus:border-amber-400"
-                            />
+                            <div>
+                              <EditableCategoryInput
+                                value={editItemCategory}
+                                onChange={setEditItemCategory}
+                                suggestions={productCategorySuggestions}
+                                placeholder="Pick or type custom category"
+                                compact
+                              />
+                            </div>
                             <input
                               type="text"
                               value={editItemDesc}
                               onChange={(e) => setEditItemDesc(e.target.value)}
                               placeholder="Description"
-                              className="sm:col-span-2 px-3 py-2 text-xs font-semibold bg-zinc-950 text-white rounded-lg border border-zinc-700 focus:outline-none focus:border-amber-400"
+                              className="sm:col-span-2 px-3 py-2 text-xs font-semibold bg-zinc-950 text-white rounded-lg border border-zinc-700 focus:outline-none focus:border-amber-400 self-start"
                             />
                           </div>
 
@@ -2588,7 +2698,7 @@ export function RestaurantPortal({
                             </div>
                             <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/35 text-xs font-bold text-yellow-300 hover:bg-amber-500/25 cursor-pointer">
                               <ImagePlus className="w-3.5 h-3.5" />
-                              {uploadingEditImg ? 'WebP...' : 'Change Photo'}
+                              {uploadingEditImg ? 'Saving WebP...' : 'Upload & Auto-Save Photo'}
                               <input
                                 type="file"
                                 accept="image/*"
@@ -2596,12 +2706,25 @@ export function RestaurantPortal({
                                 className="hidden"
                               />
                             </label>
+                            {editPhotoSaved && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-300">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Photo Saved
+                              </span>
+                            )}
                             <div className="flex flex-wrap gap-1 flex-1">
                               {PRESET_GALLERY.slice(0, 4).map((p) => (
                                 <button
                                   key={p.label}
                                   type="button"
-                                  onClick={() => setEditItemImage(p.url)}
+                                  onClick={async () => {
+                                    setEditItemImage(p.url);
+                                    if (editingItemId) {
+                                      await onUpdateMenuItem(editingItemId, { imageUrl: p.url });
+                                      setEditPhotoSaved(true);
+                                      window.setTimeout(() => setEditPhotoSaved(false), 3200);
+                                    }
+                                  }}
                                   className={`px-2 py-1 rounded text-[10px] font-bold border ${
                                     editItemImage === p.url
                                       ? 'bg-yellow-400 text-zinc-950 border-yellow-300'

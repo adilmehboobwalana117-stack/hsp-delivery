@@ -322,7 +322,7 @@ export function AdminAppControlPanel({
             </div>
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-yellow-400">
-                Full App Owner Control Center
+                HSP Admin Office Control Center
               </p>
               <h2 className="text-lg sm:text-xl font-display font-extrabold text-white">
                 Master App Controls, Legal Disclosures &amp; Google Play Compliance
