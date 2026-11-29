@@ -16,7 +16,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function incoming() {
@@ -36,8 +36,10 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerified() && (
-        (request.auth.token.email is string &&
-          request.auth.token.email.lower() in ['adilmehboobwalana117@gmail.com', 'adzivopk@gmail.com']) ||
+        (request.auth.token.email is string && (
+          request.auth.token.email in ['adilmehboobwalana117@gmail.com', 'adzivopk@gmail.com'] ||
+          request.auth.token.email.lower() in ['adilmehboobwalana117@gmail.com', 'adzivopk@gmail.com']
+        )) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -194,72 +196,32 @@ service cloud.firestore {
         data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
         data.restaurantId is string && data.restaurantId.size() <= 128 &&
         data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 120 &&
-        (!('restaurantOwnerId' in data) || (data.restaurantOwnerId is string && data.restaurantOwnerId.size() <= 128)) &&
-        (!('restaurantOwnerEmail' in data) || (data.restaurantOwnerEmail is string && data.restaurantOwnerEmail.size() <= 160)) &&
         data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
-        data.items[0] is map && data.items[0].name is string && data.items[0].name.size() <= 160 &&
-        data.items[0].pricePkr is number && data.items[0].quantity is number;
+        data.items[0] is map && data.items[0].name is string && data.items[0].pricePkr is number && data.items[0].quantity is number;
     }
 
     function isValidOrderPricingAndStatus(data) {
-      return (!('restaurantLat' in data) || data.restaurantLat is number) &&
-        (!('restaurantLng' in data) || data.restaurantLng is number) &&
-        (!('subtotalPkr' in data) || (data.subtotalPkr is number && data.subtotalPkr >= 0 && data.subtotalPkr <= 500000)) &&
+      return (!('subtotalPkr' in data) || (data.subtotalPkr is number && data.subtotalPkr >= 0 && data.subtotalPkr <= 500000)) &&
         (!('deliveryFeePkr' in data) || (data.deliveryFeePkr is number && data.deliveryFeePkr >= 0 && data.deliveryFeePkr <= 50000)) &&
-        data.totalPkr is number && data.totalPkr > 0 && data.totalPkr <= 500000 &&
-        data.paymentMethod in ['COD', 'JAZZCASH', 'EASYPAISA', 'CARD'] &&
-        data.status in ['placed', 'confirmed', 'preparing', 'picked_up', 'on_the_way', 'delivered', 'cancelled'] &&
-        (!('awaitingRiderDispatch' in data) || data.awaitingRiderDispatch is bool) &&
-        (!('acceptedByBusinessAt' in data) || (data.acceptedByBusinessAt is string && data.acceptedByBusinessAt.size() <= 40)) &&
-        (!('rejectedByBusinessAt' in data) || (data.rejectedByBusinessAt is string && data.rejectedByBusinessAt.size() <= 40)) &&
-        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() >= 2 && data.rejectionReason.size() <= 300)) &&
-        (!('cancelledBy' in data) || data.cancelledBy in ['customer', 'business', 'admin']) &&
-        (!('cancelledAt' in data) || (data.cancelledAt is string && data.cancelledAt.size() <= 40)) &&
-        (!('cancellationReason' in data) || (data.cancellationReason is string && data.cancellationReason.size() >= 2 && data.cancellationReason.size() <= 300)) &&
-        (!('riderAcceptedAt' in data) || (data.riderAcceptedAt is string && data.riderAcceptedAt.size() <= 40)) &&
-        (!('pickedUpAt' in data) || (data.pickedUpAt is string && data.pickedUpAt.size() <= 40)) &&
-        data.deliveryAddress is string && data.deliveryAddress.size() >= 3 && data.deliveryAddress.size() <= 300 &&
-        data.deliveryLat is number && data.deliveryLng is number;
-    }
-
-    function isValidOrderLogisticsAndExtras(data) {
-      return (!('riderId' in data) || (data.riderId is string && data.riderId.size() <= 128)) &&
-        (!('riderName' in data) || (data.riderName is string && data.riderName.size() <= 100)) &&
-        (!('riderPhone' in data) || (data.riderPhone is string && data.riderPhone.size() <= 30)) &&
-        (!('riderEmail' in data) || (data.riderEmail is string && data.riderEmail.size() <= 160)) &&
-        (!('riderLat' in data) || data.riderLat is number) &&
-        (!('riderLng' in data) || data.riderLng is number) &&
-        (!('etaMinutes' in data) || (data.etaMinutes is number && data.etaMinutes >= 0 && data.etaMinutes <= 600)) &&
-        (!('distanceKm' in data) || (data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 500)) &&
         (!('tipPkr' in data) || (data.tipPkr is number && data.tipPkr >= 0 && data.tipPkr <= 50000)) &&
         (!('riderEarningPkr' in data) || (data.riderEarningPkr is number && data.riderEarningPkr >= 0 && data.riderEarningPkr <= 50000)) &&
-        (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30)) &&
-        (!('deliveryNotes' in data) || (data.deliveryNotes is string && data.deliveryNotes.size() <= 240)) &&
+        data.totalPkr is number && data.totalPkr > 0 && data.totalPkr <= 500000 &&
+        data.paymentMethod in ['COD', 'JAZZCASH', 'EASYPAISA', 'CARD'] &&
         (!('paymentStatus' in data) || data.paymentStatus in ['pending_cod', 'paid', 'refunded']) &&
-        (!('paymentRef' in data) || (data.paymentRef is string && data.paymentRef.size() <= 80)) &&
-        (!('paymentProofImage' in data) || (data.paymentProofImage is string && data.paymentProofImage.size() <= 120000)) &&
-        (!('driverRating' in data) || (data.driverRating is number && data.driverRating >= 1 && data.driverRating <= 5)) &&
-        (!('driverReview' in data) || (data.driverReview is string && data.driverReview.size() <= 400)) &&
-        (!('driverTags' in data) || (data.driverTags is list && data.driverTags.size() <= 8 && (data.driverTags.size() == 0 || (data.driverTags[0] is string && data.driverTags[0].size() <= 40)))) &&
-        (!('officeSettled' in data) || data.officeSettled is bool) &&
-        (!('officeSettledAt' in data) || (data.officeSettledAt is string && data.officeSettledAt.size() <= 40)) &&
+        data.status in ['placed', 'confirmed', 'preparing', 'picked_up', 'on_the_way', 'delivered', 'cancelled'] &&
+        (!('cancelledBy' in data) || data.cancelledBy in ['customer', 'business', 'admin']) &&
         (!('orderSource' in data) || data.orderSource in ['app', 'whatsapp']) &&
+        data.deliveryAddress is string && data.deliveryAddress.size() >= 3 && data.deliveryAddress.size() <= 300 &&
+        data.deliveryLat is number && data.deliveryLng is number &&
+        (!('paymentProofImage' in data) || (data.paymentProofImage is string && data.paymentProofImage.size() <= 120000)) &&
         (!('whatsappItemPhoto' in data) || (data.whatsappItemPhoto is string && data.whatsappItemPhoto.size() <= 120000)) &&
-        (!('whatsappItemNote' in data) || (data.whatsappItemNote is string && data.whatsappItemNote.size() <= 500)) &&
-        (!('whatsappOrderLink' in data) || (data.whatsappOrderLink is string && data.whatsappOrderLink.size() <= 500)) &&
-        (!('whatsappAmountAlreadyPaid' in data) || data.whatsappAmountAlreadyPaid is bool) &&
-        (!('whatsappAmountAlreadyPaidAt' in data) || (data.whatsappAmountAlreadyPaidAt is string && data.whatsappAmountAlreadyPaidAt.size() <= 40)) &&
-        (!('hasDeliveryProof' in data) || data.hasDeliveryProof is bool) &&
-        (!('deliveryProofCapturedAt' in data) || (data.deliveryProofCapturedAt is string && data.deliveryProofCapturedAt.size() <= 40)) &&
-        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
-        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+        (!('driverRating' in data) || (data.driverRating is number && data.driverRating >= 1 && data.driverRating <= 5)) &&
+        (!('driverTags' in data) || (data.driverTags is list && data.driverTags.size() <= 8));
     }
 
     function isValidOrder(data) {
-      return isValidOrderCore(data) &&
-        isValidOrderPricingAndStatus(data) &&
-        isValidOrderLogisticsAndExtras(data);
+      return isValidOrderCore(data) && isValidOrderPricingAndStatus(data);
     }
 
     function isValidDeliveryProof(data) {
@@ -422,15 +384,10 @@ service cloud.firestore {
         ]);
     }
 
-    function isValidAppSettingsCore(data) {
-      return data.whatsappNumber is string && data.whatsappNumber.size() >= 7 && data.whatsappNumber.size() <= 30 &&
-        (!('welcomeTitle' in data) || (data.welcomeTitle is string && data.welcomeTitle.size() <= 120)) &&
-        (!('welcomeSubtitle' in data) || (data.welcomeSubtitle is string && data.welcomeSubtitle.size() <= 240)) &&
-        (!('deletedBusinessIds' in data) || (
-          data.deletedBusinessIds is list &&
-          data.deletedBusinessIds.size() <= 200 &&
-          (data.deletedBusinessIds.size() == 0 || isValidId(data.deletedBusinessIds[0]))
-        )) &&
+    function isValidAppSettings(data) {
+      return isValidAppSettingsKeys(data) &&
+        data.whatsappNumber is string && data.whatsappNumber.size() >= 7 && data.whatsappNumber.size() <= 30 &&
+        (!('deletedBusinessIds' in data) || (data.deletedBusinessIds is list && data.deletedBusinessIds.size() <= 200)) &&
         (!('businessCategories' in data) || (
           data.businessCategories is list &&
           data.businessCategories.size() >= 1 &&
@@ -449,65 +406,10 @@ service cloud.firestore {
         (!('firstOrderFreeDeliveryMinOrderPkr' in data) || (data.firstOrderFreeDeliveryMinOrderPkr is number && data.firstOrderFreeDeliveryMinOrderPkr >= 0 && data.firstOrderFreeDeliveryMinOrderPkr <= 50000)) &&
         (!('globalFreeDeliveryEnabled' in data) || data.globalFreeDeliveryEnabled is bool) &&
         (!('globalFreeDeliveryMinOrderPkr' in data) || (data.globalFreeDeliveryMinOrderPkr is number && data.globalFreeDeliveryMinOrderPkr >= 0 && data.globalFreeDeliveryMinOrderPkr <= 50000)) &&
-        (!('deliveryOfferBannerText' in data) || (data.deliveryOfferBannerText is string && data.deliveryOfferBannerText.size() <= 200));
-    }
-
-    function isValidAppSettingsPoliciesAndControls(data) {
-      return (!('customerFreeCancelBeforeAccept' in data) || data.customerFreeCancelBeforeAccept is bool) &&
-        (!('customerLateCancelFeePkr' in data) || (data.customerLateCancelFeePkr is number && data.customerLateCancelFeePkr >= 0 && data.customerLateCancelFeePkr <= 5000)) &&
-        (!('customerRefundWindowHours' in data) || (data.customerRefundWindowHours is number && data.customerRefundWindowHours >= 1 && data.customerRefundWindowHours <= 168)) &&
-        (!('customerPolicyRules' in data) || (data.customerPolicyRules is string && data.customerPolicyRules.size() <= 4000)) &&
-        (!('businessResponseSlaMinutes' in data) || (data.businessResponseSlaMinutes is number && data.businessResponseSlaMinutes >= 1 && data.businessResponseSlaMinutes <= 60)) &&
-        (!('businessMaxMonthlyCancellations' in data) || (data.businessMaxMonthlyCancellations is number && data.businessMaxMonthlyCancellations >= 1 && data.businessMaxMonthlyCancellations <= 50)) &&
-        (!('businessCancelPenaltyPkr' in data) || (data.businessCancelPenaltyPkr is number && data.businessCancelPenaltyPkr >= 0 && data.businessCancelPenaltyPkr <= 10000)) &&
-        (!('businessPolicyRules' in data) || (data.businessPolicyRules is string && data.businessPolicyRules.size() <= 4000)) &&
-        (!('playAndroidPackageName' in data) || (data.playAndroidPackageName is string && data.playAndroidPackageName.size() <= 120)) &&
-        (!('playSha256Fingerprint' in data) || (data.playSha256Fingerprint is string && data.playSha256Fingerprint.size() <= 120)) &&
-        (!('playDeveloperName' in data) || (data.playDeveloperName is string && data.playDeveloperName.size() <= 100)) &&
-        (!('playSupportEmail' in data) || (data.playSupportEmail is string && data.playSupportEmail.size() <= 160)) &&
-        (!('playProductionUrl' in data) || (data.playProductionUrl is string && data.playProductionUrl.size() <= 300)) &&
-        (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
-        (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 400)) &&
-        (!('announcementEnabled' in data) || data.announcementEnabled is bool) &&
-        (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 300)) &&
-        (!('acceptingOrders' in data) || data.acceptingOrders is bool) &&
-        (!('whatsappOrdersEnabled' in data) || data.whatsappOrdersEnabled is bool) &&
-        (!('businessRegistrationEnabled' in data) || data.businessRegistrationEnabled is bool) &&
-        (!('codEnabled' in data) || data.codEnabled is bool) &&
-        (!('jazzCashEnabled' in data) || data.jazzCashEnabled is bool) &&
-        (!('easyPaisaEnabled' in data) || data.easyPaisaEnabled is bool) &&
-        (!('cardEnabled' in data) || data.cardEnabled is bool);
-    }
-
-    function isValidAppSettingsLegalAndAds(data) {
-      return (!('globalMinOrderPkr' in data) || (data.globalMinOrderPkr is number && data.globalMinOrderPkr >= 0 && data.globalMinOrderPkr <= 50000)) &&
         (!('platformCommissionPercent' in data) || (data.platformCommissionPercent is number && data.platformCommissionPercent >= 0 && data.platformCommissionPercent <= 50)) &&
-        (!('legalEntityName' in data) || (data.legalEntityName is string && data.legalEntityName.size() <= 160)) &&
-        (!('legalJurisdiction' in data) || (data.legalJurisdiction is string && data.legalJurisdiction.size() <= 120)) &&
-        (!('legalBusinessAddress' in data) || (data.legalBusinessAddress is string && data.legalBusinessAddress.size() <= 240)) &&
-        (!('minimumAgeYears' in data) || (data.minimumAgeYears is number && data.minimumAgeYears >= 13 && data.minimumAgeYears <= 21)) &&
-        (!('termsOfServiceRules' in data) || (data.termsOfServiceRules is string && data.termsOfServiceRules.size() <= 6000)) &&
-        (!('advertisingEnabled' in data) || data.advertisingEnabled is bool) &&
-        (!('adBannerDailyRatePkr' in data) || (data.adBannerDailyRatePkr is number && data.adBannerDailyRatePkr >= 0 && data.adBannerDailyRatePkr <= 100000)) &&
-        (!('adTopStoreDailyRatePkr' in data) || (data.adTopStoreDailyRatePkr is number && data.adTopStoreDailyRatePkr >= 0 && data.adTopStoreDailyRatePkr <= 100000)) &&
-        (!('adProductBoostDailyRatePkr' in data) || (data.adProductBoostDailyRatePkr is number && data.adProductBoostDailyRatePkr >= 0 && data.adProductBoostDailyRatePkr <= 100000)) &&
-        (!('maxActiveBannerAds' in data) || (data.maxActiveBannerAds is number && data.maxActiveBannerAds >= 1 && data.maxActiveBannerAds <= 12)) &&
-        (!('adPaymentJazzCashName' in data) || (data.adPaymentJazzCashName is string && data.adPaymentJazzCashName.size() <= 100)) &&
-        (!('adPaymentJazzCashNumber' in data) || (data.adPaymentJazzCashNumber is string && data.adPaymentJazzCashNumber.size() <= 40)) &&
-        (!('adPaymentEasyPaisaName' in data) || (data.adPaymentEasyPaisaName is string && data.adPaymentEasyPaisaName.size() <= 100)) &&
-        (!('adPaymentEasyPaisaNumber' in data) || (data.adPaymentEasyPaisaNumber is string && data.adPaymentEasyPaisaNumber.size() <= 40)) &&
-        (!('adPaymentBankName' in data) || (data.adPaymentBankName is string && data.adPaymentBankName.size() <= 100)) &&
-        (!('adPaymentBankAccountTitle' in data) || (data.adPaymentBankAccountTitle is string && data.adPaymentBankAccountTitle.size() <= 120)) &&
-        (!('adPaymentBankAccountNumber' in data) || (data.adPaymentBankAccountNumber is string && data.adPaymentBankAccountNumber.size() <= 80)) &&
-        (!('adPaymentInstructions' in data) || (data.adPaymentInstructions is string && data.adPaymentInstructions.size() <= 500)) &&
-        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
-    }
-
-    function isValidAppSettings(data) {
-      return isValidAppSettingsKeys(data) &&
-        isValidAppSettingsCore(data) &&
-        isValidAppSettingsPoliciesAndControls(data) &&
-        isValidAppSettingsLegalAndAds(data);
+        (!('globalMinOrderPkr' in data) || (data.globalMinOrderPkr is number && data.globalMinOrderPkr >= 0 && data.globalMinOrderPkr <= 50000)) &&
+        (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
+        (!('acceptingOrders' in data) || data.acceptingOrders is bool);
     }
 
     function isValidBusinessPayout(data) {
