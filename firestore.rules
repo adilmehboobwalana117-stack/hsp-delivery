@@ -27,9 +27,17 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isUserEmail(emailVal) {
+      return isVerified() &&
+        request.auth.token.email is string &&
+        emailVal is string &&
+        emailVal.lower() == request.auth.token.email.lower();
+    }
+
     function isAdmin() {
       return isVerified() && (
-        request.auth.token.email in ['adilmehboobwalana117@gmail.com', 'adzivopk@gmail.com'] ||
+        (request.auth.token.email is string &&
+          request.auth.token.email.lower() in ['adilmehboobwalana117@gmail.com', 'adzivopk@gmail.com']) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -52,7 +60,7 @@ service cloud.firestore {
       return val is string && val.size() <= 10 && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
     }
 
-    function isValidRestaurant(data) {
+    function isValidRestaurantCore(data) {
       return data.keys().hasAll(['name', 'cuisine', 'city', 'address', 'lat', 'lng', 'ownerId']) &&
         data.keys().hasOnly([
           'name', 'urduName', 'businessType', 'cuisine', 'city', 'address', 'lat', 'lng',
@@ -62,6 +70,8 @@ service cloud.firestore {
           'ownerId', 'ownerEmail', 'ownerPhone', 'businessLoginId',
           'approvalStatus',
           'payoutAccountMethod', 'payoutBankName', 'payoutAccountTitle', 'payoutAccountNumber',
+          'freeDelivery', 'freeDeliveryMinOrderPkr',
+          'useCustomDeliveryRates', 'customBaseKm', 'customBaseFeePkr', 'customExtraPerKmPkr',
           'createdAt', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
@@ -75,11 +85,20 @@ service cloud.firestore {
         (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
         (!('ownerPhone' in data) || (data.ownerPhone is string && data.ownerPhone.size() <= 30)) &&
         (!('businessLoginId' in data) || (data.businessLoginId is string && data.businessLoginId.size() <= 32)) &&
-        (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
-        (!('payoutAccountMethod' in data) || data.payoutAccountMethod in ['BANK', 'JAZZCASH', 'EASYPAISA']) &&
+        (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']);
+    }
+
+    function isValidRestaurantDetails(data) {
+      return (!('payoutAccountMethod' in data) || data.payoutAccountMethod in ['BANK', 'JAZZCASH', 'EASYPAISA']) &&
         (!('payoutBankName' in data) || (data.payoutBankName is string && data.payoutBankName.size() <= 100)) &&
         (!('payoutAccountTitle' in data) || (data.payoutAccountTitle is string && data.payoutAccountTitle.size() <= 120)) &&
         (!('payoutAccountNumber' in data) || (data.payoutAccountNumber is string && data.payoutAccountNumber.size() <= 80)) &&
+        (!('freeDelivery' in data) || data.freeDelivery is bool) &&
+        (!('freeDeliveryMinOrderPkr' in data) || (data.freeDeliveryMinOrderPkr is number && data.freeDeliveryMinOrderPkr >= 0 && data.freeDeliveryMinOrderPkr <= 50000)) &&
+        (!('useCustomDeliveryRates' in data) || data.useCustomDeliveryRates is bool) &&
+        (!('customBaseKm' in data) || (data.customBaseKm is number && data.customBaseKm >= 0.5 && data.customBaseKm <= 50)) &&
+        (!('customBaseFeePkr' in data) || (data.customBaseFeePkr is number && data.customBaseFeePkr >= 0 && data.customBaseFeePkr <= 50000)) &&
+        (!('customExtraPerKmPkr' in data) || (data.customExtraPerKmPkr is number && data.customExtraPerKmPkr >= 0 && data.customExtraPerKmPkr <= 10000)) &&
         (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 120000)) &&
         (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
         (!('reviewCount' in data) || (data.reviewCount is number && data.reviewCount >= 0)) &&
@@ -93,6 +112,10 @@ service cloud.firestore {
         (!('deliveryCloseTime' in data) || isValidTimeHHMM(data.deliveryCloseTime)) &&
         (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidRestaurant(data) {
+      return isValidRestaurantCore(data) && isValidRestaurantDetails(data);
     }
 
     function isValidMenuItem(data) {
@@ -142,7 +165,7 @@ service cloud.firestore {
         data.createdAt is string && data.createdAt.size() <= 40;
     }
 
-    function isValidOrder(data) {
+    function isValidOrderCore(data) {
       return data.keys().hasAll([
           'orderCode', 'customerId', 'customerName', 'restaurantId', 'restaurantName',
           'city', 'items', 'totalPkr', 'paymentMethod', 'status',
@@ -176,8 +199,11 @@ service cloud.firestore {
         data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
         data.items[0] is map && data.items[0].name is string && data.items[0].name.size() <= 160 &&
-        data.items[0].pricePkr is number && data.items[0].quantity is number &&
-        (!('restaurantLat' in data) || data.restaurantLat is number) &&
+        data.items[0].pricePkr is number && data.items[0].quantity is number;
+    }
+
+    function isValidOrderPricingAndStatus(data) {
+      return (!('restaurantLat' in data) || data.restaurantLat is number) &&
         (!('restaurantLng' in data) || data.restaurantLng is number) &&
         (!('subtotalPkr' in data) || (data.subtotalPkr is number && data.subtotalPkr >= 0 && data.subtotalPkr <= 500000)) &&
         (!('deliveryFeePkr' in data) || (data.deliveryFeePkr is number && data.deliveryFeePkr >= 0 && data.deliveryFeePkr <= 50000)) &&
@@ -194,8 +220,11 @@ service cloud.firestore {
         (!('riderAcceptedAt' in data) || (data.riderAcceptedAt is string && data.riderAcceptedAt.size() <= 40)) &&
         (!('pickedUpAt' in data) || (data.pickedUpAt is string && data.pickedUpAt.size() <= 40)) &&
         data.deliveryAddress is string && data.deliveryAddress.size() >= 3 && data.deliveryAddress.size() <= 300 &&
-        data.deliveryLat is number && data.deliveryLng is number &&
-        (!('riderId' in data) || (data.riderId is string && data.riderId.size() <= 128)) &&
+        data.deliveryLat is number && data.deliveryLng is number;
+    }
+
+    function isValidOrderLogisticsAndExtras(data) {
+      return (!('riderId' in data) || (data.riderId is string && data.riderId.size() <= 128)) &&
         (!('riderName' in data) || (data.riderName is string && data.riderName.size() <= 100)) &&
         (!('riderPhone' in data) || (data.riderPhone is string && data.riderPhone.size() <= 30)) &&
         (!('riderEmail' in data) || (data.riderEmail is string && data.riderEmail.size() <= 160)) &&
@@ -225,6 +254,12 @@ service cloud.firestore {
         (!('deliveryProofCapturedAt' in data) || (data.deliveryProofCapturedAt is string && data.deliveryProofCapturedAt.size() <= 40)) &&
         (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidOrder(data) {
+      return isValidOrderCore(data) &&
+        isValidOrderPricingAndStatus(data) &&
+        isValidOrderLogisticsAndExtras(data);
     }
 
     function isValidDeliveryProof(data) {
@@ -320,7 +355,7 @@ service cloud.firestore {
         data.active is bool;
     }
 
-    function isValidAppSettings(data) {
+    function isValidAppSettingsKeys(data) {
       return data.keys().hasAll(['whatsappNumber']) &&
         data.keys().hasOnly([
           'whatsappNumber',
@@ -334,6 +369,11 @@ service cloud.firestore {
           'riderBaseKm',
           'riderBasePayPkr',
           'riderExtraPerKmPkr',
+          'firstOrderFreeDeliveryEnabled',
+          'firstOrderFreeDeliveryMinOrderPkr',
+          'globalFreeDeliveryEnabled',
+          'globalFreeDeliveryMinOrderPkr',
+          'deliveryOfferBannerText',
           'customerFreeCancelBeforeAccept',
           'customerLateCancelFeePkr',
           'customerRefundWindowHours',
@@ -379,8 +419,11 @@ service cloud.firestore {
           'adPaymentBankAccountNumber',
           'adPaymentInstructions',
           'updatedAt'
-        ]) &&
-        data.whatsappNumber is string && data.whatsappNumber.size() >= 7 && data.whatsappNumber.size() <= 30 &&
+        ]);
+    }
+
+    function isValidAppSettingsCore(data) {
+      return data.whatsappNumber is string && data.whatsappNumber.size() >= 7 && data.whatsappNumber.size() <= 30 &&
         (!('welcomeTitle' in data) || (data.welcomeTitle is string && data.welcomeTitle.size() <= 120)) &&
         (!('welcomeSubtitle' in data) || (data.welcomeSubtitle is string && data.welcomeSubtitle.size() <= 240)) &&
         (!('deletedBusinessIds' in data) || (
@@ -402,7 +445,15 @@ service cloud.firestore {
         (!('riderBaseKm' in data) || (data.riderBaseKm is number && data.riderBaseKm >= 0.5 && data.riderBaseKm <= 50)) &&
         (!('riderBasePayPkr' in data) || (data.riderBasePayPkr is number && data.riderBasePayPkr >= 0 && data.riderBasePayPkr <= 50000)) &&
         (!('riderExtraPerKmPkr' in data) || (data.riderExtraPerKmPkr is number && data.riderExtraPerKmPkr >= 0 && data.riderExtraPerKmPkr <= 10000)) &&
-        (!('customerFreeCancelBeforeAccept' in data) || data.customerFreeCancelBeforeAccept is bool) &&
+        (!('firstOrderFreeDeliveryEnabled' in data) || data.firstOrderFreeDeliveryEnabled is bool) &&
+        (!('firstOrderFreeDeliveryMinOrderPkr' in data) || (data.firstOrderFreeDeliveryMinOrderPkr is number && data.firstOrderFreeDeliveryMinOrderPkr >= 0 && data.firstOrderFreeDeliveryMinOrderPkr <= 50000)) &&
+        (!('globalFreeDeliveryEnabled' in data) || data.globalFreeDeliveryEnabled is bool) &&
+        (!('globalFreeDeliveryMinOrderPkr' in data) || (data.globalFreeDeliveryMinOrderPkr is number && data.globalFreeDeliveryMinOrderPkr >= 0 && data.globalFreeDeliveryMinOrderPkr <= 50000)) &&
+        (!('deliveryOfferBannerText' in data) || (data.deliveryOfferBannerText is string && data.deliveryOfferBannerText.size() <= 200));
+    }
+
+    function isValidAppSettingsPoliciesAndControls(data) {
+      return (!('customerFreeCancelBeforeAccept' in data) || data.customerFreeCancelBeforeAccept is bool) &&
         (!('customerLateCancelFeePkr' in data) || (data.customerLateCancelFeePkr is number && data.customerLateCancelFeePkr >= 0 && data.customerLateCancelFeePkr <= 5000)) &&
         (!('customerRefundWindowHours' in data) || (data.customerRefundWindowHours is number && data.customerRefundWindowHours >= 1 && data.customerRefundWindowHours <= 168)) &&
         (!('customerPolicyRules' in data) || (data.customerPolicyRules is string && data.customerPolicyRules.size() <= 4000)) &&
@@ -425,8 +476,11 @@ service cloud.firestore {
         (!('codEnabled' in data) || data.codEnabled is bool) &&
         (!('jazzCashEnabled' in data) || data.jazzCashEnabled is bool) &&
         (!('easyPaisaEnabled' in data) || data.easyPaisaEnabled is bool) &&
-        (!('cardEnabled' in data) || data.cardEnabled is bool) &&
-        (!('globalMinOrderPkr' in data) || (data.globalMinOrderPkr is number && data.globalMinOrderPkr >= 0 && data.globalMinOrderPkr <= 50000)) &&
+        (!('cardEnabled' in data) || data.cardEnabled is bool);
+    }
+
+    function isValidAppSettingsLegalAndAds(data) {
+      return (!('globalMinOrderPkr' in data) || (data.globalMinOrderPkr is number && data.globalMinOrderPkr >= 0 && data.globalMinOrderPkr <= 50000)) &&
         (!('platformCommissionPercent' in data) || (data.platformCommissionPercent is number && data.platformCommissionPercent >= 0 && data.platformCommissionPercent <= 50)) &&
         (!('legalEntityName' in data) || (data.legalEntityName is string && data.legalEntityName.size() <= 160)) &&
         (!('legalJurisdiction' in data) || (data.legalJurisdiction is string && data.legalJurisdiction.size() <= 120)) &&
@@ -447,6 +501,13 @@ service cloud.firestore {
         (!('adPaymentBankAccountNumber' in data) || (data.adPaymentBankAccountNumber is string && data.adPaymentBankAccountNumber.size() <= 80)) &&
         (!('adPaymentInstructions' in data) || (data.adPaymentInstructions is string && data.adPaymentInstructions.size() <= 500)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidAppSettings(data) {
+      return isValidAppSettingsKeys(data) &&
+        isValidAppSettingsCore(data) &&
+        isValidAppSettingsPoliciesAndControls(data) &&
+        isValidAppSettingsLegalAndAds(data);
     }
 
     function isValidBusinessPayout(data) {
@@ -559,33 +620,47 @@ service cloud.firestore {
         data.updatedAt is string && data.updatedAt.size() <= 40;
     }
 
-    // 1. Users (PII isolated to owner or admin)
+    // 1. Users (PII isolated to owner or HSP Admin Office)
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow create: if isValidId(userId) && isVerified() && request.auth.uid == userId && isValidUserProfile(incoming());
-      allow update: if isValidId(userId) && isVerified() && request.auth.uid == userId && isValidUserProfile(incoming()) &&
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin()) && isValidUserProfile(incoming());
+      allow update: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin()) && isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid;
       allow delete: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
     }
 
-    // 2. Restaurants / Businesses (Public directory; non-admins create as 'pending' until App Owner approves)
+    // 2. Restaurants / Businesses (Public directory; auto-published on registration while delivery pricing stays Admin-only)
     match /restaurants/{restaurantId} {
       allow get: if isValidId(restaurantId);
       allow list: if true;
       allow create: if isValidId(restaurantId) && isVerified() &&
-        isValidRestaurant(incoming()) && incoming().ownerId == request.auth.uid && (
+        isValidRestaurant(incoming()) && (
           isAdmin() ||
-          ('approvalStatus' in incoming() && incoming().approvalStatus == 'pending')
+          (
+            incoming().ownerId == request.auth.uid &&
+            (!('approvalStatus' in incoming()) || incoming().approvalStatus in ['approved', 'pending']) &&
+            !('freeDelivery' in incoming()) &&
+            !('freeDeliveryMinOrderPkr' in incoming()) &&
+            !('useCustomDeliveryRates' in incoming()) &&
+            !('customBaseKm' in incoming()) &&
+            !('customBaseFeePkr' in incoming()) &&
+            !('customExtraPerKmPkr' in incoming())
+          )
         );
       allow update: if isValidId(restaurantId) && isVerified() && isValidRestaurant(incoming()) && (
         isAdmin() ||
         (
           (
             existing().ownerId == request.auth.uid ||
-            ('ownerEmail' in existing() && existing().ownerEmail == request.auth.token.email)
+            ('ownerEmail' in existing() && isUserEmail(existing().ownerEmail))
           ) &&
           incoming().ownerId == existing().ownerId &&
-          !incoming().diff(existing()).affectedKeys().hasAny(['approvalStatus', 'businessLoginId', 'ownerEmail'])
+          !incoming().diff(existing()).affectedKeys().hasAny([
+            'approvalStatus', 'businessLoginId', 'ownerEmail',
+            'freeDelivery', 'freeDeliveryMinOrderPkr',
+            'useCustomDeliveryRates', 'customBaseKm', 'customBaseFeePkr', 'customExtraPerKmPkr'
+          ])
         ) ||
         incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'reviewCount', 'updatedAt'])
       );
@@ -603,7 +678,7 @@ service cloud.firestore {
               exists(/databases/$(database)/documents/restaurants/$(restaurantId)) && (
                 get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerId == request.auth.uid ||
                 ('ownerEmail' in get(/databases/$(database)/documents/restaurants/$(restaurantId)).data &&
-                  get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerEmail == request.auth.token.email)
+                  isUserEmail(get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerEmail))
               )
             )
           );
@@ -615,7 +690,7 @@ service cloud.firestore {
               exists(/databases/$(database)/documents/restaurants/$(restaurantId)) && (
                 get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerId == request.auth.uid ||
                 ('ownerEmail' in get(/databases/$(database)/documents/restaurants/$(restaurantId)).data &&
-                  get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerEmail == request.auth.token.email)
+                  isUserEmail(get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerEmail))
               )
             )
           );
@@ -627,7 +702,7 @@ service cloud.firestore {
               exists(/databases/$(database)/documents/restaurants/$(restaurantId)) && (
                 get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerId == request.auth.uid ||
                 ('ownerEmail' in get(/databases/$(database)/documents/restaurants/$(restaurantId)).data &&
-                  get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerEmail == request.auth.token.email)
+                  isUserEmail(get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerEmail))
               )
             )
           ))

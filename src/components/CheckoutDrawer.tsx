@@ -33,7 +33,7 @@ import { formatPkr } from '../data/pakistanData';
 import { LoyaltyTierInfo } from '../utils/loyalty';
 import { resolveCancellationPolicies } from '../utils/policies';
 import {
-  calculateCustomerDeliveryFeePkr,
+  calculateRestaurantDeliveryFeePkr,
   calculateRiderDeliveryEarningPkr,
   calculateRoadDistanceKm,
   resolveDeliveryRates,
@@ -53,6 +53,7 @@ interface CheckoutDrawerProps {
   defaultCustomerName: string;
   loyaltyTier: LoyaltyTierInfo;
   completedOrdersCount: number;
+  isFirstOrder?: boolean;
   deliveryRates?: DeliveryRates;
   cancellationPolicies?: CancellationPolicies;
   appSettings?: AppSettings;
@@ -87,6 +88,7 @@ export function CheckoutDrawer({
   defaultCustomerName,
   loyaltyTier,
   completedOrdersCount,
+  isFirstOrder = false,
   deliveryRates,
   cancellationPolicies,
   appSettings,
@@ -180,7 +182,11 @@ export function CheckoutDrawer({
   if (!open || !restaurant) return null;
 
   const subtotal = items.reduce((sum, item) => sum + item.pricePkr * item.quantity, 0);
-  const deliveryFee = calculateCustomerDeliveryFeePkr(distanceKm, rates);
+  const deliveryCalc = calculateRestaurantDeliveryFeePkr(restaurant, distanceKm, rates, subtotal, {
+    appSettings,
+    isFirstOrder,
+  });
+  const deliveryFee = deliveryCalc.feePkr;
   const riderEarningPkr = calculateRiderDeliveryEarningPkr(distanceKm, rates);
   const safeTip = Math.max(0, Math.round(tipPkr || 0));
   const total = subtotal + deliveryFee + safeTip;
@@ -819,14 +825,51 @@ export function CheckoutDrawer({
               </div>
               <div className="flex justify-between items-start text-zinc-400">
                 <div>
-                  <span>Delivery Charges ({distanceKm.toFixed(1)} km)</span>
+                  <span className="inline-flex items-center gap-1.5 flex-wrap">
+                    Delivery Charges ({distanceKm.toFixed(1)} km)
+                    {deliveryCalc.isFreeApplied && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-extrabold text-emerald-300 uppercase">
+                        {deliveryCalc.freeOfferLabel || 'Free Delivery'}
+                      </span>
+                    )}
+                    {!deliveryCalc.isFreeApplied && deliveryCalc.pricing.useCustomDeliveryRates && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-[10px] font-extrabold text-yellow-300 uppercase">
+                        Store Rate
+                      </span>
+                    )}
+                  </span>
                   <p className="text-[11px] text-zinc-500">
-                    {distanceKm <= rates.customerBaseKm
-                      ? `Base rate within ${rates.customerBaseKm} km (Rs. ${rates.customerBaseFeePkr})`
-                      : `Rs. ${rates.customerBaseFeePkr} base + Rs. ${rates.customerExtraPerKmPkr}/km × ${(distanceKm - rates.customerBaseKm).toFixed(1)} km`}
+                    {deliveryCalc.isFreeApplied
+                      ? deliveryCalc.freeReason === 'first_order_free'
+                        ? 'Welcome gift! Your 1st order delivery fee is waived by HSP delivery.'
+                        : deliveryCalc.freeReason === 'global_free'
+                          ? 'App-wide Free Delivery Promotion applied automatically.'
+                          : `Special Free Delivery offer enabled for ${restaurant.name}`
+                      : distanceKm <= deliveryCalc.pricing.baseKm
+                        ? `Base rate within ${deliveryCalc.pricing.baseKm} km (Rs. ${deliveryCalc.pricing.baseFeePkr})`
+                        : `Rs. ${deliveryCalc.pricing.baseFeePkr} base + Rs. ${deliveryCalc.pricing.extraPerKmPkr}/km × ${(distanceKm - deliveryCalc.pricing.baseKm).toFixed(1)} km`}
                   </p>
+                  {!deliveryCalc.isFreeApplied && deliveryCalc.minOrderHint && (
+                    <p className="text-[11px] font-bold text-emerald-400 mt-0.5">
+                      Add {formatPkr(deliveryCalc.minOrderHint.neededPkr)} more to unlock{' '}
+                      {deliveryCalc.minOrderHint.offerLabel}!
+                    </p>
+                  )}
                 </div>
-                <span className="font-mono-tabular text-amber-300">{formatPkr(deliveryFee)}</span>
+                <div className="text-right font-mono-tabular">
+                  {deliveryCalc.isFreeApplied ? (
+                    <div className="flex items-center gap-1.5">
+                      {deliveryCalc.standardFeePkr > 0 && (
+                        <span className="text-xs line-through text-zinc-500">
+                          {formatPkr(deliveryCalc.standardFeePkr)}
+                        </span>
+                      )}
+                      <span className="font-extrabold text-emerald-400">FREE</span>
+                    </div>
+                  ) : (
+                    <span className="text-amber-300">{formatPkr(deliveryFee)}</span>
+                  )}
+                </div>
               </div>
               {safeTip > 0 && (
                 <div className="flex justify-between text-emerald-400">

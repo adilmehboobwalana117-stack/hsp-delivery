@@ -88,7 +88,6 @@ import {
   PAKISTAN_CITIES,
   PRODUCT_CATEGORIES_BY_TYPE,
   formatPkr,
-  getSeedRiderMonthlyEarnings,
   resolveBusinessCategories,
 } from '../data/pakistanData';
 import {
@@ -97,7 +96,9 @@ import {
   calculateRiderDeliveryEarningPkr,
   calculateRoadDistanceKm,
   formatRiderRateSummary,
+  isFreeDeliveryOrder,
   resolveDeliveryRates,
+  resolveGuaranteedRiderDeliveryPayPkr,
 } from '../utils/pricing';
 import { downloadCsv, triggerPrintWithTitle } from '../utils/exportPrint';
 import { compressFoodImage } from '../utils/sound';
@@ -113,6 +114,7 @@ import { DeliveryProofModal } from './DeliveryProofModal';
 import { OrderZoneLogisticsPanel } from './OrderZoneLogisticsPanel';
 import { ZoneDensityMapOverlay } from './ZoneDensityMapOverlay';
 import { EditableCategoryInput } from './EditableCategoryInput';
+import { AdminDeliveryRatesOffersPanel } from './AdminDeliveryRatesOffersPanel';
 import { isActiveLogisticsOrder } from '../utils/deliveryZones';
 import {
   calculateOrderFeeBreakdown,
@@ -170,6 +172,7 @@ interface OperationsDashboardProps {
     status: 'approved' | 'rejected',
     businessLoginId?: string
   ) => Promise<void>;
+  onPublishAllStores?: () => Promise<void>;
   onAssignBusinessLoginId: (restaurantId: string, businessLoginId: string) => Promise<void>;
   onUpdateBusinessDetails: (restaurantId: string, updates: Partial<Restaurant>) => Promise<void>;
   onDeleteBusiness: (restaurantId: string) => Promise<void>;
@@ -265,6 +268,7 @@ export function OperationsDashboard({
   onUpdateOrderRiderEarning,
   onUpdateOrderPayment,
   onUpdateBusinessApproval,
+  onPublishAllStores,
   onAssignBusinessLoginId,
   onUpdateBusinessDetails,
   onDeleteBusiness,
@@ -980,6 +984,33 @@ export function OperationsDashboard({
     }, 3600);
   };
 
+  const formatSettingsSaveError = (err: unknown, fallback: string): string => {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    let detail = raw;
+    try {
+      const parsed = JSON.parse(raw) as { error?: string; authInfo?: { email?: string | null } };
+      if (parsed && typeof parsed.error === 'string') {
+        detail = parsed.error;
+        if (detail.toLowerCase().includes('permission') && parsed.authInfo?.email) {
+          return `Firebase rejected the save for ${parsed.authInfo.email} (${detail}). Please refresh the page and retry.`;
+        }
+      }
+    } catch {
+      // plain error text
+    }
+    const lower = detail.toLowerCase();
+    if (lower.includes('quota') || lower.includes('resource-exhausted')) {
+      return 'Firebase daily quota reached. Please try again later or upgrade your Firebase plan.';
+    }
+    if (lower.includes('offline') || lower.includes('unavailable') || lower.includes('network')) {
+      return 'You appear to be offline. Please check your internet connection and retry.';
+    }
+    if (detail && detail.length <= 180) {
+      return `${fallback} (${detail})`;
+    }
+    return fallback;
+  };
+
   const handleAddBusinessCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     setCategoryError('');
@@ -1004,8 +1035,8 @@ export function OperationsDashboard({
       });
       setNewCategoryName('');
       flashCategorySaved(`"${trimmed}" added & saved automatically.`);
-    } catch {
-      setCategoryError('Could not save store category. Please ensure you are signed in via HSP Admin Office Login.');
+    } catch (err) {
+      setCategoryError(formatSettingsSaveError(err, 'Could not save store category.'));
     } finally {
       setSavingCategories(false);
     }
@@ -1039,8 +1070,8 @@ export function OperationsDashboard({
       setEditingCategoryIndex(null);
       setEditingCategoryDraft('');
       flashCategorySaved(`Category updated to "${trimmed}" & saved automatically.`);
-    } catch {
-      setCategoryError('Could not update store category. Please try again.');
+    } catch (err) {
+      setCategoryError(formatSettingsSaveError(err, 'Could not update store category.'));
     } finally {
       setSavingCategories(false);
     }
@@ -1063,8 +1094,8 @@ export function OperationsDashboard({
         setEditingCategoryDraft('');
       }
       flashCategorySaved(`"${removedName}" removed & saved automatically.`);
-    } catch {
-      setCategoryError('Could not remove store category. Please try again.');
+    } catch (err) {
+      setCategoryError(formatSettingsSaveError(err, 'Could not remove store category.'));
     } finally {
       setSavingCategories(false);
     }
@@ -1079,8 +1110,8 @@ export function OperationsDashboard({
       setEditingCategoryIndex(null);
       setEditingCategoryDraft('');
       flashCategorySaved('Default business categories restored & saved.');
-    } catch {
-      setCategoryError('Could not reset categories. Please try again.');
+    } catch (err) {
+      setCategoryError(formatSettingsSaveError(err, 'Could not reset categories.'));
     } finally {
       setSavingCategories(false);
     }
@@ -1113,7 +1144,7 @@ export function OperationsDashboard({
         o.paymentMethod,
         o.deliveryFeePkr,
         o.tipPkr ?? 0,
-        o.riderEarningPkr ?? calculateRiderDeliveryEarningPkr(distKm, liveDeliveryRates),
+        resolveGuaranteedRiderDeliveryPayPkr(o, liveDeliveryRates),
         o.totalPkr,
         o.status,
         o.riderName || 'Unassigned',
@@ -1130,10 +1161,7 @@ export function OperationsDashboard({
       deliveredOrders.reduce((s, o) => s + o.deliveryFeePkr, 0),
       deliveredOrders.reduce((s, o) => s + (o.tipPkr ?? 0), 0),
       deliveredOrders.reduce(
-        (s, o) =>
-          s +
-          (o.riderEarningPkr ??
-            calculateRiderDeliveryEarningPkr(resolveOrderDistanceKm(o), liveDeliveryRates)),
+        (s, o) => s + resolveGuaranteedRiderDeliveryPayPkr(o, liveDeliveryRates),
         0
       ),
       deliveredOrders.reduce((s, o) => s + o.totalPkr, 0),
@@ -1601,15 +1629,11 @@ export function OperationsDashboard({
   }, [riderReportMode, riderReportDate, riderReportMonth, riderStartDate, riderEndDate]);
 
   const riderReportData = useMemo(() => {
-    const seedTrips = getSeedRiderMonthlyEarnings();
     const liveTrips = orders
       .filter((o) => o.status === 'delivered' && o.riderId)
       .map((o) => {
         const distKm = resolveOrderDistanceKm(o);
-        const riderPay =
-          typeof o.riderEarningPkr === 'number'
-            ? o.riderEarningPkr
-            : calculateRiderDeliveryEarningPkr(distKm, liveDeliveryRates);
+        const riderPay = resolveGuaranteedRiderDeliveryPayPkr(o, liveDeliveryRates);
         return {
           id: `live-${o.id}`,
           orderCode: o.orderCode,
@@ -1618,6 +1642,7 @@ export function OperationsDashboard({
           dropoffArea: o.deliveryAddress,
           city: o.city,
           deliveryFeePkr: riderPay,
+          isFreeDeliveryOffer: isFreeDeliveryOrder(o),
           tipPkr: o.tipPkr ?? 0,
           paymentMethod: o.paymentMethod,
           whatsappAmountAlreadyPaid: Boolean(o.whatsappAmountAlreadyPaid),
@@ -1628,18 +1653,7 @@ export function OperationsDashboard({
         };
       });
 
-    const seenCodes = new Set(liveTrips.map((t) => t.orderCode));
-    const mergedTrips = [
-      ...liveTrips,
-      ...seedTrips
-        .filter((e) => !seenCodes.has(e.orderCode))
-        .map((e) => ({
-          ...e,
-          whatsappAmountAlreadyPaid: false,
-          distanceKm: typeof e.distanceKm === 'number' && e.distanceKm > 0 ? Number(e.distanceKm.toFixed(1)) : 3.0,
-          orderTotalPkr: e.deliveryFeePkr + e.tipPkr,
-        })),
-    ].filter((t) => {
+    const mergedTrips = liveTrips.filter((t) => {
       if (riderReportMode === 'range') {
         const dayIso = (t.completedAt || '').slice(0, 10);
         if (dayIso < riderStartDate || dayIso > riderEndDate) return false;
@@ -1735,6 +1749,12 @@ export function OperationsDashboard({
     );
     const filteredTripsTotalDeliveryPay = filteredTrips.reduce((s, t) => s + t.deliveryFeePkr, 0);
     const filteredTripsTotalTips = filteredTrips.reduce((s, t) => s + t.tipPkr, 0);
+    const freeDeliveryTrips = filteredTrips.filter((t) => t.isFreeDeliveryOffer);
+    const totalFreeDeliveryTrips = freeDeliveryTrips.length;
+    const totalFreeDeliveryRiderPay = freeDeliveryTrips.reduce(
+      (s, t) => s + t.deliveryFeePkr,
+      0
+    );
 
     return {
       rows,
@@ -1745,6 +1765,8 @@ export function OperationsDashboard({
       filteredTripsTotalDistanceKm,
       filteredTripsTotalDeliveryPay,
       filteredTripsTotalTips,
+      totalFreeDeliveryTrips,
+      totalFreeDeliveryRiderPay,
       totalTripPayAndTips: rows.reduce((s, r) => s + r.deliveryPayPkr + r.tipsPkr, 0),
       totalCodCash: rows.reduce((s, r) => s + r.codCashPkr, 0),
       totalPayableToRiders: rows.reduce((s, r) => s + r.netPayableToRiderPkr, 0),
@@ -1966,7 +1988,7 @@ export function OperationsDashboard({
       badge: pendingBusinesses.length > 0 ? pendingBusinesses.length : undefined,
       visible: perms.canApproveBusinesses,
     },
-    { id: 'rates', label: 'Delivery Rates', visible: isOwner || perms.canManageOrders },
+    { id: 'rates', label: 'Delivery Rates & Offers', visible: isOwner || perms.canManageOrders },
     { id: 'catalog', label: 'Products & WhatsApp', visible: isOwner || perms.canManageOrders },
     { id: 'policies', label: 'Cancellation Policies', visible: isOwner },
     { id: 'publishing', label: 'Play Console', visible: isOwner },
@@ -2178,235 +2200,15 @@ export function OperationsDashboard({
         </div>
       </div>
 
-      {/* SECTION 0: ADMIN DELIVERY RATES (CUSTOMERS & RIDERS) */}
+      {/* SECTION 0: UNIFIED DELIVERY RATES & PROMOTIONAL OFFERS */}
       {activeSection === 'rates' && (isOwner || perms.canManageOrders) && (
-        <section className="space-y-6">
-          <form
-            onSubmit={handleSaveDeliveryRates}
-            className="p-5 sm:p-6 bg-[#0E0E14] border border-amber-500/35 rounded-2xl space-y-5 shadow-xl"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-zinc-800">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 text-yellow-400 flex items-center justify-center shrink-0">
-                  <Coins className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-base sm:text-lg font-extrabold text-white">
-                    Delivery Rates Control (Customers &amp; Riders)
-                  </h2>
-                  <p className="text-xs font-semibold text-zinc-400">
-                    Update customer delivery charges and rider wallet delivery pay in PKR. Changes apply live to checkout, WhatsApp orders, and rider dispatch.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={savingRates}
-                onClick={handleResetDeliveryRates}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-300 hover:border-amber-400 hover:text-yellow-300 transition-colors"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Reset Defaults
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* Customer Delivery Charges Card */}
-              <div className="p-5 rounded-2xl bg-zinc-950/90 border border-amber-500/30 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-yellow-400">
-                      Customer Delivery Charges
-                    </p>
-                    <p className="text-xs font-semibold text-zinc-400 mt-0.5">
-                      Charged to customers at checkout &amp; WhatsApp custom orders
-                    </p>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 text-[11px] font-mono-tabular font-extrabold text-yellow-300">
-                    Rs. {draftDeliveryRates.customerBaseFeePkr} / {draftDeliveryRates.customerBaseKm} km
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
-                      Base Distance (km)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      max="50"
-                      required
-                      value={custBaseKmInput}
-                      onChange={(e) => setCustBaseKmInput(e.target.value)}
-                      className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-white rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
-                      Base Fee (PKR)
-                    </label>
-                    <input
-                      type="number"
-                      step="5"
-                      min="0"
-                      max="50000"
-                      required
-                      value={custBaseFeeInput}
-                      onChange={(e) => setCustBaseFeeInput(e.target.value)}
-                      className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-yellow-300 rounded-xl border border-amber-500/40 focus:outline-none focus:border-amber-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
-                      Extra Per km (PKR)
-                    </label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      max="10000"
-                      required
-                      value={custExtraPerKmInput}
-                      onChange={(e) => setCustExtraPerKmInput(e.target.value)}
-                      className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-yellow-300 rounded-xl border border-amber-500/40 focus:outline-none focus:border-amber-400"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Rider Delivery Pay Card */}
-              <div className="p-5 rounded-2xl bg-zinc-950/90 border border-emerald-500/30 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">
-                      Rider Wallet Delivery Pay
-                    </p>
-                    <p className="text-xs font-semibold text-zinc-400 mt-0.5">
-                      Credited to rider wallet per delivery (+ 100% customer tips)
-                    </p>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-mono-tabular font-extrabold text-emerald-300">
-                    Rs. {draftDeliveryRates.riderBasePayPkr} / {draftDeliveryRates.riderBaseKm} km
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
-                      Base Distance (km)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      max="50"
-                      required
-                      value={riderBaseKmInput}
-                      onChange={(e) => setRiderBaseKmInput(e.target.value)}
-                      className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-white rounded-xl border border-zinc-700 focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
-                      Base Rider Pay (PKR)
-                    </label>
-                    <input
-                      type="number"
-                      step="5"
-                      min="0"
-                      max="50000"
-                      required
-                      value={riderBasePayInput}
-                      onChange={(e) => setRiderBasePayInput(e.target.value)}
-                      className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-emerald-300 rounded-xl border border-emerald-500/40 focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
-                      Extra Per km (PKR)
-                    </label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      max="10000"
-                      required
-                      value={riderExtraPerKmInput}
-                      onChange={(e) => setRiderExtraPerKmInput(e.target.value)}
-                      className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-emerald-300 rounded-xl border border-emerald-500/40 focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Live Distance Rate Comparison Preview Table */}
-            <div className="rounded-xl bg-zinc-950 border border-zinc-800 overflow-hidden">
-              <div className="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
-                <span className="text-xs font-extrabold text-white">
-                  Live Rate Preview by Distance
-                </span>
-                <span className="text-[11px] font-semibold text-zinc-400">
-                  Preview updates automatically before saving
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-zinc-900/70 text-[11px] uppercase tracking-wider text-zinc-400">
-                    <tr>
-                      <th className="py-2.5 px-4 font-bold">Distance</th>
-                      <th className="py-2.5 px-4 font-bold text-right">Customer Delivery Fee</th>
-                      <th className="py-2.5 px-4 font-bold text-right">Rider Wallet Pay</th>
-                      <th className="py-2.5 px-4 font-bold text-right">Platform Delivery Margin</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-800/80 font-mono-tabular">
-                    {[1, 3, 5, 8, 12].map((km) => {
-                      const cFee = calculateCustomerDeliveryFeePkr(km, draftDeliveryRates);
-                      const rPay = calculateRiderDeliveryEarningPkr(km, draftDeliveryRates);
-                      const margin = cFee - rPay;
-                      return (
-                        <tr key={km} className="hover:bg-zinc-900/40">
-                          <td className="py-2.5 px-4 font-bold text-white">{km} km</td>
-                          <td className="py-2.5 px-4 text-right font-extrabold text-yellow-300">
-                            {formatPkr(cFee)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-extrabold text-emerald-400">
-                            {formatPkr(rPay)}
-                          </td>
-                          <td
-                            className={`py-2.5 px-4 text-right font-extrabold ${
-                              margin >= 0 ? 'text-zinc-200' : 'text-rose-400'
-                            }`}
-                          >
-                            {margin >= 0 ? `+${formatPkr(margin)}` : formatPkr(margin)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {ratesError && (
-              <p className="text-xs font-bold text-rose-400">{ratesError}</p>
-            )}
-
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={savingRates}
-                className="px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-50 inline-flex items-center gap-2 shadow-md shadow-amber-500/20"
-              >
-                <Save className="w-4 h-4" />
-                {savingRates ? 'Saving Delivery Rates...' : 'Save Customer & Rider Delivery Rates'}
-              </button>
-            </div>
-          </form>
-        </section>
+        <AdminDeliveryRatesOffersPanel
+          isOwner={isOwner}
+          appSettings={appSettings}
+          restaurants={restaurants}
+          onUpdateAppSettings={onUpdateAppSettings}
+          onUpdateBusinessDetails={onUpdateBusinessDetails}
+        />
       )}
 
       {/* SECTION: DEDICATED IN-APP ADVERTISING CONTROL SYSTEM */}
@@ -2644,14 +2446,26 @@ export function OperationsDashboard({
                   </p>
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-xs font-bold text-emerald-300">
-                {approvedBusinesses.length} Approved Businesses
-              </span>
+              <div className="flex flex-wrap items-center gap-2 no-print">
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-xs font-bold text-emerald-300">
+                  {approvedBusinesses.length} Live Published Stores
+                </span>
+                {isOwner && onPublishAllStores && restaurants.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void onPublishAllStores()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-sm"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Publish All Stores Live
+                  </button>
+                )}
+              </div>
             </div>
 
             {pendingBusinesses.length === 0 ? (
-              <div className="p-8 text-center text-xs sm:text-sm font-semibold text-zinc-400">
-                No businesses awaiting approval right now.
+              <div className="p-6 text-center text-xs sm:text-sm font-semibold text-zinc-400">
+                All registered businesses are published live — no pending approvals waiting.
               </div>
             ) : (
               <div className="divide-y divide-zinc-800">
@@ -2783,7 +2597,15 @@ export function OperationsDashboard({
               </p>
             </div>
             <div className="divide-y divide-zinc-800">
-              {approvedBusinesses.map((biz, idx) => {
+              {approvedBusinesses.length === 0 ? (
+                <div className="p-10 text-center space-y-2">
+                  <Store className="w-8 h-8 mx-auto text-amber-400/70" />
+                  <p className="text-sm font-extrabold text-white">No Live Businesses Registered Yet</p>
+                  <p className="text-xs font-medium text-zinc-400 max-w-md mx-auto">
+                    All demo restaurants have been removed. Register your first real restaurant or store in the Business Portal and it will publish live immediately.
+                  </p>
+                </div>
+              ) : approvedBusinesses.map((biz, idx) => {
                 const draftId =
                   bizLoginInputs[biz.id] ?? biz.businessLoginId ?? `BIZ-${101 + idx}`;
                 const isEditingBiz = editingBizId === biz.id;
@@ -2791,7 +2613,22 @@ export function OperationsDashboard({
                   <div key={biz.id} className="p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="text-sm font-extrabold text-white truncate">{biz.name}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-extrabold text-white truncate">{biz.name}</p>
+                          {biz.freeDelivery && (
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-extrabold text-emerald-300 uppercase">
+                              Free Delivery
+                              {(biz.freeDeliveryMinOrderPkr ?? 0) > 0
+                                ? ` Rs.${biz.freeDeliveryMinOrderPkr}+`
+                                : ''}
+                            </span>
+                          )}
+                          {biz.useCustomDeliveryRates && (
+                            <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-[10px] font-extrabold text-yellow-300 uppercase">
+                              Custom Rs.{biz.customBaseFeePkr ?? liveDeliveryRates.customerBaseFeePkr}/{biz.customBaseKm ?? liveDeliveryRates.customerBaseKm}km
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-zinc-400">
                           {biz.businessType || 'Restaurant'} · {biz.city}
                           {biz.ownerEmail ? ` · ${biz.ownerEmail}` : ''}
@@ -3430,7 +3267,33 @@ export function OperationsDashboard({
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/80">
-                {filteredRiders.map((rider) => {
+                {filteredRiders.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-12 px-6 text-center">
+                      <div className="flex flex-col items-center justify-center gap-2.5">
+                        <Bike className="w-8 h-8 text-amber-400/70" />
+                        <p className="text-sm font-extrabold text-white">
+                          {riders.length === 0 ? 'No Delivery Riders Added Yet' : 'No Riders Match Your Search'}
+                        </p>
+                        <p className="text-xs font-medium text-zinc-400 max-w-md">
+                          {riders.length === 0
+                            ? 'All demo riders have been removed. Add your first live delivery rider to issue their Login ID and begin dispatching orders.'
+                            : 'Clear the search filter to see all registered riders.'}
+                        </p>
+                        {riders.length === 0 && perms.canManageRiders && !showAddRider && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAddRider(true)}
+                            className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105"
+                          >
+                            <UserPlus className="w-4 h-4" />
+                            Add First Rider
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ) : filteredRiders.map((rider) => {
                   const bonusDraft =
                     bonusEdits[rider.id] ?? String(rider.walletBonusPkr ?? 0);
                   const isEditingThisRider = editingRiderId === rider.id;
@@ -3953,6 +3816,15 @@ export function OperationsDashboard({
                   <p className="text-lg font-extrabold font-mono-tabular text-emerald-400 mt-0.5">
                     {formatPkr(riderReportData.totalTripPayAndTips)}
                   </p>
+                  {riderReportData.totalFreeDeliveryTrips > 0 ? (
+                    <p className="text-[10px] text-emerald-300 font-bold">
+                      Incl. {formatPkr(riderReportData.totalFreeDeliveryRiderPay)} ({riderReportData.totalFreeDeliveryTrips} Free Delivery)
+                    </p>
+                  ) : (
+                    <p className="text-[10px] text-zinc-500 font-semibold">
+                      Full pay even on Free Delivery
+                    </p>
+                  )}
                 </div>
                 <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800">
                   <p className="text-[11px] font-bold text-zinc-400 uppercase">COD Cash (Online Rs. 0)</p>
@@ -4199,7 +4071,12 @@ export function OperationsDashboard({
                               {t.distanceKm.toFixed(1)} km
                             </td>
                             <td className="py-2 px-3 text-right font-mono-tabular text-white whitespace-nowrap">
-                              {formatPkr(t.deliveryFeePkr)}
+                              <div>{formatPkr(t.deliveryFeePkr)}</div>
+                              {t.isFreeDeliveryOffer && (
+                                <div className="text-[10px] font-extrabold text-emerald-400">
+                                  Free Delivery (HSP Paid)
+                                </div>
+                              )}
                             </td>
                             <td className="py-2 px-3 text-right font-mono-tabular text-amber-300 whitespace-nowrap">
                               {t.tipPkr > 0 ? `+${formatPkr(t.tipPkr)}` : '—'}
@@ -5601,10 +5478,13 @@ export function OperationsDashboard({
                         <div className="text-right shrink-0">
                           <p className="text-[11px] font-bold text-zinc-400">Delivery Charges</p>
                           <p className="text-base font-mono-tabular font-extrabold text-yellow-400">
-                            {formatPkr(ord.deliveryFeePkr)}
+                            {isFreeDeliveryOrder(ord) ? 'FREE (Admin Offer)' : formatPkr(ord.deliveryFeePkr)}
                           </p>
                           <p className="text-[11px] font-mono-tabular text-zinc-400">
-                            {(ord.distanceKm ?? 3).toFixed(1)} km · Rider pay {formatPkr(ord.riderEarningPkr ?? calculateRiderDeliveryEarningPkr(ord.distanceKm ?? 3, liveDeliveryRates))}
+                            {(ord.distanceKm ?? 3).toFixed(1)} km · Rider wallet{' '}
+                            <span className="text-emerald-400 font-bold">
+                              +{formatPkr(resolveGuaranteedRiderDeliveryPayPkr(ord, liveDeliveryRates))}
+                            </span>
                           </p>
                         </div>
                       </div>
@@ -6070,9 +5950,8 @@ export function OperationsDashboard({
                   <tbody className="divide-y divide-zinc-800/80">
                     {filteredOrders.map((ord) => {
                       const orderDistKm = resolveOrderDistanceKm(ord);
-                      const defaultRiderPay =
-                        ord.riderEarningPkr ??
-                        calculateRiderDeliveryEarningPkr(orderDistKm, liveDeliveryRates);
+                      const defaultRiderPay = resolveGuaranteedRiderDeliveryPayPkr(ord, liveDeliveryRates);
+                      const isFreeOrder = isFreeDeliveryOrder(ord);
                       const isEditingPay = editingOrderId === ord.id;
 
                       return (
@@ -6143,29 +6022,41 @@ export function OperationsDashboard({
                                 </button>
                               </div>
                             ) : (
-                              <div className="inline-flex items-center gap-2">
-                                <span className="font-mono-tabular text-xs font-extrabold text-emerald-400">
-                                  {formatPkr(defaultRiderPay)}
-                                  {(ord.tipPkr ?? 0) > 0 ? ` + ${formatPkr(ord.tipPkr || 0)} tip` : ''}
-                                </span>
-                                {perms.canEditRiderEarnings && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingOrderId(ord.id);
-                                      setEditingEarningVal(String(defaultRiderPay));
-                                    }}
-                                    className="p-1 rounded text-zinc-400 hover:text-yellow-300 no-print"
-                                    title="Edit rider earning"
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5" />
-                                  </button>
+                              <div className="space-y-0.5">
+                                <div className="inline-flex items-center gap-2">
+                                  <span className="font-mono-tabular text-xs font-extrabold text-emerald-400">
+                                    {formatPkr(defaultRiderPay)}
+                                    {(ord.tipPkr ?? 0) > 0 ? ` + ${formatPkr(ord.tipPkr || 0)} tip` : ''}
+                                  </span>
+                                  {perms.canEditRiderEarnings && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingOrderId(ord.id);
+                                        setEditingEarningVal(String(defaultRiderPay));
+                                      }}
+                                      className="p-1 rounded text-zinc-400 hover:text-yellow-300 no-print"
+                                      title="Edit rider earning"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                                {isFreeOrder && (
+                                  <div className="text-[10px] font-bold text-emerald-300">
+                                    Free Delivery · Full Wallet Pay
+                                  </div>
                                 )}
                               </div>
                             )}
                           </td>
                           <td className="py-3.5 px-4 text-right font-mono-tabular font-extrabold text-yellow-400 whitespace-nowrap">
-                            {formatPkr(ord.totalPkr)}
+                            <div>{formatPkr(ord.totalPkr)}</div>
+                            {isFreeOrder && (
+                              <div className="text-[10px] font-extrabold text-emerald-400">
+                                Delivery FREE
+                              </div>
+                            )}
                           </td>
                           <td className="py-3.5 px-4 text-xs font-extrabold capitalize text-amber-300 whitespace-nowrap">
                             {ord.status.replace(/_/g, ' ')}
@@ -7915,12 +7806,12 @@ export function OperationsDashboard({
               <span className="font-mono-tabular">{formatPkr(adminPrintOrder.totalPkr)}</span>
             </div>
             <div className="flex justify-between text-[11px] text-slate-500 pt-1">
-              <span>Rider Wallet Delivery Pay</span>
+              <span>
+                Rider Wallet Delivery Pay
+                {isFreeDeliveryOrder(adminPrintOrder) ? ' (Covered by HSP Free Delivery)' : ''}
+              </span>
               <span className="font-mono-tabular">
-                {formatPkr(
-                  adminPrintOrder.riderEarningPkr ??
-                    calculateRiderDeliveryEarningPkr(adminPrintOrder.distanceKm ?? 3, liveDeliveryRates)
-                )}
+                {formatPkr(resolveGuaranteedRiderDeliveryPayPkr(adminPrintOrder, liveDeliveryRates))}
               </span>
             </div>
           </div>

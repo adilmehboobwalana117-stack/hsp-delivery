@@ -28,10 +28,11 @@ import {
 import { DeliveryRates, Order, OrderStatus, Restaurant, Rider } from '../types';
 import { formatPkr } from '../data/pakistanData';
 import {
-  calculateRiderDeliveryEarningPkr,
   calculateRoadDistanceKm,
   formatRiderRateSummary,
+  isFreeDeliveryOrder,
   resolveDeliveryRates,
+  resolveGuaranteedRiderDeliveryPayPkr,
 } from '../utils/pricing';
 import { compressDeliveryProofPhoto } from '../utils/sound';
 import { LiveTrackingMap, RouteMetrics } from './DeliveryMap';
@@ -415,7 +416,7 @@ export function RiderNavigationView({
             </h1>
             <p className="text-sm font-semibold text-zinc-400 mt-1">
               {riderSubTab === 'earnings'
-                ? `Earn ${formatRiderRateSummary(rates)}, plus 100% of customer tips in your wallet.`
+                ? `Earn ${formatRiderRateSummary(rates)} on every trip (including Admin Free Delivery offers), plus 100% of customer tips in your wallet.`
                 : 'New orders broadcast to available riders. Accept an order to unlock full drop-off & customer details.'}
             </p>
           </div>
@@ -574,8 +575,8 @@ export function RiderNavigationView({
                 {unassignedOrders.map((ord) => {
                   const itemCount = ord.items.reduce((s, i) => s + i.quantity, 0);
                   const orderDistKm = getOrderDistanceKm(ord);
-                  const tripPay =
-                    ord.riderEarningPkr ?? calculateRiderDeliveryEarningPkr(orderDistKm, rates);
+                  const tripPay = resolveGuaranteedRiderDeliveryPayPkr(ord, rates);
+                  const isFreeOffer = isFreeDeliveryOrder(ord);
                   return (
                     <div
                       key={ord.id}
@@ -590,6 +591,15 @@ export function RiderNavigationView({
                           Wallet +{formatPkr(tripPay + (ord.tipPkr || 0))}
                         </span>
                       </div>
+
+                      {isFreeOffer && (
+                        <div className="px-3 py-1.5 rounded-lg bg-emerald-500/12 border border-emerald-500/35 text-[11px] font-extrabold text-emerald-300 flex items-center justify-between gap-2">
+                          <span>Admin Free Delivery Offer</span>
+                          <span className="font-mono-tabular text-white">
+                            Full {formatPkr(tripPay)} Wallet Pay Guaranteed
+                          </span>
+                        </div>
+                      )}
 
                       <div className="space-y-2 text-xs">
                         {ord.orderSource === 'whatsapp' && (
@@ -794,31 +804,40 @@ export function RiderNavigationView({
                     </div>
 
                     {/* Assigned Rider & Single-Order Distance (Pickup → Drop-off) */}
-                    <div className="text-xs font-bold text-zinc-400 pb-3 border-b border-zinc-800 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span>
-                          Rider: <span className="text-white">{currentJob.riderName}</span>
-                        </span>
-                        <span className="font-mono-tabular text-emerald-400">
-                          +
-                          {formatPkr(
-                            (currentJob.riderEarningPkr ??
-                              calculateRiderDeliveryEarningPkr(getOrderDistanceKm(currentJob), rates)) +
-                              (currentJob.tipPkr || 0)
-                          )}{' '}
-                          wallet
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="inline-flex items-center gap-1.5 text-zinc-400">
-                          <Route className="w-3.5 h-3.5 text-yellow-400" />
-                          Order Distance (Pickup → Drop-off)
-                        </span>
-                        <span className="font-mono-tabular font-extrabold text-yellow-300">
-                          {(routeMetrics?.distanceKm ?? getOrderDistanceKm(currentJob)).toFixed(1)} km
-                        </span>
-                      </div>
-                    </div>
+                    {(() => {
+                      const activeTripPay = resolveGuaranteedRiderDeliveryPayPkr(currentJob, rates);
+                      const isFreeOffer = isFreeDeliveryOrder(currentJob);
+                      return (
+                        <div className="text-xs font-bold text-zinc-400 pb-3 border-b border-zinc-800 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span>
+                              Rider: <span className="text-white">{currentJob.riderName}</span>
+                            </span>
+                            <span className="font-mono-tabular text-emerald-400">
+                              +{formatPkr(activeTripPay + (currentJob.tipPkr || 0))} wallet
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                              <Route className="w-3.5 h-3.5 text-yellow-400" />
+                              Order Distance (Pickup → Drop-off)
+                            </span>
+                            <span className="font-mono-tabular font-extrabold text-yellow-300">
+                              {(routeMetrics?.distanceKm ?? getOrderDistanceKm(currentJob)).toFixed(1)} km
+                            </span>
+                          </div>
+                          {isFreeOffer && (
+                            <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 text-[11px] font-bold text-emerald-300 leading-snug">
+                              Admin Free Delivery Offer (Customer pays Rs. 0 delivery) — Your full delivery pay{' '}
+                              <span className="font-mono-tabular font-extrabold text-white">
+                                +{formatPkr(activeTripPay)}
+                              </span>{' '}
+                              is credited directly to your Rider Wallet by HSP.
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Pickup Location with Live Store GPS Navigation */}
                     {(() => {
@@ -978,8 +997,10 @@ export function RiderNavigationView({
                               </p>
                               <p className="text-[11px] font-semibold text-zinc-300">
                                 {isOnlinePaid
-                                  ? `Do not collect cash · Normal delivery pay credited to wallet (Bill: ${formatPkr(currentJob.totalPkr)})`
-                                  : 'Collect exact PKR at doorstep'}
+                                  ? `Do not collect cash · Full delivery pay (${formatPkr(resolveGuaranteedRiderDeliveryPayPkr(currentJob, rates))}) credited to your wallet (Bill: ${formatPkr(currentJob.totalPkr)})`
+                                  : isFreeDeliveryOrder(currentJob)
+                                    ? `Collect item bill only (Admin Free Delivery) · Your full ${formatPkr(resolveGuaranteedRiderDeliveryPayPkr(currentJob, rates))} delivery pay is added to your Rider Wallet`
+                                    : 'Collect exact PKR at doorstep'}
                               </p>
                             </div>
                           </div>
@@ -1249,9 +1270,7 @@ export function RiderNavigationView({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {completedWhatsAppOrders.map((ord) => {
                   const waDistKm = getOrderDistanceKm(ord);
-                  const walletPay =
-                    ord.riderEarningPkr ??
-                    calculateRiderDeliveryEarningPkr(waDistKm, rates);
+                  const walletPay = resolveGuaranteedRiderDeliveryPayPkr(ord, rates);
                   return (
                     <div
                       key={ord.id}

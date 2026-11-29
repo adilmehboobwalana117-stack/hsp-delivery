@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   AdCampaign,
+  AppSettings,
   BusinessType,
   CityConfig,
   Language,
@@ -38,14 +39,14 @@ import {
 } from '../types';
 import {
   BUSINESS_TYPES,
-  HASILPUR_HERO_DEALS,
+  HeroPromoDeal,
   PAKISTAN_CITIES,
   TRANSLATIONS,
   formatPkr,
 } from '../data/pakistanData';
 import { LoyaltyTierInfo } from '../utils/loyalty';
 import { downloadOrderReceipt, triggerPrintWithTitle } from '../utils/exportPrint';
-import { resolveDeliveryRates } from '../utils/pricing';
+import { resolveDeliveryRates, resolveRestaurantDeliveryPricing } from '../utils/pricing';
 import { getStoreScheduleStatus } from '../utils/storeHours';
 import { isAdCampaignCurrentlyLive } from '../utils/advertising';
 import { FoodImage } from './FoodImage';
@@ -65,6 +66,8 @@ interface CustomerMarketplaceProps {
   customerName: string;
   loyaltyTier: LoyaltyTierInfo;
   completedOrdersCount: number;
+  isFirstOrder?: boolean;
+  appSettings?: AppSettings;
   searchQuery: string;
   showWhatsAppButton?: boolean;
   whatsappNumber?: string;
@@ -98,6 +101,8 @@ export function CustomerMarketplace({
   customerName,
   loyaltyTier,
   completedOrdersCount,
+  isFirstOrder = false,
+  appSettings,
   searchQuery,
   showWhatsAppButton = false,
   whatsappNumber = '+92 300 7741209',
@@ -148,11 +153,44 @@ export function CustomerMarketplace({
     }, 60);
   };
 
-  // City-Scoped Hero Deals Carousel (Strictly only selected city advertising)
-  const cityHeroDeals = useMemo(
-    () => HASILPUR_HERO_DEALS.filter((d) => d.city === selectedCity.name),
-    [selectedCity.name]
-  );
+  // City-Scoped Hero Spotlight built exclusively from live Firebase stores & available products
+  const cityHeroDeals = useMemo<HeroPromoDeal[]>(() => {
+    const cityStores = approvedRestaurants.filter((r) => r.city === selectedCity.name);
+    const slides: HeroPromoDeal[] = [];
+    for (const store of cityStores) {
+      const storeItems = menuItems.filter((m) => m.restaurantId === store.id && m.available);
+      const featured =
+        storeItems.find((m) => typeof m.compareAtPricePkr === 'number' && m.compareAtPricePkr > m.pricePkr) ||
+        storeItems[0];
+      if (!featured) continue;
+      const originalPrice =
+        typeof featured.compareAtPricePkr === 'number' && featured.compareAtPricePkr > featured.pricePkr
+          ? featured.compareAtPricePkr
+          : featured.pricePkr;
+      const savings = Math.max(0, originalPrice - featured.pricePkr);
+      slides.push({
+        id: `live-hero-${store.id}-${featured.id}`,
+        city: store.city,
+        eyebrow:
+          savings > 0
+            ? `${store.city} Live Deal · Save ${formatPkr(savings)}`
+            : `${store.city} Featured · ${store.businessType || 'Local Store'}`,
+        title: featured.name,
+        subtitle:
+          featured.description?.trim() ||
+          `Order fresh from ${store.name} with live GPS tracking & Cash on Delivery.`,
+        restaurantId: store.id,
+        restaurantName: store.name,
+        menuItemId: featured.id,
+        area: store.address,
+        dealPricePkr: featured.pricePkr,
+        originalPricePkr: originalPrice,
+        imageUrl: featured.imageUrl || store.coverImage || '',
+      });
+      if (slides.length >= 6) break;
+    }
+    return slides;
+  }, [approvedRestaurants, menuItems, selectedCity.name]);
   const [carouselIndex, setCarouselIndex] = useState(0);
   const [carouselPaused, setCarouselPaused] = useState(false);
 
@@ -380,15 +418,33 @@ export function CustomerMarketplace({
                 <Clock className="w-4 h-4 text-amber-400" />
                 <span className="font-mono-tabular">{activeRestaurant.deliveryTimeMin} mins</span>
               </div>
-              <div className="text-zinc-400">
-                Delivery from{' '}
-                <span className="font-mono-tabular font-bold text-yellow-400">
-                  Rs. {rates.customerBaseFeePkr}
-                </span>{' '}
-                <span className="text-xs text-zinc-500">
-                  (≤ {rates.customerBaseKm} km · +Rs. {rates.customerExtraPerKmPkr}/km)
-                </span>
-              </div>
+              {(() => {
+                const restPricing = resolveRestaurantDeliveryPricing(activeRestaurant, rates);
+                if (restPricing.freeDelivery) {
+                  return (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-extrabold text-xs">
+                      <Truck className="w-3.5 h-3.5" />
+                      <span>
+                        FREE DELIVERY
+                        {restPricing.freeDeliveryMinOrderPkr > 0
+                          ? ` on Rs. ${restPricing.freeDeliveryMinOrderPkr}+`
+                          : ''}
+                      </span>
+                    </div>
+                  );
+                }
+                return (
+                  <div className="text-zinc-400">
+                    Delivery from{' '}
+                    <span className="font-mono-tabular font-bold text-yellow-400">
+                      Rs. {restPricing.baseFeePkr}
+                    </span>{' '}
+                    <span className="text-xs text-zinc-500">
+                      (≤ {restPricing.baseKm} km · +Rs. {restPricing.extraPerKmPkr}/km)
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {(() => {
@@ -791,9 +847,49 @@ export function CustomerMarketplace({
           <div className="text-xs font-mono-tabular font-extrabold text-yellow-300 bg-black/50 border border-amber-500/35 rounded-xl px-4 py-2.5 shrink-0">
             {isCityComingSoon
               ? `${selectedCity.name} · Coming Soon`
-              : `${selectedCity.name} · Delivery from Rs. ${rates.customerBaseFeePkr}`}
+              : (appSettings?.firstOrderFreeDeliveryEnabled && isFirstOrder) ||
+                  appSettings?.globalFreeDeliveryEnabled
+                ? `${selectedCity.name} · FREE Delivery Active`
+                : `${selectedCity.name} · Delivery from Rs. ${rates.customerBaseFeePkr}`}
           </div>
         </section>
+
+        {/* Active App-Wide Delivery Promotion Strip (Admin-Managed in Delivery Rates & Offers) */}
+        {!isCityComingSoon &&
+          ((appSettings?.firstOrderFreeDeliveryEnabled && isFirstOrder) ||
+            appSettings?.globalFreeDeliveryEnabled) && (
+            <section className="rounded-2xl bg-gradient-to-r from-emerald-950/90 via-[#0E1F19] to-amber-950/70 border border-emerald-400/45 px-5 py-3.5 shadow-lg flex flex-wrap items-center justify-between gap-3 no-print">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center shrink-0">
+                  <Truck className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
+                    {appSettings?.firstOrderFreeDeliveryEnabled && isFirstOrder
+                      ? 'Welcome Offer · 1st Order Free Delivery'
+                      : 'Limited-Time Promotion · Free Delivery'}
+                  </p>
+                  <p className="text-xs sm:text-sm font-bold text-white">
+                    {appSettings?.deliveryOfferBannerText?.trim() ||
+                      (appSettings?.firstOrderFreeDeliveryEnabled && isFirstOrder
+                        ? `Enjoy FREE delivery on your very first order${
+                            (appSettings.firstOrderFreeDeliveryMinOrderPkr ?? 0) > 0
+                              ? ` (min. order Rs. ${appSettings.firstOrderFreeDeliveryMinOrderPkr})`
+                              : ' — no minimum spend'
+                          }!`
+                        : `Enjoy FREE delivery on all orders${
+                            (appSettings?.globalFreeDeliveryMinOrderPkr ?? 0) > 0
+                              ? ` of Rs. ${appSettings?.globalFreeDeliveryMinOrderPkr}+`
+                              : ' across HSP delivery'
+                          }!`)}
+                  </p>
+                </div>
+              </div>
+              <span className="px-3 py-1 rounded-lg bg-emerald-500 text-zinc-950 text-[11px] font-extrabold uppercase tracking-wider">
+                Applied Automatically at Checkout
+              </span>
+            </section>
+          )}
 
         {/* Live Admin-Approved In-App Advertising Banner Carousel */}
         {!isCityComingSoon && advertisingEnabled && (
@@ -1286,13 +1382,27 @@ export function CustomerMarketplace({
           </div>
 
           {filteredRestaurants.length === 0 ? (
-            <div className="p-12 bg-[#0E0E14] border border-zinc-800 rounded-2xl text-center space-y-4">
-              <p className="text-sm font-bold text-zinc-300">
-                {isCityComingSoon
-                  ? `${selectedCity.name} is Coming Soon! Explore live shops and fast delivery in Hasilpur today.`
-                  : `No businesses matched your search in ${selectedCity.name}.`}
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-3">
+            <div className="p-10 sm:p-12 bg-[#0E0E14] border border-zinc-800 rounded-2xl text-center space-y-4">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/35 text-yellow-400 flex items-center justify-center">
+                <Store className="w-6 h-6" />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-base sm:text-lg font-display font-extrabold text-white">
+                  {isCityComingSoon
+                    ? `${selectedCity.name} — Coming Soon`
+                    : approvedRestaurants.filter((r) => r.city === selectedCity.name).length === 0
+                      ? `No Live Stores in ${selectedCity.name} Yet`
+                      : `No Matching Stores in ${selectedCity.name}`}
+                </h3>
+                <p className="text-xs sm:text-sm font-medium text-zinc-400 max-w-md mx-auto">
+                  {isCityComingSoon
+                    ? `${selectedCity.name} is launching soon! Explore live shops and fast delivery in Hasilpur today.`
+                    : approvedRestaurants.filter((r) => r.city === selectedCity.name).length === 0
+                      ? `Register your restaurant, grocery mart, pharmacy, or shop to go live instantly in ${selectedCity.name}.`
+                      : `Try clearing your search or category filter to view all live stores in ${selectedCity.name}.`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                 {isCityComingSoon ? (
                   <button
                     type="button"
@@ -1305,7 +1415,7 @@ export function CustomerMarketplace({
                   >
                     Switch to Hasilpur (Live Now)
                   </button>
-                ) : (
+                ) : (searchQuery.trim() || businessFilter !== 'ALL') ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -1316,11 +1426,11 @@ export function CustomerMarketplace({
                   >
                     Reset Filters in {selectedCity.name}
                   </button>
-                )}
+                ) : null}
                 <button
                   type="button"
                   onClick={onOpenRestaurantPortal}
-                  className="px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-yellow-300 text-xs font-extrabold hover:bg-amber-500 hover:text-zinc-950 transition-colors"
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-md shadow-amber-500/20"
                 >
                   Register Your {selectedCity.name} Business
                 </button>
@@ -1408,9 +1518,24 @@ export function CustomerMarketplace({
                           {rest.rating.toFixed(1)}
                           <span className="text-zinc-400 font-semibold">({rest.reviewCount})</span>
                         </span>
-                        <span className="font-mono-tabular font-bold text-amber-400">
-                          {rest.deliveryTimeMin} min · from Rs. {rates.customerBaseFeePkr}
-                        </span>
+                        {(() => {
+                          const restPricing = resolveRestaurantDeliveryPricing(rest, rates);
+                          if (restPricing.freeDelivery) {
+                            return (
+                              <span className="inline-flex items-center gap-1 font-mono-tabular font-extrabold text-emerald-300 bg-emerald-500/15 border border-emerald-400/35 px-2 py-0.5 rounded-lg">
+                                {rest.deliveryTimeMin} min · FREE Delivery
+                                {restPricing.freeDeliveryMinOrderPkr > 0
+                                  ? ` (${restPricing.freeDeliveryMinOrderPkr}+)`
+                                  : ''}
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className="font-mono-tabular font-bold text-amber-400">
+                              {rest.deliveryTimeMin} min · from Rs. {restPricing.baseFeePkr}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
                   </button>

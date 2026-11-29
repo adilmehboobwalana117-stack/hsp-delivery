@@ -47,7 +47,13 @@
         "payoutAccountMethod": { "type": "string", "enum": ["BANK", "JAZZCASH", "EASYPAISA"] },
         "payoutBankName": { "type": "string", "maxLength": 100 },
         "payoutAccountTitle": { "type": "string", "maxLength": 120 },
-        "payoutAccountNumber": { "type": "string", "maxLength": 80 }
+        "payoutAccountNumber": { "type": "string", "maxLength": 80 },
+        "freeDelivery": { "type": "boolean", "description": "Admin-controlled toggle granting free delivery on orders from this business" },
+        "freeDeliveryMinOrderPkr": { "type": "number", "description": "Optional minimum subtotal in PKR for free delivery (0 means all orders free)" },
+        "useCustomDeliveryRates": { "type": "boolean", "description": "Admin-controlled toggle enabling custom per-business customer delivery rates" },
+        "customBaseKm": { "type": "number", "description": "Custom base distance in km for this business" },
+        "customBaseFeePkr": { "type": "number", "description": "Custom base delivery fee in PKR for this business" },
+        "customExtraPerKmPkr": { "type": "number", "description": "Custom extra charge per additional km in PKR for this business" }
       },
       "required": ["name", "cuisine", "city", "address", "lat", "lng", "ownerId"]
     },
@@ -272,6 +278,11 @@
         "riderBaseKm": { "type": "number", "description": "Base distance threshold in km for rider delivery pay" },
         "riderBasePayPkr": { "type": "number", "description": "Base wallet pay in PKR for riders within base km" },
         "riderExtraPerKmPkr": { "type": "number", "description": "Additional rider wallet pay per km beyond rider base km" },
+        "firstOrderFreeDeliveryEnabled": { "type": "boolean", "description": "App-wide promotional offer giving new customers free delivery on their 1st order" },
+        "firstOrderFreeDeliveryMinOrderPkr": { "type": "number", "description": "Optional minimum subtotal in PKR to qualify for 1st order free delivery (0 means all orders)" },
+        "globalFreeDeliveryEnabled": { "type": "boolean", "description": "App-wide promotional free delivery campaign for all customers" },
+        "globalFreeDeliveryMinOrderPkr": { "type": "number", "description": "Optional minimum subtotal in PKR for app-wide free delivery (0 means all orders)" },
+        "deliveryOfferBannerText": { "type": "string", "maxLength": 200, "description": "Custom promo headline shown to customers when a delivery offer is active" },
         "customerFreeCancelBeforeAccept": { "type": "boolean", "description": "Whether customers can cancel free before store accepts" },
         "customerLateCancelFeePkr": { "type": "number", "description": "Cancellation fee in PKR if cancelled after store acceptance" },
         "customerRefundWindowHours": { "type": "number", "description": "Refund processing window in hours for prepaid cancelled orders" },

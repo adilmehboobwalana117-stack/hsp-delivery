@@ -80,21 +80,17 @@ import {
 import {
   DEFAULT_APP_SETTINGS,
   PAKISTAN_CITIES,
-  SEED_MENU_ITEMS,
-  SEED_RESTAURANTS,
-  SEED_REVIEWS,
-  SEED_RIDERS,
-  SEED_SAMPLE_ORDERS,
-  SEED_STAFF_MEMBERS,
   TRANSLATIONS,
   formatPkr,
-  getSeedBusinessPayouts,
-  getSeedSalaryPayments,
   resolveBusinessCategories,
 } from './data/pakistanData';
-import { resolveDeliveryRates } from './utils/pricing';
+import {
+  calculateRiderDeliveryEarningPkr,
+  isFreeDeliveryOrder,
+  resolveDeliveryRates,
+  resolveGuaranteedRiderDeliveryPayPkr,
+} from './utils/pricing';
 import { resolveCancellationPolicies } from './utils/policies';
-import { getSeedAdCampaigns, getSeedSettlementHistory } from './utils/advertising';
 import {
   playBusinessOrderBell,
   playOrderReceivedSound,
@@ -232,37 +228,18 @@ export default function App() {
     return DEFAULT_APP_SETTINGS;
   });
 
-  // Domain state (Seeded + Live Firestore sync; excludes admin-deleted businesses)
-  const [restaurants, setRestaurants] = useState<Restaurant[]>(() => {
-    try {
-      const saved = window.localStorage.getItem('hsp_app_settings');
-      const deleted = saved
-        ? ((JSON.parse(saved) as Partial<AppSettings>).deletedBusinessIds ?? [])
-        : [];
-      const deletedSet = new Set(deleted);
-      return SEED_RESTAURANTS.filter((r) => !deletedSet.has(r.id));
-    } catch {
-      return SEED_RESTAURANTS;
-    }
-  });
-  const [menuItems, setMenuItems] = useState<MenuItem[]>(SEED_MENU_ITEMS);
-  const [reviews, setReviews] = useState<RestaurantReview[]>(SEED_REVIEWS);
-  const [orders, setOrders] = useState<Order[]>(SEED_SAMPLE_ORDERS);
-  const [riders, setRiders] = useState<Rider[]>(SEED_RIDERS);
-  const [staffMembers, setStaffMembers] = useState<StaffMember[]>(SEED_STAFF_MEMBERS);
-  const [salaryRecords, setSalaryRecords] = useState<SalaryPayment[]>(() =>
-    getSeedSalaryPayments()
-  );
-  const [businessPayouts, setBusinessPayouts] = useState<BusinessPayout[]>(() =>
-    getSeedBusinessPayouts()
-  );
-  const [adCampaigns, setAdCampaigns] = useState<AdCampaign[]>(() =>
-    getSeedAdCampaigns(SEED_RESTAURANTS, SEED_MENU_ITEMS)
-  );
-  const [settlementHistory, setSettlementHistory] = useState<SettlementHistoryRecord[]>(() =>
-    getSeedSettlementHistory(SEED_RESTAURANTS)
-  );
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(SEED_SAMPLE_ORDERS[0].id);
+  // Domain state (100% Live Cloud Firestore sync — zero demo records)
+  const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [reviews, setReviews] = useState<RestaurantReview[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [riders, setRiders] = useState<Rider[]>([]);
+  const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
+  const [salaryRecords, setSalaryRecords] = useState<SalaryPayment[]>([]);
+  const [businessPayouts, setBusinessPayouts] = useState<BusinessPayout[]>([]);
+  const [adCampaigns, setAdCampaigns] = useState<AdCampaign[]>([]);
+  const [settlementHistory, setSettlementHistory] = useState<SettlementHistoryRecord[]>([]);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
   // Cart & Drawers
   const [cartRestaurantId, setCartRestaurantId] = useState<string | null>(null);
@@ -415,9 +392,7 @@ export default function App() {
     (PushNotification & { actionLabel?: string; onAction?: () => void }) | null
   >(null);
   const [broadcastOrderId, setBroadcastOrderId] = useState<string | null>(null);
-  const [broadcastRiderId, setBroadcastRiderId] = useState<string>(
-    SEED_RIDERS.find((r) => r.status === 'available')?.id || SEED_RIDERS[0].id
-  );
+  const [broadcastRiderId, setBroadcastRiderId] = useState<string>('');
   const [notifPermission, setNotifPermission] = useState<SystemNotificationPermission>(() =>
     getNotificationPermissionState()
   );
@@ -634,6 +609,9 @@ export default function App() {
     }
   };
 
+  const autoAdminGrantedUidRef = useRef<string | null>(null);
+  const autoPublishedAdminRunRef = useRef<string | null>(null);
+
   // Auth listener
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -642,6 +620,52 @@ export default function App() {
     });
     return () => unsub();
   }, []);
+
+  // Cross-Device HSP Admin Office Auto-Open: signing in on ANY device with either authorized Admin email
+  // automatically unlocks full HSP Admin Office control and lands directly on the Admin dashboard.
+  useEffect(() => {
+    if (!authReady) return;
+    if (user && isOwnerEmail(user.email) && user.emailVerified) {
+      if (autoAdminGrantedUidRef.current !== user.uid) {
+        autoAdminGrantedUidRef.current = user.uid;
+        const adminGrant: RoleSessionGrant = { role: 'admin', customerEmail: user.email || undefined };
+        setSessionGrant(adminGrant);
+        try {
+          window.localStorage.setItem(GRANT_STORAGE_KEY, JSON.stringify(adminGrant));
+        } catch {
+          // ignore storage errors
+        }
+        setActiveTab('dashboard');
+        setRoleModalOpen(false);
+        pushNotification(
+          'HSP Admin Office Active',
+          `Signed in as ${user.email} — full cross-device control unlocked.`,
+          'status'
+        );
+      }
+    } else if (!user) {
+      autoAdminGrantedUidRef.current = null;
+      autoPublishedAdminRunRef.current = null;
+      setOrders([]);
+      setRiders([]);
+      setStaffMembers([]);
+      setSalaryRecords([]);
+      setBusinessPayouts([]);
+      setSettlementHistory([]);
+      setSessionGrant((prev) => (prev.role === 'admin' ? { role: 'customer' } : prev));
+    }
+  }, [authReady, user, pushNotification]);
+
+  // Keep broadcastRiderId aligned with live Firestore riders
+  useEffect(() => {
+    if (riders.length === 0) {
+      setBroadcastRiderId('');
+      return;
+    }
+    if (!riders.some((r) => r.id === broadcastRiderId)) {
+      setBroadcastRiderId(riders.find((r) => r.status === 'available')?.id || riders[0].id);
+    }
+  }, [riders, broadcastRiderId]);
 
   const deletedBusinessIdsRef = useRef<Set<string>>(
     new Set(appSettings.deletedBusinessIds || [])
@@ -656,7 +680,7 @@ export default function App() {
     }
   }, [appSettings.deletedBusinessIds]);
 
-  // Public Restaurants Firestore listener
+  // Public Restaurants Firestore listener (100% live Firebase stores)
   useEffect(() => {
     const unsub = onSnapshot(
       collection(db, 'restaurants'),
@@ -665,12 +689,7 @@ export default function App() {
         const remote = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<Restaurant, 'id'>) }))
           .filter((r) => !deletedSet.has(r.id));
-        setRestaurants([
-          ...remote,
-          ...SEED_RESTAURANTS.filter(
-            (s) => !deletedSet.has(s.id) && !remote.some((r) => r.id === s.id)
-          ),
-        ]);
+        setRestaurants(remote);
       },
       (err) => {
         console.warn('Restaurants listener info:', err.message);
@@ -679,11 +698,10 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Synchronize remote Menu Items & Reviews subcollections for all non-seed Firestore restaurants
+  // Synchronize remote Menu Items & Reviews subcollections for all live Firestore restaurants
   const remoteRestaurantIdsKey = useMemo(
     () =>
       restaurants
-        .filter((r) => !SEED_RESTAURANTS.some((s) => s.id === r.id))
         .map((r) => r.id)
         .sort()
         .join('|'),
@@ -691,7 +709,11 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!remoteRestaurantIdsKey) return;
+    if (!remoteRestaurantIdsKey) {
+      setMenuItems([]);
+      setReviews([]);
+      return;
+    }
     let cancelled = false;
     const ids = remoteRestaurantIdsKey.split('|').filter(Boolean);
 
@@ -727,29 +749,15 @@ export default function App() {
       if (cancelled) return;
       const deletedSet = deletedBusinessIdsRef.current;
 
-      setMenuItems((prev) => {
-        const merged = new Map<string, MenuItem>();
-        SEED_MENU_ITEMS.filter((m) => !deletedSet.has(m.restaurantId)).forEach((m) =>
-          merged.set(m.id, m)
-        );
-        prev
-          .filter((m) => !deletedSet.has(m.restaurantId))
-          .forEach((m) => merged.set(m.id, m));
-        remoteMenuMap.forEach((m, id) => {
-          if (!deletedSet.has(m.restaurantId)) merged.set(id, m);
-        });
-        return Array.from(merged.values());
-      });
+      setMenuItems(
+        Array.from(remoteMenuMap.values()).filter((m) => !deletedSet.has(m.restaurantId))
+      );
 
-      setReviews((prev) => {
-        const merged = new Map<string, RestaurantReview>();
-        SEED_REVIEWS.forEach((r) => merged.set(r.id, r));
-        prev.forEach((r) => merged.set(r.id, r));
-        remoteReviewMap.forEach((r, id) => merged.set(id, r));
-        return Array.from(merged.values()).sort((a, b) =>
+      setReviews(
+        Array.from(remoteReviewMap.values()).sort((a, b) =>
           (b.createdAt || '').localeCompare(a.createdAt || '')
-        );
-      });
+        )
+      );
     };
 
     void loadSubcollections();
@@ -911,7 +919,7 @@ export default function App() {
         };
       });
 
-      setOrders([...remoteOrders, ...SEED_SAMPLE_ORDERS]);
+      setOrders(remoteOrders);
     };
 
     const unsubList: Array<() => void> = [];
@@ -1009,10 +1017,7 @@ export default function App() {
           const remoteRiders = snap.docs
             .map((d) => ({ id: d.id, ...(d.data() as Omit<Rider, 'id'>) }))
             .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-          setRiders([
-            ...remoteRiders,
-            ...SEED_RIDERS.filter((s) => !remoteRiders.some((r) => r.id === s.id)),
-          ]);
+          setRiders(remoteRiders);
         },
         (err) => {
           handleFirestoreError(err, OperationType.LIST, 'riders');
@@ -1025,10 +1030,7 @@ export default function App() {
           const remoteStaff = snap.docs
             .map((d) => ({ id: d.id, ...(d.data() as Omit<StaffMember, 'id'>) }))
             .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-          setStaffMembers([
-            ...remoteStaff,
-            ...SEED_STAFF_MEMBERS.filter((s) => !remoteStaff.some((r) => r.id === s.id)),
-          ]);
+          setStaffMembers(remoteStaff);
         },
         (err) => {
           handleFirestoreError(err, OperationType.LIST, 'staffMembers');
@@ -1042,11 +1044,7 @@ export default function App() {
             id: d.id,
             ...(d.data() as Omit<SalaryPayment, 'id'>),
           }));
-          const seeds = getSeedSalaryPayments();
-          setSalaryRecords([
-            ...remoteSalaries,
-            ...seeds.filter((s) => !remoteSalaries.some((r) => r.id === s.id)),
-          ]);
+          setSalaryRecords(remoteSalaries);
         },
         (err) => {
           handleFirestoreError(err, OperationType.LIST, 'salaryRecords');
@@ -1060,11 +1058,7 @@ export default function App() {
             id: d.id,
             ...(d.data() as Omit<BusinessPayout, 'id'>),
           }));
-          const seeds = getSeedBusinessPayouts();
-          setBusinessPayouts([
-            ...remotePayouts,
-            ...seeds.filter((s) => !remotePayouts.some((r) => r.id === s.id)),
-          ]);
+          setBusinessPayouts(remotePayouts);
         },
         (err) => {
           handleFirestoreError(err, OperationType.LIST, 'businessPayouts');
@@ -1077,12 +1071,7 @@ export default function App() {
         Object.values(ownerPayoutBuckets)
           .flat()
           .forEach((p) => map.set(p.id, p));
-        const remote = Array.from(map.values());
-        const seeds = getSeedBusinessPayouts();
-        setBusinessPayouts([
-          ...remote,
-          ...seeds.filter((s) => !remote.some((r) => r.id === s.id)),
-        ]);
+        setBusinessPayouts(Array.from(map.values()));
       };
 
       const ownerUnsubs: Array<() => void> = [];
@@ -1141,8 +1130,6 @@ export default function App() {
     const buckets: Record<string, AdCampaign[]> = {};
     const mergeCampaigns = () => {
       const map = new Map<string, AdCampaign>();
-      const seeds = getSeedAdCampaigns(SEED_RESTAURANTS, SEED_MENU_ITEMS);
-      seeds.forEach((s) => map.set(s.id, s));
       Object.values(buckets)
         .flat()
         .forEach((c) => map.set(c.id, c));
@@ -1248,7 +1235,6 @@ export default function App() {
 
     const loadSettlementHistory = async () => {
       const collected = new Map<string, SettlementHistoryRecord>();
-      getSeedSettlementHistory(SEED_RESTAURANTS).forEach((s) => collected.set(s.id, s));
 
       await Promise.all(
         payoutIds.map(async (payoutId) => {
@@ -1467,6 +1453,11 @@ export default function App() {
     const orderCode = `HSP-${Math.floor(1000 + Math.random() * 9000)}`;
     const nowIso = new Date().toISOString();
 
+    const guaranteedRiderEarningPkr =
+      payload.riderEarningPkr > 0
+        ? Math.round(payload.riderEarningPkr)
+        : calculateRiderDeliveryEarningPkr(payload.distanceKm, appSettings);
+
     const newOrderRaw: Order = {
       id: orderId,
       orderCode,
@@ -1484,7 +1475,7 @@ export default function App() {
       subtotalPkr: Math.max(0, Math.min(500000, Math.round(subtotalPkr))),
       deliveryFeePkr: Math.max(0, Math.min(50000, Math.round(payload.deliveryFeePkr))),
       tipPkr: Math.max(0, Math.min(50000, Math.round(payload.tipPkr))),
-      riderEarningPkr: Math.max(0, Math.min(50000, Math.round(payload.riderEarningPkr))),
+      riderEarningPkr: Math.max(0, Math.min(50000, guaranteedRiderEarningPkr)),
       totalPkr: Math.max(1, Math.min(500000, Math.round(totalPkr))),
       paymentMethod: payload.paymentMethod,
       paymentStatus: payload.paymentMethod === 'COD' ? 'pending_cod' : 'paid',
@@ -1573,7 +1564,15 @@ export default function App() {
       subtotalPkr: 0,
       deliveryFeePkr: Math.max(0, Math.min(50000, Math.round(payload.deliveryFeePkr))),
       tipPkr: 0,
-      riderEarningPkr: Math.max(0, Math.min(50000, Math.round(payload.riderEarningPkr))),
+      riderEarningPkr: Math.max(
+        0,
+        Math.min(
+          50000,
+          payload.riderEarningPkr > 0
+            ? Math.round(payload.riderEarningPkr)
+            : calculateRiderDeliveryEarningPkr(payload.distanceKm, appSettings)
+        )
+      ),
       totalPkr: Math.max(1, Math.min(500000, Math.round(payload.deliveryFeePkr))),
       paymentMethod: 'COD',
       paymentStatus: 'pending_cod',
@@ -1659,7 +1658,7 @@ export default function App() {
     };
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
 
-    if (isOwner && !orderId.startsWith('ord-demo-')) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -1708,7 +1707,7 @@ export default function App() {
     };
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
 
-    if (user && !orderId.startsWith('ord-demo-')) {
+    if (user) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -1762,7 +1761,7 @@ export default function App() {
     };
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
 
-    if (user && !orderId.startsWith('ord-demo-')) {
+    if (user) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -1809,7 +1808,7 @@ export default function App() {
       prev.map((r) => (r.id === rider.id ? { ...r, status: 'on_delivery' } : r))
     );
 
-    if (isVerifiedUser && !orderId.startsWith('ord-demo-')) {
+    if (isVerifiedUser) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -1841,6 +1840,12 @@ export default function App() {
     const nowIso = new Date().toISOString();
     const target = orders.find((o) => o.id === orderId);
     const isPickupStep = status === 'picked_up' || (status === 'on_the_way' && !target?.pickedUpAt);
+    const creditedDeliveryPay =
+      status === 'delivered' && target
+        ? resolveGuaranteedRiderDeliveryPayPkr(target, appSettings)
+        : 0;
+    const creditedTip = status === 'delivered' && target ? target.tipPkr || 0 : 0;
+
     const updates = stripUndefined<Partial<Order>>({
       status,
       updatedAt: nowIso,
@@ -1854,7 +1859,16 @@ export default function App() {
             etaMinutes: Math.max(5, Math.round(((target?.distanceKm ?? 3) / 26) * 60)),
           }
         : {}),
-      ...(status === 'delivered' ? { paymentStatus: 'paid', etaMinutes: 0, awaitingRiderDispatch: false } : {}),
+      ...(status === 'delivered'
+        ? {
+            paymentStatus: 'paid',
+            etaMinutes: 0,
+            awaitingRiderDispatch: false,
+            ...(isOwner && target && (!target.riderEarningPkr || target.riderEarningPkr <= 0)
+              ? { riderEarningPkr: creditedDeliveryPay }
+              : {}),
+          }
+        : {}),
       ...(status === 'on_the_way' && target
         ? {
             riderLat: (target.restaurantLat + target.deliveryLat) / 2,
@@ -1872,9 +1886,21 @@ export default function App() {
       riderId: target?.riderId,
       rejectionReason: target?.rejectionReason,
     };
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              ...updates,
+              ...(status === 'delivered' && (!o.riderEarningPkr || o.riderEarningPkr <= 0)
+                ? { riderEarningPkr: creditedDeliveryPay }
+                : {}),
+            }
+          : o
+      )
+    );
 
-    if (user && !orderId.startsWith('ord-demo-')) {
+    if (user) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -1896,6 +1922,16 @@ export default function App() {
             setActiveTab('track');
           },
         }
+      );
+    } else if (status === 'delivered' && target) {
+      const tipText = creditedTip > 0 ? ` + ${formatPkr(creditedTip)} tip` : '';
+      pushNotification(
+        `${target.orderCode} · DELIVERED`,
+        isFreeDeliveryOrder(target)
+          ? `Admin Free Delivery order completed! Full delivery amount (${formatPkr(creditedDeliveryPay)}${tipText}) credited to Rider Wallet (paid by HSP).`
+          : `Order delivered! ${formatPkr(creditedDeliveryPay)}${tipText} credited to Rider Wallet.`,
+        'payment',
+        false
       );
     } else {
       pushNotification(
@@ -1925,7 +1961,7 @@ export default function App() {
         capturedAt: proof.capturedAt,
       };
 
-      if (user && !orderId.startsWith('ord-demo-')) {
+      if (user) {
         try {
           await setDoc(doc(db, 'orders', orderId, 'deliveryProof', 'proof'), proofRecord);
         } catch (err) {
@@ -1937,12 +1973,20 @@ export default function App() {
       setDeliveryProofs((prev) => ({ ...prev, [orderId]: proofRecord }));
     }
 
+    const creditedDeliveryPay = target
+      ? resolveGuaranteedRiderDeliveryPayPkr(target, appSettings)
+      : calculateRiderDeliveryEarningPkr(3, appSettings);
+    const creditedTip = target?.tipPkr || 0;
+
     const updates = stripUndefined<Partial<Order>>({
       status: 'delivered',
       paymentStatus: 'paid',
       etaMinutes: 0,
       awaitingRiderDispatch: false,
       updatedAt: nowIso,
+      ...(isOwner && target && (!target.riderEarningPkr || target.riderEarningPkr <= 0)
+        ? { riderEarningPkr: creditedDeliveryPay }
+        : {}),
       ...(target ? { riderLat: target.deliveryLat, riderLng: target.deliveryLng } : {}),
       ...(proof
         ? {
@@ -1957,9 +2001,21 @@ export default function App() {
       riderId: target?.riderId,
       rejectionReason: target?.rejectionReason,
     };
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              ...updates,
+              ...(!o.riderEarningPkr || o.riderEarningPkr <= 0
+                ? { riderEarningPkr: creditedDeliveryPay }
+                : {}),
+            }
+          : o
+      )
+    );
 
-    if (user && !orderId.startsWith('ord-demo-')) {
+    if (user) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -1967,12 +2023,16 @@ export default function App() {
       }
     }
 
+    const tipText = creditedTip > 0 ? ` + ${formatPkr(creditedTip)} tip` : '';
+    const walletMsg =
+      target && isFreeDeliveryOrder(target)
+        ? `Free Delivery offer completed — full delivery pay (${formatPkr(creditedDeliveryPay)}${tipText}) credited to your Rider Wallet by HSP.`
+        : `${formatPkr(creditedDeliveryPay)}${tipText} credited to your Rider Wallet.`;
+
     pushNotification(
       `${target?.orderCode || 'Order'} · DELIVERED`,
-      proof
-        ? 'Order marked delivered with timestamped photo proof saved for Admin verification.'
-        : STATUS_MESSAGES.delivered,
-      'status',
+      proof ? `Photo proof saved. ${walletMsg}` : walletMsg,
+      'payment',
       false
     );
   };
@@ -1983,9 +2043,6 @@ export default function App() {
       if (!isOwner) return null;
       if (deliveryProofs[orderId]) {
         return deliveryProofs[orderId];
-      }
-      if (orderId.startsWith('ord-demo-')) {
-        return null;
       }
       try {
         const snap = await getDoc(doc(db, 'orders', orderId, 'deliveryProof', 'proof'));
@@ -2033,7 +2090,7 @@ export default function App() {
       rejectionReason: target.rejectionReason,
     };
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
-    if (user && !orderId.startsWith('ord-demo-')) {
+    if (user) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -2057,7 +2114,7 @@ export default function App() {
       updatedAt: nowIso,
     };
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
-    if (user && !orderId.startsWith('ord-demo-')) {
+    if (user) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -2089,7 +2146,7 @@ export default function App() {
 
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
 
-    if (user && !orderId.startsWith('ord-demo-')) {
+    if (user) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -2099,7 +2156,7 @@ export default function App() {
 
     pushNotification(
       'Amount Already Paid Recorded (WhatsApp Order)',
-      `${target.orderCode} marked as already paid. Your normal delivery earning (${formatPkr(target.riderEarningPkr ?? 50)}) remains credited to your rider wallet.`,
+      `${target.orderCode} marked as already paid. Your full delivery earning (${formatPkr(resolveGuaranteedRiderDeliveryPayPkr(target, appSettings))}) remains credited to your rider wallet.`,
       'payment'
     );
   };
@@ -2113,7 +2170,7 @@ export default function App() {
       setOrders((prev) =>
         prev.map((o) => (o.id === orderId ? { ...o, distanceKm: rounded, updatedAt: nowIso } : o))
       );
-      if (user && !orderId.startsWith('ord-demo-')) {
+      if (user) {
         try {
           await updateDoc(doc(db, 'orders', orderId), {
             distanceKm: rounded,
@@ -2155,7 +2212,7 @@ export default function App() {
         return next;
       })
     );
-    if (isOwner && !orderId.startsWith('ord-demo-')) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'orders', orderId), patch);
       } catch (err) {
@@ -2181,7 +2238,7 @@ export default function App() {
         )
       );
 
-      if (user && !orderId.startsWith('ord-demo-')) {
+      if (user) {
         try {
           await updateDoc(doc(db, 'orders', orderId), {
             riderLat: lat,
@@ -2213,7 +2270,7 @@ export default function App() {
     };
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
 
-    if (user && !orderId.startsWith('ord-demo-')) {
+    if (user) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -2243,7 +2300,7 @@ export default function App() {
     };
     setReviews((prev) => [newRev, ...prev]);
 
-    if (isVerifiedUser && !SEED_RESTAURANTS.some((s) => s.id === restaurantId)) {
+    if (isVerifiedUser) {
       const { id: _id, ...payload } = newRev;
       try {
         await setDoc(doc(db, 'restaurants', restaurantId, 'reviews', revId), payload);
@@ -2254,13 +2311,13 @@ export default function App() {
     pushNotification('Review Published', 'Your store review is now live.', 'status');
   };
 
-  // Merchant: Add Business / Store (Requires HSP Admin Office Approval & Login ID unless HSP Admin Office)
+  // Merchant / HSP Admin Office: Add Business / Store (Auto-Published Live Immediately)
   const handleAddRestaurant = async (
     rest: Omit<Restaurant, 'id' | 'ownerId' | 'rating' | 'reviewCount' | 'isOpen'>
   ) => {
     const id = `rest-${Date.now()}`;
-    const approvalStatus: BusinessApprovalStatus = isOwner ? 'approved' : 'pending';
-    const autoLoginId = isOwner ? `BIZ-${107 + restaurants.length}` : undefined;
+    const approvalStatus: BusinessApprovalStatus = 'approved';
+    const autoLoginId = `BIZ-${101 + restaurants.length}`;
     const cleanBusinessType = (rest.businessType || 'Restaurant').trim().slice(0, 60) || 'Restaurant';
     const created = stripUndefined<Restaurant>({
       ...rest,
@@ -2306,7 +2363,7 @@ export default function App() {
       });
     }
 
-    if (approvalStatus === 'approved' && autoLoginId) {
+    if (isOwner) {
       await syncAccessPass(
         {
           passId: autoLoginId,
@@ -2317,18 +2374,13 @@ export default function App() {
         },
         created.ownerEmail
       );
-      pushNotification(
-        'Business Approved & Live',
-        `${created.name} is live in ${created.city} · Business Login ID: ${autoLoginId}`,
-        'status'
-      );
-    } else {
-      pushNotification(
-        'Submitted · Pending HSP Admin Office Approval',
-        `${created.name} is saved and awaiting HSP Admin Office approval & Business Login ID.`,
-        'status'
-      );
     }
+
+    pushNotification(
+      'Business Published & Live',
+      `${created.name} is now live in ${created.city} · Business Login ID: ${autoLoginId}`,
+      'status'
+    );
   };
 
   // HSP Admin Office / Permitted Staff: Approve or Reject Business Registration
@@ -2367,7 +2419,7 @@ export default function App() {
       )
     );
 
-    if (isOwner && !SEED_RESTAURANTS.some((s) => s.id === restaurantId)) {
+    if (isOwner) {
       try {
         await updateDoc(
           doc(db, 'restaurants', restaurantId),
@@ -2406,6 +2458,107 @@ export default function App() {
     );
   };
 
+  // HSP Admin Office: Publish all real Firebase stores live (and ensure every store has a Business Login ID + Access Pass)
+  const handlePublishAllStores = useCallback(
+    async (silent = false) => {
+      if (!isOwner) return;
+      const toPublish = restaurants.filter(
+        (r) => r.approvalStatus !== 'approved' || !r.businessLoginId || r.isOpen === false
+      );
+      if (toPublish.length === 0) {
+        if (!silent) {
+          pushNotification(
+            'All Stores Already Published',
+            `All ${restaurants.length} live store(s) are published and visible to customers.`,
+            'status'
+          );
+        }
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const usedCodes = new Set(
+        restaurants
+          .map((r) => r.businessLoginId?.trim().toUpperCase())
+          .filter((c): c is string => Boolean(c))
+      );
+      let nextSeq = 101 + restaurants.length;
+      const allocateCode = () => {
+        while (usedCodes.has(`BIZ-${nextSeq}`)) {
+          nextSeq += 1;
+        }
+        const code = `BIZ-${nextSeq}`;
+        usedCodes.add(code);
+        nextSeq += 1;
+        return code;
+      };
+
+      const updatesMap = new Map<string, { approvalStatus: 'approved'; isOpen: boolean; businessLoginId: string }>();
+      toPublish.forEach((store) => {
+        const code = store.businessLoginId?.trim().toUpperCase() || allocateCode();
+        updatesMap.set(store.id, {
+          approvalStatus: 'approved',
+          isOpen: true,
+          businessLoginId: code,
+        });
+      });
+
+      setRestaurants((prev) =>
+        prev.map((r) => {
+          const patch = updatesMap.get(r.id);
+          return patch ? { ...r, ...patch } : r;
+        })
+      );
+
+      await Promise.all(
+        toPublish.map(async (store) => {
+          const patch = updatesMap.get(store.id);
+          if (!patch) return;
+          try {
+            await updateDoc(doc(db, 'restaurants', store.id), {
+              approvalStatus: 'approved',
+              isOpen: true,
+              businessLoginId: patch.businessLoginId,
+              updatedAt: nowIso,
+            });
+            await syncAccessPass(
+              {
+                passId: patch.businessLoginId,
+                roleType: 'business',
+                targetId: store.id,
+                label: store.name,
+                active: true,
+              },
+              store.ownerEmail
+            );
+          } catch (err) {
+            console.warn(`Publish store sync warning (${store.id}):`, err);
+          }
+        })
+      );
+
+      pushNotification(
+        'All Stores Published Live',
+        `${toPublish.length} store(s) published live to customers and synced across all devices.`,
+        'status'
+      );
+    },
+    [isOwner, restaurants, pushNotification]
+  );
+
+  // Auto-publish any existing non-approved Firebase restaurants once when an authorized HSP Admin signs in
+  useEffect(() => {
+    if (!authReady || !isOwner || !user || restaurants.length === 0) return;
+    if (autoPublishedAdminRunRef.current === user.uid) return;
+    const hasUnpublished = restaurants.some(
+      (r) => r.approvalStatus !== 'approved' || !r.businessLoginId
+    );
+    autoPublishedAdminRunRef.current = user.uid;
+    if (hasUnpublished) {
+      void handlePublishAllStores(true);
+    }
+  }, [authReady, isOwner, user, restaurants, handlePublishAllStores]);
+
   const handleAssignBusinessLoginId = async (restaurantId: string, businessLoginId: string) => {
     const cleanCode = businessLoginId.trim().toUpperCase().slice(0, 32);
     if (!cleanCode) return;
@@ -2413,7 +2566,7 @@ export default function App() {
     setRestaurants((prev) =>
       prev.map((r) => (r.id === restaurantId ? { ...r, businessLoginId: cleanCode } : r))
     );
-    if (isOwner && !SEED_RESTAURANTS.some((s) => s.id === restaurantId)) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'restaurants', restaurantId), {
           businessLoginId: cleanCode,
@@ -2450,6 +2603,12 @@ export default function App() {
       updates.businessType !== undefined
         ? updates.businessType.trim().slice(0, 60) || target?.businessType || 'Restaurant'
         : undefined;
+    const clampOptionalNum = (val: unknown, min: number, max: number): number | undefined => {
+      if (val === undefined) return undefined;
+      const n = Number(val);
+      if (!Number.isFinite(n)) return undefined;
+      return Math.max(min, Math.min(max, n));
+    };
     const cleaned = stripUndefined({
       ...updates,
       ...(updates.name !== undefined ? { name: updates.name.trim().slice(0, 120) } : {}),
@@ -2462,19 +2621,34 @@ export default function App() {
       ...(updates.businessLoginId
         ? { businessLoginId: updates.businessLoginId.trim().toUpperCase().slice(0, 32) }
         : {}),
+      ...(updates.freeDelivery !== undefined ? { freeDelivery: Boolean(updates.freeDelivery) } : {}),
+      ...(updates.freeDeliveryMinOrderPkr !== undefined
+        ? { freeDeliveryMinOrderPkr: Math.round(clampOptionalNum(updates.freeDeliveryMinOrderPkr, 0, 50000) ?? 0) }
+        : {}),
+      ...(updates.useCustomDeliveryRates !== undefined
+        ? { useCustomDeliveryRates: Boolean(updates.useCustomDeliveryRates) }
+        : {}),
+      ...(updates.customBaseKm !== undefined
+        ? { customBaseKm: Number((clampOptionalNum(updates.customBaseKm, 0.5, 50) ?? 3).toFixed(1)) }
+        : {}),
+      ...(updates.customBaseFeePkr !== undefined
+        ? { customBaseFeePkr: Math.round(clampOptionalNum(updates.customBaseFeePkr, 0, 50000) ?? 80) }
+        : {}),
+      ...(updates.customExtraPerKmPkr !== undefined
+        ? { customExtraPerKmPkr: Math.round(clampOptionalNum(updates.customExtraPerKmPkr, 0, 10000) ?? 20) }
+        : {}),
       updatedAt: new Date().toISOString(),
     });
     setRestaurants((prev) =>
       prev.map((r) => (r.id === restaurantId ? { ...r, ...cleaned } : r))
     );
-    const isSeedStore = SEED_RESTAURANTS.some((s) => s.id === restaurantId);
     const isStoreOwnerUser =
       isVerifiedUser &&
       (target?.ownerId === user?.uid ||
         (Boolean(target?.ownerEmail) &&
           target?.ownerEmail?.toLowerCase() === user?.email?.toLowerCase()));
 
-    if (!isSeedStore && (isOwner || isStoreOwnerUser)) {
+    if (isOwner || isStoreOwnerUser) {
       const firestorePayload = isOwner
         ? cleaned
         : stripUndefined({
@@ -2529,17 +2703,41 @@ export default function App() {
     const keysChanged = Object.keys(updates);
     const photoOnly = keysChanged.length === 1 && keysChanged[0] === 'coverImage';
     const categoryOnly = keysChanged.length === 1 && keysChanged[0] === 'businessType';
+    const deliveryControlKeys = new Set([
+      'freeDelivery',
+      'freeDeliveryMinOrderPkr',
+      'useCustomDeliveryRates',
+      'customBaseKm',
+      'customBaseFeePkr',
+      'customExtraPerKmPkr',
+    ]);
+    const deliveryOnly =
+      keysChanged.length > 0 && keysChanged.every((k) => deliveryControlKeys.has(k));
     pushNotification(
       photoOnly
         ? 'Store Photo Saved'
         : categoryOnly
           ? 'Store Category Saved'
-          : 'Business Details Saved',
+          : deliveryOnly
+            ? cleaned.freeDelivery
+              ? 'Free Delivery Activated'
+              : 'Business Delivery Rate Saved'
+            : 'Business Details Saved',
       photoOnly
         ? `${storeLabel} cover photo updated and saved automatically.`
         : categoryOnly
           ? `${storeLabel} category updated to "${nextBusinessType}".`
-          : `${storeLabel} profile, timings & details saved.`,
+          : deliveryOnly
+            ? cleaned.freeDelivery
+              ? `${storeLabel} now offers Free Delivery${
+                  cleaned.freeDeliveryMinOrderPkr && cleaned.freeDeliveryMinOrderPkr > 0
+                    ? ` on orders Rs. ${cleaned.freeDeliveryMinOrderPkr}+`
+                    : ' on all orders'
+                }.`
+              : cleaned.useCustomDeliveryRates
+                ? `${storeLabel} custom delivery rate (Rs. ${cleaned.customBaseFeePkr ?? target?.customBaseFeePkr ?? 80} / ${cleaned.customBaseKm ?? target?.customBaseKm ?? 3} km) saved live.`
+                : `${storeLabel} delivery rate updated and synced live.`
+            : `${storeLabel} profile, timings & details saved.`,
       'status'
     );
   };
@@ -2579,12 +2777,10 @@ export default function App() {
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, 'appSettings/public');
       }
-      if (!SEED_RESTAURANTS.some((s) => s.id === restaurantId)) {
-        try {
-          await deleteDoc(doc(db, 'restaurants', restaurantId));
-        } catch (err) {
-          handleFirestoreError(err, OperationType.DELETE, `restaurants/${restaurantId}`);
-        }
+      try {
+        await deleteDoc(doc(db, 'restaurants', restaurantId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `restaurants/${restaurantId}`);
       }
       if (target?.businessLoginId) {
         await deleteDoc(
@@ -2625,7 +2821,7 @@ export default function App() {
           (Boolean(parentRest?.ownerEmail) &&
             parentRest?.ownerEmail?.toLowerCase() === user?.email?.toLowerCase())));
 
-    if (canWriteToStore && !SEED_RESTAURANTS.some((s) => s.id === item.restaurantId)) {
+    if (canWriteToStore) {
       const { id: _id, ...payload } = created;
       try {
         await setDoc(
@@ -2696,7 +2892,7 @@ export default function App() {
           (Boolean(parentRest?.ownerEmail) &&
             parentRest?.ownerEmail?.toLowerCase() === user?.email?.toLowerCase())));
 
-    if (target && canWriteItem && !SEED_RESTAURANTS.some((s) => s.id === target.restaurantId)) {
+    if (target && canWriteItem) {
       const firestoreUpdate: Record<string, unknown> = {
         ...cleaned,
         ...(clearCompareAt ? { compareAtPricePkr: deleteField() } : {}),
@@ -2836,7 +3032,7 @@ export default function App() {
 
   const handleUpdateRiderStatus = async (riderId: string, status: RiderStatus) => {
     setRiders((prev) => prev.map((r) => (r.id === riderId ? { ...r, status } : r)));
-    if (isOwner && !SEED_RIDERS.some((s) => s.id === riderId)) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'riders', riderId), { status });
       } catch (err) {
@@ -2851,7 +3047,7 @@ export default function App() {
   ) => {
     const cleaned = stripUndefined(updates);
     setRiders((prev) => prev.map((r) => (r.id === riderId ? { ...r, ...cleaned } : r)));
-    if (isOwner && !SEED_RIDERS.some((s) => s.id === riderId)) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'riders', riderId), cleaned);
       } catch (err) {
@@ -2869,7 +3065,7 @@ export default function App() {
       ...(updates.email ? { email: updates.email.trim().toLowerCase() } : {}),
     });
     setRiders((prev) => prev.map((r) => (r.id === riderId ? { ...r, ...cleaned } : r)));
-    if (isOwner && !SEED_RIDERS.some((s) => s.id === riderId)) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'riders', riderId), cleaned);
       } catch (err) {
@@ -2895,7 +3091,7 @@ export default function App() {
 
   const handleDeleteRider = async (riderId: string) => {
     setRiders((prev) => prev.filter((r) => r.id !== riderId));
-    if (isOwner && !SEED_RIDERS.some((s) => s.id === riderId)) {
+    if (isOwner) {
       try {
         await deleteDoc(doc(db, 'riders', riderId));
       } catch (err) {
@@ -2915,7 +3111,7 @@ export default function App() {
       updatedAt: nowIso,
     };
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
-    if (isOwner && !orderId.startsWith('ord-demo-')) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
@@ -2930,7 +3126,7 @@ export default function App() {
     setOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, riderEarningPkr, updatedAt: nowIso } : o))
     );
-    if (isOwner && !orderId.startsWith('ord-demo-')) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'orders', orderId), { riderEarningPkr, updatedAt: nowIso });
       } catch (err) {
@@ -3006,7 +3202,7 @@ export default function App() {
       ...(updates.email ? { email: updates.email.trim().toLowerCase() } : {}),
     });
     setStaffMembers((prev) => prev.map((s) => (s.id === staffId ? { ...s, ...cleaned } : s)));
-    if (isOwner && !SEED_STAFF_MEMBERS.some((s) => s.id === staffId)) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'staffMembers', staffId), cleaned);
       } catch (err) {
@@ -3039,7 +3235,7 @@ export default function App() {
     setStaffMembers((prev) =>
       prev.map((s) => (s.id === staffId ? { ...s, permissions } : s))
     );
-    if (isOwner && !SEED_STAFF_MEMBERS.some((s) => s.id === staffId)) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'staffMembers', staffId), { permissions });
         if (target?.loginId) {
@@ -3065,7 +3261,7 @@ export default function App() {
   const handleToggleStaffActive = async (staffId: string, active: boolean) => {
     const target = staffMembers.find((s) => s.id === staffId);
     setStaffMembers((prev) => prev.map((s) => (s.id === staffId ? { ...s, active } : s)));
-    if (isOwner && !SEED_STAFF_MEMBERS.some((s) => s.id === staffId)) {
+    if (isOwner) {
       try {
         await updateDoc(doc(db, 'staffMembers', staffId), { active });
         if (target?.loginId) {
@@ -3089,7 +3285,7 @@ export default function App() {
 
   const handleDeleteStaffMember = async (staffId: string) => {
     setStaffMembers((prev) => prev.filter((s) => s.id !== staffId));
-    if (isOwner && !SEED_STAFF_MEMBERS.some((s) => s.id === staffId)) {
+    if (isOwner) {
       try {
         await deleteDoc(doc(db, 'staffMembers', staffId));
       } catch (err) {
@@ -3375,7 +3571,7 @@ export default function App() {
       : undefined;
 
     const clampNum = (v: unknown, min: number, max: number): number | undefined => {
-      if (typeof v !== 'number' || Number.isNaN(v)) return undefined;
+      if (typeof v !== 'number' || !Number.isFinite(v)) return undefined;
       return Math.max(min, Math.min(max, v));
     };
     const clampStr = (v: unknown, max: number): string | undefined =>
@@ -3439,6 +3635,11 @@ export default function App() {
       adPaymentBankAccountTitle: clampStr(raw.adPaymentBankAccountTitle, 120),
       adPaymentBankAccountNumber: clampStr(raw.adPaymentBankAccountNumber, 80),
       adPaymentInstructions: clampStr(raw.adPaymentInstructions, 500),
+      firstOrderFreeDeliveryEnabled: asBool(raw.firstOrderFreeDeliveryEnabled),
+      firstOrderFreeDeliveryMinOrderPkr: clampNum(raw.firstOrderFreeDeliveryMinOrderPkr, 0, 50000),
+      globalFreeDeliveryEnabled: asBool(raw.globalFreeDeliveryEnabled),
+      globalFreeDeliveryMinOrderPkr: clampNum(raw.globalFreeDeliveryMinOrderPkr, 0, 50000),
+      deliveryOfferBannerText: clampStr(raw.deliveryOfferBannerText, 200),
       updatedAt: new Date().toISOString(),
     });
   };
@@ -3462,13 +3663,35 @@ export default function App() {
     }
 
     const categoriesChanged = Boolean(nextSettings.businessCategories);
+    const activeAuthUser = auth.currentUser || user;
+    const isAdminAuthenticated = Boolean(
+      activeAuthUser && isOwnerEmail(activeAuthUser.email) && activeAuthUser.emailVerified
+    );
 
-    if (isOwner) {
+    if (isOwner || isAdminAuthenticated) {
       try {
         await setDoc(doc(db, 'appSettings', 'public'), cleaned);
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, 'appSettings/public');
-        return;
+        const msg = err instanceof Error ? err.message : String(err);
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (
+          (code === 'permission-denied' || msg.toLowerCase().includes('permission')) &&
+          auth.currentUser
+        ) {
+          try {
+            await auth.currentUser.getIdToken(true);
+            await setDoc(doc(db, 'appSettings', 'public'), cleaned);
+          } catch (retryErr) {
+            handleFirestoreError(retryErr, OperationType.UPDATE, 'appSettings/public');
+            return;
+          }
+        } else {
+          handleFirestoreError(err, OperationType.UPDATE, 'appSettings/public');
+          return;
+        }
       }
       pushNotification(
         categoriesChanged ? 'Store Categories Saved' : 'App Settings Saved',
@@ -3502,9 +3725,7 @@ export default function App() {
 
     if (isOwner) {
       await Promise.all(
-        affected
-          .filter((r) => !r.isSeed)
-          .map(async (r) => {
+        affected.map(async (r) => {
             try {
               await updateDoc(doc(db, 'restaurants', r.id), { businessType: cleanNew });
             } catch (err) {
@@ -3517,6 +3738,12 @@ export default function App() {
 
   const unreadCount = notifications.filter((n) => !n.read).length;
   const completedOrdersCount = orders.filter((o) => o.status === 'delivered').length;
+  const customerRealOrdersCount = useMemo(() => {
+    const activeOrders = orders.filter((o) => o.status !== 'cancelled');
+    if (!user) return activeOrders.length;
+    return activeOrders.filter((o) => o.customerId === user.uid).length;
+  }, [orders, user]);
+  const isCustomerFirstOrder = customerRealOrdersCount === 0;
   const loyaltyTier = getLoyaltyTier(completedOrdersCount);
   const customerProfileName =
     user?.displayName ||
@@ -3536,7 +3763,7 @@ export default function App() {
   const pendingBusinessBellOrders = useMemo(() => {
     if (effectiveRole !== 'business' && effectiveRole !== 'admin') return [];
     return orders.filter((o) => {
-      if (o.status !== 'placed' || o.id.startsWith('ord-demo-') || o.orderSource === 'whatsapp') {
+      if (o.status !== 'placed' || o.orderSource === 'whatsapp') {
         return false;
       }
       if (effectiveRole === 'business' && sessionGrant.businessId) {
@@ -3567,12 +3794,9 @@ export default function App() {
       if (me && me.status === 'offline') return [];
     }
     return orders.filter(
-      (o) =>
-        !o.riderId &&
-        (o.status === 'confirmed' || o.status === 'preparing') &&
-        (!o.id.startsWith('ord-demo-') || Boolean(o.acceptedByBusinessAt) || o.id === broadcastOrderId)
+      (o) => !o.riderId && (o.status === 'confirmed' || o.status === 'preparing')
     );
-  }, [orders, riders, effectiveRole, sessionGrant.riderId, broadcastOrderId]);
+  }, [orders, riders, effectiveRole, sessionGrant.riderId]);
 
   const pendingBusinessKey = pendingBusinessBellOrders.map((o) => o.id).join(',');
   const pendingRiderKey = pendingRiderBellOrders.map((o) => o.id).join(',');
@@ -3928,6 +4152,39 @@ export default function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {isOwner && (
+                <div
+                  role="group"
+                  aria-label="HSP Admin Office Quick Role Switcher"
+                  className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-zinc-900 border border-amber-500/40"
+                >
+                  {(
+                    [
+                      { role: 'admin', label: 'Admin Office' },
+                      { role: 'customer', label: 'Customer' },
+                      { role: 'business', label: 'Business' },
+                      { role: 'rider', label: 'Rider' },
+                    ] as Array<{ role: UserRoleMode; label: string }>
+                  ).map(({ role, label }) => {
+                    const active = effectiveRole === role;
+                    return (
+                      <button
+                        key={role}
+                        type="button"
+                        onClick={() => handleSelectRole({ role, customerEmail: user?.email || undefined })}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-extrabold transition-all whitespace-nowrap ${
+                          active
+                            ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm'
+                            : 'text-zinc-300 hover:text-yellow-300 hover:bg-zinc-800/80'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -4197,6 +4454,8 @@ export default function App() {
                   customerName={customerProfileName}
                   loyaltyTier={loyaltyTier}
                   completedOrdersCount={completedOrdersCount}
+                  isFirstOrder={isCustomerFirstOrder}
+                  appSettings={appSettings}
                   onReorder={handleReorderPastOrder}
                   onTrackOrder={(orderId) => {
                     setSelectedOrderId(orderId);
@@ -4310,6 +4569,7 @@ export default function App() {
                   onUpdateOrderRiderEarning={handleUpdateOrderRiderEarning}
                   onUpdateOrderPayment={handleUpdateOrderPayment}
                   onUpdateBusinessApproval={handleUpdateBusinessApproval}
+                  onPublishAllStores={() => handlePublishAllStores(false)}
                   onAssignBusinessLoginId={handleAssignBusinessLoginId}
                   onUpdateBusinessDetails={handleUpdateBusinessDetails}
                   onDeleteBusiness={handleDeleteBusiness}
@@ -4708,6 +4968,7 @@ export default function App() {
                 defaultCustomerName={customerProfileName}
                 loyaltyTier={loyaltyTier}
                 completedOrdersCount={completedOrdersCount}
+                isFirstOrder={isCustomerFirstOrder}
                 deliveryRates={deliveryRates}
                 cancellationPolicies={cancellationPolicies}
                 appSettings={appSettings}

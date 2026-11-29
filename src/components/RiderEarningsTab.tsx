@@ -26,12 +26,13 @@ import {
   YAxis,
 } from 'recharts';
 import { DeliveryRates, Order, Rider, RiderEarningEntry } from '../types';
-import { formatPkr, getSeedRiderMonthlyEarnings } from '../data/pakistanData';
+import { formatPkr } from '../data/pakistanData';
 import {
-  calculateRiderDeliveryEarningPkr,
   calculateRoadDistanceKm,
   formatRiderRateSummary,
+  isFreeDeliveryOrder,
   resolveDeliveryRates,
+  resolveGuaranteedRiderDeliveryPayPkr,
 } from '../utils/pricing';
 import { downloadCsv, triggerPrintWithTitle } from '../utils/exportPrint';
 
@@ -76,12 +77,8 @@ export function RiderEarningsTab({
       : dt.toLocaleDateString('en-PK', { month: 'long', year: 'numeric' });
   }, [reportMode, selectedDate, selectedMonth]);
 
-  // Combine live delivered orders for this rider + seeded history, filtered by Daily or Monthly report period
+  // Strictly live delivered Firestore orders for this rider, filtered by Daily or Monthly report period
   const monthlyEntries = useMemo<RiderEarningEntry[]>(() => {
-    const seedEntries = getSeedRiderMonthlyEarnings().filter(
-      (e) => e.riderId === rider.id
-    );
-
     const liveDelivered: RiderEarningEntry[] = orders
       .filter((o) => o.status === 'delivered' && o.riderId === rider.id)
       .map((o) => {
@@ -92,10 +89,7 @@ export function RiderEarningsTab({
                 { lat: o.restaurantLat, lng: o.restaurantLng },
                 { lat: o.deliveryLat, lng: o.deliveryLng }
               );
-        const riderPay =
-          typeof o.riderEarningPkr === 'number'
-            ? o.riderEarningPkr
-            : calculateRiderDeliveryEarningPkr(resolvedDistanceKm, rates);
+        const riderPay = resolveGuaranteedRiderDeliveryPayPkr(o, rates);
         return {
           id: `live-${o.id}`,
           orderCode: o.orderCode,
@@ -108,26 +102,15 @@ export function RiderEarningsTab({
           paymentMethod: o.paymentMethod,
           completedAt: o.updatedAt || o.createdAt,
           distanceKm: resolvedDistanceKm,
-          source: 'live',
+          source: 'live' as const,
         };
+      })
+      .filter((entry) => {
+        const iso = (entry.completedAt || '').slice(0, reportMode === 'daily' ? 10 : 7);
+        return reportMode === 'daily' ? iso === selectedDate : iso === selectedMonth;
       });
 
-    // Deduplicate by orderCode (prefer live order record)
-    const seenCodes = new Set(liveDelivered.map((e) => e.orderCode));
-    const merged = [
-      ...liveDelivered,
-      ...seedEntries
-        .filter((e) => !seenCodes.has(e.orderCode))
-        .map((e) => ({
-          ...e,
-          distanceKm: typeof e.distanceKm === 'number' && e.distanceKm > 0 ? Number(e.distanceKm.toFixed(1)) : 3.0,
-        })),
-    ].filter((entry) => {
-      const iso = (entry.completedAt || '').slice(0, reportMode === 'daily' ? 10 : 7);
-      return reportMode === 'daily' ? iso === selectedDate : iso === selectedMonth;
-    });
-
-    return merged.sort(
+    return liveDelivered.sort(
       (a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()
     );
   }, [orders, rider.id, reportMode, selectedDate, selectedMonth, rates]);
@@ -174,6 +157,16 @@ export function RiderEarningsTab({
       return e.paymentMethod !== 'COD' || Boolean(matched?.whatsappAmountAlreadyPaid);
     }).length;
 
+    const freeDeliveryEntries = monthlyEntries.filter((e) => {
+      const matched = orders.find((o) => o.orderCode === e.orderCode);
+      return isFreeDeliveryOrder(matched);
+    });
+    const freeDeliveryTripsCount = freeDeliveryEntries.length;
+    const freeDeliveryWalletPayPkr = freeDeliveryEntries.reduce(
+      (s, e) => s + e.deliveryFeePkr,
+      0
+    );
+
     return {
       totalDeliveryFees,
       totalTips,
@@ -187,6 +180,8 @@ export function RiderEarningsTab({
       tipSharePct,
       codCashCollectedPkr,
       onlinePrepaidCount,
+      freeDeliveryTripsCount,
+      freeDeliveryWalletPayPkr,
     };
   }, [monthlyEntries, ownerAdjustmentPkr, orders, rider.id, reportMode, selectedDate, selectedMonth]);
 
@@ -230,18 +225,25 @@ export function RiderEarningsTab({
 
   const handleDownloadStatementCsv = () => {
     const periodKey = reportMode === 'daily' ? selectedDate : selectedMonth;
-    const rows: Array<Array<string | number>> = filteredEntries.map((entry) => [
-      entry.orderCode,
-      entry.completedAt,
-      entry.restaurantName,
-      entry.dropoffArea,
-      entry.city,
-      (entry.distanceKm ?? 0).toFixed(1),
-      entry.paymentMethod,
-      entry.deliveryFeePkr,
-      entry.tipPkr,
-      entry.deliveryFeePkr + entry.tipPkr,
-    ]);
+    const rows: Array<Array<string | number>> = filteredEntries.map((entry) => {
+      const matched = orders.find((o) => o.orderCode === entry.orderCode);
+      const freeOffer = isFreeDeliveryOrder(matched)
+        ? 'Admin Free Delivery (Paid by HSP)'
+        : 'Standard';
+      return [
+        entry.orderCode,
+        entry.completedAt,
+        entry.restaurantName,
+        entry.dropoffArea,
+        entry.city,
+        (entry.distanceKm ?? 0).toFixed(1),
+        entry.paymentMethod,
+        freeOffer,
+        entry.deliveryFeePkr,
+        entry.tipPkr,
+        entry.deliveryFeePkr + entry.tipPkr,
+      ];
+    });
     rows.push([
       'TOTAL',
       periodLabel,
@@ -254,6 +256,7 @@ export function RiderEarningsTab({
       rider.city,
       filteredTotals.distanceKm.toFixed(1),
       'ALL',
+      `${summary.freeDeliveryTripsCount} Free Delivery trips`,
       filteredTotals.fees,
       filteredTotals.tips,
       filteredTotals.total,
@@ -268,6 +271,7 @@ export function RiderEarningsTab({
         'City',
         'Distance (km)',
         'Method',
+        'Delivery Offer',
         'Rider Delivery Pay (PKR)',
         'Customer Tip (PKR)',
         'Total Trip Earning (PKR)',
@@ -307,7 +311,7 @@ export function RiderEarningsTab({
                 </span>
               </h2>
               <p className="text-xs font-semibold text-zinc-400 mt-0.5">
-                Rate: {formatRiderRateSummary(rates)} + 100% of customer tips
+                Rate: {formatRiderRateSummary(rates)} + 100% customer tips · Full delivery amount credited even on Admin Free Delivery offers
               </p>
             </div>
           </div>
@@ -504,17 +508,30 @@ export function RiderEarningsTab({
         </div>
       )}
 
-      {/* Cash-in-Hand Rule Notice: Online Paid Orders Excluded from Rider Cash */}
-      <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <span className="font-bold text-emerald-300">
-          Rider Cash-in-Hand (COD Orders Only):{' '}
-          <strong className="font-mono-tabular text-white">
-            {formatPkr(summary.codCashCollectedPkr)}
-          </strong>
-        </span>
-        <span className="font-semibold text-zinc-300">
-          {summary.onlinePrepaidCount} online-paid orders excluded from rider cash (Rs. 0 cash collected)
-        </span>
+      {/* Cash-in-Hand Rule & Free Delivery Wallet Guarantee Notice */}
+      <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="font-bold text-emerald-300">
+            Rider Cash-in-Hand (COD Orders Only):{' '}
+            <strong className="font-mono-tabular text-white">
+              {formatPkr(summary.codCashCollectedPkr)}
+            </strong>
+          </span>
+          <span className="font-semibold text-zinc-300">
+            {summary.onlinePrepaidCount} online-paid orders excluded from rider cash (Rs. 0 cash collected)
+          </span>
+        </div>
+        <div className="pt-2 border-t border-emerald-500/20 flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 font-extrabold text-emerald-300">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            Free Delivery Wallet Protection: You always receive your full delivery amount in your wallet, even when Admin offers Free Delivery.
+          </span>
+          {summary.freeDeliveryTripsCount > 0 && (
+            <span className="font-mono-tabular font-extrabold text-yellow-300">
+              {summary.freeDeliveryTripsCount} Free Delivery {summary.freeDeliveryTripsCount === 1 ? 'trip' : 'trips'} · +{formatPkr(summary.freeDeliveryWalletPayPkr)} credited by HSP
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Earnings Split Bar + Weekly Recharts Breakdown */}
@@ -808,7 +825,12 @@ export function RiderEarningsTab({
                         {(entry.distanceKm ?? 0).toFixed(1)} km
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono-tabular font-bold text-amber-300">
-                        {formatPkr(entry.deliveryFeePkr)}
+                        <div>{formatPkr(entry.deliveryFeePkr)}</div>
+                        {isFreeDeliveryOrder(orders.find((o) => o.orderCode === entry.orderCode)) && (
+                          <div className="text-[10px] font-extrabold text-emerald-400 mt-0.5">
+                            Free Delivery · Paid by HSP
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono-tabular font-extrabold">
                         {entry.tipPkr > 0 ? (

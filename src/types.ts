@@ -61,6 +61,12 @@ export interface Restaurant {
   payoutBankName?: string;
   payoutAccountTitle?: string;
   payoutAccountNumber?: string;
+  freeDelivery?: boolean;
+  freeDeliveryMinOrderPkr?: number;
+  useCustomDeliveryRates?: boolean;
+  customBaseKm?: number;
+  customBaseFeePkr?: number;
+  customExtraPerKmPkr?: number;
   isSeed?: boolean;
 }
 
@@ -342,6 +348,12 @@ export interface AppSettings {
   adPaymentBankAccountTitle?: string;
   adPaymentBankAccountNumber?: string;
   adPaymentInstructions?: string;
+  // App-Wide Promotional Delivery Offers (Admin-controlled in Delivery Rates & Offers)
+  firstOrderFreeDeliveryEnabled?: boolean;
+  firstOrderFreeDeliveryMinOrderPkr?: number;
+  globalFreeDeliveryEnabled?: boolean;
+  globalFreeDeliveryMinOrderPkr?: number;
+  deliveryOfferBannerText?: string;
   updatedAt?: string;
 }
 
