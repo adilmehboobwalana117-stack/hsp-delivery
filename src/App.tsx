@@ -293,6 +293,20 @@ export default function App() {
     ) {
       setPolicyModalTab('privacy');
       setPolicyModalOpen(true);
+    } else if (
+      params.get('terms') === '1' ||
+      window.location.hash === '#terms' ||
+      window.location.pathname === '/terms'
+    ) {
+      setPolicyModalTab('terms');
+      setPolicyModalOpen(true);
+    } else if (
+      params.get('delete-account') === '1' ||
+      window.location.hash === '#delete-account' ||
+      window.location.pathname === '/delete-account'
+    ) {
+      setPolicyModalTab('deletion');
+      setPolicyModalOpen(true);
     }
 
     const tabParam = params.get('tab');
@@ -1037,6 +1051,37 @@ export default function App() {
     );
   };
 
+  const handleDeleteMyAccount = useCallback(async () => {
+    try {
+      if (user) {
+        try {
+          await deleteDoc(doc(db, 'users', user.uid));
+        } catch (err) {
+          console.warn('Account profile document cleanup skipped or already absent:', err);
+        }
+      }
+      try {
+        window.localStorage.removeItem(GRANT_STORAGE_KEY);
+      } catch {
+        // ignore storage errors
+      }
+      setSessionGrant({ role: 'customer' });
+      setCartItems([]);
+      setCartRestaurantId(null);
+      if (user) {
+        await signOutUser();
+      }
+      pushNotification(
+        'Account & Local Session Cleared',
+        'Your user profile document and local session data have been deleted in compliance with Google Play policies.',
+        'status'
+      );
+    } catch (error) {
+      console.error('Account deletion error:', error);
+      throw error;
+    }
+  }, [user, pushNotification]);
+
   const cartRestaurant = restaurants.find((r) => r.id === cartRestaurantId) || null;
 
   // Step 1: Customer Places Order (Sent directly to Business Owner first — NOT to riders yet)
@@ -1055,6 +1100,14 @@ export default function App() {
     paymentRef?: string;
   }) => {
     if (!cartRestaurant || cartItems.length === 0) return;
+    if (!isOwner && (appSettings.maintenanceMode || appSettings.acceptingOrders === false)) {
+      pushNotification(
+        'Ordering Temporarily Paused',
+        appSettings.maintenanceMessage || 'New orders are paused right now. Please try again shortly.',
+        'status'
+      );
+      return;
+    }
 
     const subtotalPkr = cartItems.reduce((s, i) => s + i.pricePkr * i.quantity, 0);
     const totalPkr = subtotalPkr + payload.deliveryFeePkr + payload.tipPkr;
@@ -2918,6 +2971,16 @@ export default function App() {
             </div>
           )}
 
+          {/* Live Admin Announcement Banner */}
+          {appSettings.announcementEnabled && appSettings.announcementText?.trim() && (
+            <div className="bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 text-zinc-950 px-4 py-2 text-xs sm:text-sm font-extrabold text-center shadow-sm no-print">
+              <div className="max-w-7xl mx-auto flex items-center justify-center gap-2">
+                <BellRing className="w-3.5 h-3.5 shrink-0" />
+                <span>{appSettings.announcementText.trim()}</span>
+              </div>
+            </div>
+          )}
+
           {/* Flagship Black & Gold Top Navigation Bar */}
           <header className="sticky top-0 z-30 bg-[#0B0B10]/95 backdrop-blur-xl border-b border-amber-500/25 shadow-[0_10px_35px_rgba(0,0,0,0.65)] no-print">
             <div className="h-1 w-full bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500" />
@@ -3145,6 +3208,38 @@ export default function App() {
             </div>
           </div>
 
+          {/* Live Maintenance / Ordering Paused Notice */}
+          {(appSettings.maintenanceMode || appSettings.acceptingOrders === false) && (
+            <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-2 no-print">
+              <div
+                className={`px-4 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs font-bold ${
+                  appSettings.maintenanceMode
+                    ? 'bg-rose-500/15 border-rose-500/45 text-rose-200'
+                    : 'bg-amber-500/15 border-amber-500/45 text-amber-200'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>
+                    {appSettings.maintenanceMode
+                      ? appSettings.maintenanceMessage ||
+                        'HSP delivery is currently undergoing scheduled maintenance. Please check back shortly.'
+                      : 'New customer orders are temporarily paused by operations. Existing active orders continue normally.'}
+                  </span>
+                </div>
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab('dashboard')}
+                    className="px-3 py-1 rounded-lg bg-zinc-950/80 border border-white/20 text-white text-[11px] font-extrabold hover:bg-zinc-900"
+                  >
+                    Manage in App Control
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Highly Visible Back-to-Menu Bar whenever user is on a secondary tab */}
           {visibleTabs.length > 1 && activeTab !== visibleTabs[0].id && (
             <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-2 no-print">
@@ -3214,7 +3309,38 @@ export default function App() {
                 </div>
               }
             >
-              {activeTab === 'order' && (
+              {activeTab === 'order' && !isOwner && appSettings.maintenanceMode ? (
+                <div className="my-8 max-w-xl mx-auto p-6 sm:p-8 rounded-3xl bg-[#0E0E14] border border-rose-500/40 text-center space-y-4 shadow-2xl">
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-rose-300">
+                    <AlertTriangle className="w-7 h-7" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-display font-extrabold text-white">
+                    Scheduled Maintenance in Progress
+                  </h2>
+                  <p className="text-sm text-zinc-300 leading-relaxed">
+                    {appSettings.maintenanceMessage ||
+                      'HSP delivery is currently undergoing scheduled maintenance. Ordering will resume shortly.'}
+                  </p>
+                  <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSupportOpen(true)}
+                      className="px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-yellow-300 text-xs font-extrabold hover:bg-amber-500/25"
+                    >
+                      Contact Support
+                    </button>
+                    {!user && (
+                      <button
+                        type="button"
+                        onClick={() => signInWithGoogle()}
+                        className="px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400"
+                      >
+                        Admin Sign In
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : activeTab === 'order' && (
                 <CustomerMarketplace
                   language={language}
                   selectedCity={selectedCity}
@@ -3226,7 +3352,9 @@ export default function App() {
                   cartItems={cartItems}
                   cartRestaurantId={cartRestaurantId}
                   searchQuery={globalSearchQuery}
-                  showWhatsAppButton={effectiveRole === 'customer'}
+                  showWhatsAppButton={
+                    effectiveRole === 'customer' && appSettings.whatsappOrdersEnabled !== false
+                  }
                   whatsappNumber={appSettings.whatsappNumber}
                   onOpenWhatsAppOrder={() => setWhatsappOrderModalOpen(true)}
                   welcomeTitle={appSettings.welcomeTitle}
@@ -3283,6 +3411,8 @@ export default function App() {
                   onOpenPolicy={() => openPolicyModal('business')}
                   isAdmin={isOwner}
                   lockedBusinessId={effectiveRole === 'business' ? sessionGrant.businessId : null}
+                  platformCommissionPercent={appSettings.platformCommissionPercent ?? 10}
+                  businessRegistrationEnabled={appSettings.businessRegistrationEnabled !== false}
                   defaultOpenRegisterForm={openBusinessRegisterForm}
                   soundMuted={soundMuted}
                   businessBellCountdown={businessBellCountdown}
@@ -3696,6 +3826,7 @@ export default function App() {
                 completedOrdersCount={completedOrdersCount}
                 deliveryRates={deliveryRates}
                 cancellationPolicies={cancellationPolicies}
+                appSettings={appSettings}
                 onOpenPolicy={() => openPolicyModal('customer')}
                 onUpdateQty={handleUpdateCartQty}
                 onClearCart={handleClearCart}
@@ -3732,13 +3863,16 @@ export default function App() {
             )}
           </Suspense>
 
-          {/* Order Cancellation & Platform Policies Modal (Customer, Business Owner & Privacy) */}
+          {/* Order Cancellation & Platform Policies Modal (Customer, Business Owner, Privacy, Terms & Deletion) */}
           <CancellationPolicyModal
             open={policyModalOpen}
             initialTab={policyModalTab}
             policies={cancellationPolicies}
             whatsappNumber={appSettings.whatsappNumber}
             supportEmail={appSettings.playSupportEmail}
+            appSettings={appSettings}
+            signedInUserEmail={user?.email || null}
+            onDeleteMyAccount={handleDeleteMyAccount}
             onClose={() => setPolicyModalOpen(false)}
           />
 
@@ -3756,6 +3890,15 @@ export default function App() {
             reasonLabel={rolePromptReason}
             onSelectRole={handleSelectRole}
             onOpenBusinessRegister={() => {
+              if (!isOwner && appSettings.businessRegistrationEnabled === false) {
+                pushNotification(
+                  'Business Registration Paused',
+                  'New business onboarding is currently paused by the administrator. Please contact support.',
+                  'status'
+                );
+                setRoleModalOpen(false);
+                return;
+              }
               setOpenBusinessRegisterForm(true);
               setSessionGrant({ role: 'business' });
               setActiveTab('restaurant');

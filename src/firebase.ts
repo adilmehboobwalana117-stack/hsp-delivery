@@ -14,7 +14,7 @@ let dbInstance: Firestore;
 try {
   dbInstance = initializeFirestore(
     app,
-    { experimentalAutoDetectLongPolling: true },
+    { experimentalForceLongPolling: true },
     firebaseConfig.firestoreDatabaseId
   );
 } catch {
@@ -97,14 +97,40 @@ export async function signOutUser() {
   return signOut(auth);
 }
 
-async function testConnection() {
+async function testConnection(attempt = 1) {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const message = error instanceof Error ? error.message : String(error);
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+
+    // Permission denied means Cloud Firestore responded successfully.
+    if (code === 'permission-denied' || message.includes('permission')) {
+      return;
+    }
+
+    const isOfflineOrUnavailable =
+      code === 'unavailable' ||
+      message.includes('the client is offline') ||
+      message.includes('Could not reach Cloud Firestore backend');
+
+    if (isOfflineOrUnavailable && attempt < 2) {
+      window.setTimeout(() => {
+        void testConnection(attempt + 1);
+      }, 2500);
+      return;
+    }
+
+    if (
+      message.includes('the client is offline') &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
+      console.warn('Cloud Firestore is currently operating in offline mode; automatic sync will resume when reachable.');
     }
   }
 }
 
-testConnection();
+void testConnection();

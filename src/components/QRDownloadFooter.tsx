@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Check, Copy, Download, FileText, Printer, ShieldCheck, Smartphone, Store } from 'lucide-react';
+import { Check, Copy, Download, FileText, Printer, Scale, ShieldCheck, Smartphone, Store, Trash2 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { triggerPrintWithTitle } from '../utils/exportPrint';
 import { PolicyModalTab } from './CancellationPolicyModal';
+import { AppScreenshotsGallery } from './AppScreenshotsGallery';
 
 interface QRDownloadFooterProps {
   onOpenRoleSetup: () => void;
@@ -44,7 +45,12 @@ export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFo
   };
 
   return (
-    <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-24 lg:pb-10 pt-2 space-y-3">
+    <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-24 lg:pb-10 pt-2 space-y-4">
+      <AppScreenshotsGallery
+        compact
+        heading="App Screenshots for Customers & Business Owners"
+        subheading="See how Customers browse & track live deliveries and how Business Owners manage incoming orders, menus, and daily payouts."
+      />
       <div className="rounded-2xl bg-[#0D0D14] border border-amber-500/25 p-5 sm:p-6 flex flex-col sm:flex-row items-center justify-between gap-5 shadow-xl print-card">
         <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
           <div className="p-2.5 rounded-2xl bg-white border-2 border-amber-400 shadow-md shrink-0">
@@ -135,6 +141,22 @@ export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFo
             >
               <ShieldCheck className="w-3 h-3 text-emerald-400" />
               Privacy Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPolicy('terms')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 hover:border-amber-400/60 hover:text-yellow-300 font-bold text-[11px] transition-colors"
+            >
+              <Scale className="w-3 h-3 text-amber-400" />
+              Terms of Service
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPolicy('deletion')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 border border-rose-500/35 text-rose-300 hover:border-rose-400 font-bold text-[11px] transition-colors"
+            >
+              <Trash2 className="w-3 h-3 text-rose-400" />
+              Delete Account
             </button>
           </div>
         </div>

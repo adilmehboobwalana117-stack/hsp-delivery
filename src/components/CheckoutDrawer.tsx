@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   CheckCircle2,
@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AppSettings,
   CancellationPolicies,
   CityConfig,
   DeliveryRates,
@@ -48,6 +49,7 @@ interface CheckoutDrawerProps {
   completedOrdersCount: number;
   deliveryRates?: DeliveryRates;
   cancellationPolicies?: CancellationPolicies;
+  appSettings?: AppSettings;
   onOpenPolicy?: () => void;
   onUpdateQty: (menuItemId: string, delta: number) => void;
   onClearCart: () => void;
@@ -80,6 +82,7 @@ export function CheckoutDrawer({
   completedOrdersCount,
   deliveryRates,
   cancellationPolicies,
+  appSettings,
   onOpenPolicy,
   onUpdateQty,
   onClearCart,
@@ -87,6 +90,13 @@ export function CheckoutDrawer({
 }: CheckoutDrawerProps) {
   const rates = resolveDeliveryRates(deliveryRates);
   const policy = resolveCancellationPolicies(cancellationPolicies);
+  const codEnabled = appSettings?.codEnabled !== false;
+  const jazzCashEnabled = appSettings?.jazzCashEnabled !== false;
+  const easyPaisaEnabled = appSettings?.easyPaisaEnabled !== false;
+  const cardEnabled = appSettings?.cardEnabled !== false;
+  const globalMinOrderPkr = Math.max(0, Math.round(appSettings?.globalMinOrderPkr ?? 0));
+  const orderingPaused =
+    appSettings?.acceptingOrders === false || Boolean(appSettings?.maintenanceMode);
   const [customerName, setCustomerName] = useState(defaultCustomerName || 'Ali Raza');
   const [customerPhone, setCustomerPhone] = useState('+92 300 1234567');
   const [deliveryAddress, setDeliveryAddress] = useState(
@@ -109,6 +119,21 @@ export function CheckoutDrawer({
   const [cardLast4, setCardLast4] = useState('4242');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const enabledPaymentMethods = useMemo<PaymentMethod[]>(() => {
+    const list: PaymentMethod[] = [];
+    if (codEnabled) list.push('COD');
+    if (jazzCashEnabled) list.push('JAZZCASH');
+    if (easyPaisaEnabled) list.push('EASYPAISA');
+    if (cardEnabled) list.push('CARD');
+    return list.length > 0 ? list : ['COD'];
+  }, [codEnabled, jazzCashEnabled, easyPaisaEnabled, cardEnabled]);
+
+  useEffect(() => {
+    if (!enabledPaymentMethods.includes(paymentMethod)) {
+      setPaymentMethod(enabledPaymentMethods[0]);
+    }
+  }, [enabledPaymentMethods, paymentMethod]);
 
   const distanceKm = useMemo(() => {
     if (!restaurant) return 2.0;
@@ -170,8 +195,22 @@ export function CheckoutDrawer({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (orderingPaused) {
+      setError(
+        appSettings?.maintenanceMode && appSettings?.maintenanceMessage
+          ? appSettings.maintenanceMessage
+          : 'Ordering is temporarily paused by HSP delivery Admin. Please try again shortly.'
+      );
+      return;
+    }
     if (items.length === 0) {
       setError('Your cart is empty.');
+      return;
+    }
+    if (globalMinOrderPkr > 0 && subtotal < globalMinOrderPkr) {
+      setError(
+        `Minimum item order subtotal is ${formatPkr(globalMinOrderPkr)}. Please add ${formatPkr(globalMinOrderPkr - subtotal)} more to checkout.`
+      );
       return;
     }
     if (!locationPinned) {
@@ -420,73 +459,81 @@ export function CheckoutDrawer({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('COD')}
-                className={`text-left p-3.5 rounded-xl border transition-all ${
-                  paymentMethod === 'COD'
-                    ? 'border-yellow-400 bg-amber-500/15 ring-1 ring-yellow-400/60'
-                    : 'border-zinc-800 hover:border-amber-500/40 bg-[#12121A]'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <Banknote className="w-5 h-5 text-yellow-400" />
-                  <span className="text-[11px] font-extrabold text-amber-300">Recommended</span>
-                </div>
-                <p className="text-sm font-extrabold text-white">Cash on Delivery</p>
-                <p className="text-xs font-semibold text-zinc-400">Pay cash in PKR at doorstep</p>
-              </button>
+              {enabledPaymentMethods.includes('COD') && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('COD')}
+                  className={`text-left p-3.5 rounded-xl border transition-all ${
+                    paymentMethod === 'COD'
+                      ? 'border-yellow-400 bg-amber-500/15 ring-1 ring-yellow-400/60'
+                      : 'border-zinc-800 hover:border-amber-500/40 bg-[#12121A]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <Banknote className="w-5 h-5 text-yellow-400" />
+                    <span className="text-[11px] font-extrabold text-amber-300">Recommended</span>
+                  </div>
+                  <p className="text-sm font-extrabold text-white">Cash on Delivery</p>
+                  <p className="text-xs font-semibold text-zinc-400">Pay cash in PKR at doorstep</p>
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('JAZZCASH')}
-                className={`text-left p-3.5 rounded-xl border transition-all ${
-                  paymentMethod === 'JAZZCASH'
-                    ? 'border-yellow-400 bg-amber-500/15 ring-1 ring-yellow-400/60'
-                    : 'border-zinc-800 hover:border-amber-500/40 bg-[#12121A]'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <Smartphone className="w-5 h-5 text-amber-400" />
-                  <span className="text-[11px] font-bold text-zinc-400">Instant MPIN</span>
-                </div>
-                <p className="text-sm font-extrabold text-white">JazzCash</p>
-                <p className="text-xs font-semibold text-zinc-400">Pakistan Mobile Wallet</p>
-              </button>
+              {enabledPaymentMethods.includes('JAZZCASH') && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('JAZZCASH')}
+                  className={`text-left p-3.5 rounded-xl border transition-all ${
+                    paymentMethod === 'JAZZCASH'
+                      ? 'border-yellow-400 bg-amber-500/15 ring-1 ring-yellow-400/60'
+                      : 'border-zinc-800 hover:border-amber-500/40 bg-[#12121A]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <Smartphone className="w-5 h-5 text-amber-400" />
+                    <span className="text-[11px] font-bold text-zinc-400">Instant MPIN</span>
+                  </div>
+                  <p className="text-sm font-extrabold text-white">JazzCash</p>
+                  <p className="text-xs font-semibold text-zinc-400">Pakistan Mobile Wallet</p>
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('EASYPAISA')}
-                className={`text-left p-3.5 rounded-xl border transition-all ${
-                  paymentMethod === 'EASYPAISA'
-                    ? 'border-yellow-400 bg-amber-500/15 ring-1 ring-yellow-400/60'
-                    : 'border-zinc-800 hover:border-amber-500/40 bg-[#12121A]'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <Smartphone className="w-5 h-5 text-emerald-400" />
-                  <span className="text-[11px] font-bold text-zinc-400">Instant OTP</span>
-                </div>
-                <p className="text-sm font-extrabold text-white">EasyPaisa</p>
-                <p className="text-xs font-semibold text-zinc-400">Telenor Mobile Account</p>
-              </button>
+              {enabledPaymentMethods.includes('EASYPAISA') && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('EASYPAISA')}
+                  className={`text-left p-3.5 rounded-xl border transition-all ${
+                    paymentMethod === 'EASYPAISA'
+                      ? 'border-yellow-400 bg-amber-500/15 ring-1 ring-yellow-400/60'
+                      : 'border-zinc-800 hover:border-amber-500/40 bg-[#12121A]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <Smartphone className="w-5 h-5 text-emerald-400" />
+                    <span className="text-[11px] font-bold text-zinc-400">Instant OTP</span>
+                  </div>
+                  <p className="text-sm font-extrabold text-white">EasyPaisa</p>
+                  <p className="text-xs font-semibold text-zinc-400">Telenor Mobile Account</p>
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('CARD')}
-                className={`text-left p-3.5 rounded-xl border transition-all ${
-                  paymentMethod === 'CARD'
-                    ? 'border-yellow-400 bg-amber-500/15 ring-1 ring-yellow-400/60'
-                    : 'border-zinc-800 hover:border-amber-500/40 bg-[#12121A]'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <CreditCard className="w-5 h-5 text-amber-400" />
-                  <span className="text-[11px] font-bold text-zinc-400">3DS Secure</span>
-                </div>
-                <p className="text-sm font-extrabold text-white">Debit / Credit Card</p>
-                <p className="text-xs font-semibold text-zinc-400">Visa, Mastercard &amp; PayPak</p>
-              </button>
+              {enabledPaymentMethods.includes('CARD') && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('CARD')}
+                  className={`text-left p-3.5 rounded-xl border transition-all ${
+                    paymentMethod === 'CARD'
+                      ? 'border-yellow-400 bg-amber-500/15 ring-1 ring-yellow-400/60'
+                      : 'border-zinc-800 hover:border-amber-500/40 bg-[#12121A]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <CreditCard className="w-5 h-5 text-amber-400" />
+                    <span className="text-[11px] font-bold text-zinc-400">3DS Secure</span>
+                  </div>
+                  <p className="text-sm font-extrabold text-white">Debit / Credit Card</p>
+                  <p className="text-xs font-semibold text-zinc-400">Visa, Mastercard &amp; PayPak</p>
+                </button>
+              )}
             </div>
 
             {(paymentMethod === 'JAZZCASH' || paymentMethod === 'EASYPAISA') && (

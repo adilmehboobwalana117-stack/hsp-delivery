@@ -303,6 +303,25 @@ export interface AppSettings {
   playDeveloperName?: string;
   playSupportEmail?: string;
   playProductionUrl?: string;
+  // Full Admin App Control & Play Console Legal Settings
+  maintenanceMode?: boolean;
+  maintenanceMessage?: string;
+  announcementEnabled?: boolean;
+  announcementText?: string;
+  acceptingOrders?: boolean;
+  whatsappOrdersEnabled?: boolean;
+  businessRegistrationEnabled?: boolean;
+  codEnabled?: boolean;
+  jazzCashEnabled?: boolean;
+  easyPaisaEnabled?: boolean;
+  cardEnabled?: boolean;
+  globalMinOrderPkr?: number;
+  platformCommissionPercent?: number;
+  legalEntityName?: string;
+  legalJurisdiction?: string;
+  legalBusinessAddress?: string;
+  minimumAgeYears?: number;
+  termsOfServiceRules?: string;
   updatedAt?: string;
 }
 

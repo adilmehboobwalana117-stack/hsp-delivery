@@ -57,6 +57,11 @@ import {
 } from '../utils/storeHours';
 import { FoodImage } from './FoodImage';
 import { PinPickerMap } from './DeliveryMap';
+import {
+  calculateOrderFeeBreakdown,
+  calculateOrdersFeeSummary,
+  sanitizeFeePercent,
+} from '../utils/businessFees';
 
 interface RestaurantPortalProps {
   restaurants: Restaurant[];
@@ -65,6 +70,8 @@ interface RestaurantPortalProps {
   businessPayouts?: BusinessPayout[];
   businessCategories?: string[];
   cancellationPolicies?: CancellationPolicies;
+  platformCommissionPercent?: number;
+  businessRegistrationEnabled?: boolean;
   onOpenPolicy?: () => void;
   isAdmin: boolean;
   lockedBusinessId?: string | null;
@@ -141,6 +148,8 @@ export function RestaurantPortal({
   businessPayouts = [],
   businessCategories,
   cancellationPolicies,
+  platformCommissionPercent = 10,
+  businessRegistrationEnabled = true,
   onOpenPolicy,
   isAdmin,
   lockedBusinessId,
@@ -157,6 +166,8 @@ export function RestaurantPortal({
   onUpdateBusinessDetails,
 }: RestaurantPortalProps) {
   const policy = resolveCancellationPolicies(cancellationPolicies);
+  const activeFeePercent = sanitizeFeePercent(platformCommissionPercent, 10);
+  const canSelfRegisterBusiness = isAdmin || businessRegistrationEnabled !== false;
   const availableCategories =
     businessCategories && businessCategories.length > 0 ? businessCategories : BUSINESS_TYPES;
   const accessibleBusinesses = lockedBusinessId
@@ -348,10 +359,19 @@ export function RestaurantPortal({
         ? `Month: ${reportMonth}`
         : 'All Recorded Dates';
 
-  const deliveredSubtotal = deliveredPeriodOrders.reduce(
-    (s, o) => s + (o.subtotalPkr || o.totalPkr),
-    0
-  );
+  const deliveredFeeSummary = calculateOrdersFeeSummary(deliveredPeriodOrders, activeFeePercent);
+  const deliveredSubtotal = deliveredFeeSummary.grossSubtotalPkr;
+  const hasLockedOrSavedFee =
+    reportMode !== 'all' &&
+    Boolean(
+      matchedBusinessPayout &&
+        (matchedBusinessPayout.status === 'paid' ||
+          typeof matchedBusinessPayout.commissionPkr === 'number')
+    );
+  const periodCommissionPkr = hasLockedOrSavedFee
+    ? Math.max(0, Math.round(matchedBusinessPayout?.commissionPkr ?? 0))
+    : deliveredFeeSummary.autoFeeDeductedPkr;
+  const periodNetPayablePkr = Math.max(0, deliveredSubtotal - periodCommissionPkr);
   const periodPaidPkr =
     reportMode === 'all'
       ? totalPaidByAdminPkr
@@ -362,14 +382,11 @@ export function RestaurantPortal({
     count: deliveredPeriodOrders.length,
     inProgressCount: Math.max(0, businessPeriodOrders.length - deliveredPeriodOrders.length),
     subtotalPkr: deliveredSubtotal,
-    onlinePkr: deliveredPeriodOrders
-      .filter((o) => o.paymentMethod !== 'COD')
-      .reduce((s, o) => s + (o.subtotalPkr || o.totalPkr), 0),
-    codPkr: deliveredPeriodOrders
-      .filter((o) => o.paymentMethod === 'COD')
-      .reduce((s, o) => s + (o.subtotalPkr || o.totalPkr), 0),
-    commissionPkr: matchedBusinessPayout?.commissionPkr ?? 0,
-    netPayablePkr: Math.max(0, deliveredSubtotal - (matchedBusinessPayout?.commissionPkr ?? 0)),
+    onlinePkr: deliveredFeeSummary.onlineSubtotalPkr,
+    codPkr: deliveredFeeSummary.codSubtotalPkr,
+    feePercent: activeFeePercent,
+    commissionPkr: periodCommissionPkr,
+    netPayablePkr: periodNetPayablePkr,
     amountPaidPkr: periodPaidPkr,
     totalPaidAllTimePkr: totalPaidByAdminPkr,
     payoutStatus:
@@ -427,23 +444,46 @@ export function RestaurantPortal({
         'Customer',
         'Items',
         'Payment Method',
-        'Order Sale Payable (PKR)',
+        'Item Subtotal (PKR)',
+        `Platform Fee (${activeFeePercent}%) (PKR)`,
+        'Net Business Payout (PKR)',
         'Delivery Fee (PKR)',
         'Customer Bill Total (PKR)',
         'Status',
       ],
-      businessReportOrders.map((o) => [
-        o.orderCode,
-        o.createdAt,
-        o.restaurantName,
-        o.customerName,
-        o.items.map((i) => `${i.quantity}x ${i.name}`).join(' | '),
-        o.paymentMethod,
-        o.subtotalPkr || o.totalPkr,
-        o.deliveryFeePkr,
-        o.totalPkr,
-        o.status,
-      ])
+      [
+        ...businessReportOrders.map((o) => {
+          const b = calculateOrderFeeBreakdown(o, activeFeePercent);
+          return [
+            o.orderCode,
+            o.createdAt,
+            o.restaurantName,
+            o.customerName,
+            o.items.map((i) => `${i.quantity}x ${i.name}`).join(' | '),
+            o.paymentMethod,
+            b.itemSubtotalPkr,
+            b.feeDeductedPkr,
+            b.netBusinessPayoutPkr,
+            o.deliveryFeePkr,
+            o.totalPkr,
+            o.status,
+          ];
+        }),
+        [
+          'TOTAL (DELIVERED)',
+          periodKey,
+          selectedBusiness?.name || 'Business',
+          `${reportSummary.count} delivered orders`,
+          '',
+          '',
+          reportSummary.subtotalPkr,
+          reportSummary.commissionPkr,
+          reportSummary.netPayablePkr,
+          '',
+          '',
+          reportSummary.payoutStatus.toUpperCase(),
+        ],
+      ]
     );
   };
 
@@ -735,14 +775,20 @@ export function RestaurantPortal({
               {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               {soundMuted ? 'Sound Muted' : 'Order Alert Sound On'}
             </button>
-            <button
-              type="button"
-              onClick={() => setShowNewRestaurantForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-lg shadow-amber-500/20"
-            >
-              <Store className="w-4 h-4" />
-              {showNewRestaurantForm ? 'Close Form' : 'Add Business / Store'}
-            </button>
+            {canSelfRegisterBusiness ? (
+              <button
+                type="button"
+                onClick={() => setShowNewRestaurantForm((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-lg shadow-amber-500/20"
+              >
+                <Store className="w-4 h-4" />
+                {showNewRestaurantForm ? 'Close Form' : 'Add Business / Store'}
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-[11px] font-bold text-zinc-400">
+                New Business Registration Paused by Admin
+              </span>
+            )}
           </div>
         </div>
 
@@ -2178,9 +2224,12 @@ export function RestaurantPortal({
                 >
                   Payout: {reportSummary.payoutStatus}
                 </span>
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono-tabular font-extrabold bg-rose-500/15 text-rose-300 border border-rose-500/35">
+                  Platform Fee: {activeFeePercent}% / delivered order
+                </span>
               </div>
               <p className="text-xs font-semibold text-zinc-400 mt-0.5">
-                Daily &amp; monthly report of delivered orders payable to business owner, with print receipts and CSV export.
+                End-of-day &amp; monthly report of delivered orders showing item subtotal, {activeFeePercent}% platform fee deduction, and exact net payout.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2294,20 +2343,39 @@ export function RestaurantPortal({
               <p className="text-lg font-extrabold font-mono-tabular text-emerald-400">
                 {reportSummary.count}
               </p>
-              {reportSummary.inProgressCount > 0 && (
-                <p className="text-[10px] font-semibold text-zinc-500">
-                  +{reportSummary.inProgressCount} in progress
-                </p>
-              )}
+              <p className="text-[10px] font-semibold text-zinc-500">
+                {reportSummary.inProgressCount > 0
+                  ? `+${reportSummary.inProgressCount} in progress (excluded)`
+                  : 'Delivered orders only'}
+              </p>
             </div>
-            <div className="p-3 rounded-xl bg-zinc-900/80 border border-amber-500/35">
-              <p className="text-[11px] font-bold text-zinc-400">Delivered Payment Payable</p>
+            <div className="p-3 rounded-xl bg-zinc-900/80 border border-zinc-800">
+              <p className="text-[11px] font-bold text-zinc-400">Gross Item Sales</p>
+              <p className="text-lg font-extrabold font-mono-tabular text-white">
+                {formatPkr(reportSummary.subtotalPkr)}
+              </p>
+              <p className="text-[10px] font-mono-tabular font-semibold text-zinc-500">
+                Onl {formatPkr(reportSummary.onlinePkr)} · COD {formatPkr(reportSummary.codPkr)}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/35">
+              <p className="text-[11px] font-bold text-rose-300">
+                Platform Fee Deducted ({activeFeePercent}%)
+              </p>
+              <p className="text-lg font-extrabold font-mono-tabular text-rose-300">
+                -{formatPkr(reportSummary.commissionPkr)}
+              </p>
+              <p className="text-[10px] font-semibold text-zinc-400">
+                Auto-deducted at end of day
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-zinc-900/80 border border-amber-500/40">
+              <p className="text-[11px] font-bold text-amber-300">Net Payable to Business</p>
               <p className="text-lg font-extrabold font-mono-tabular text-yellow-400">
                 {formatPkr(reportSummary.netPayablePkr)}
               </p>
-              <p className="text-[10px] font-semibold text-zinc-500">
-                Delivered {formatPkr(reportSummary.subtotalPkr)}
-                {reportSummary.commissionPkr > 0 ? ` - Fee ${formatPkr(reportSummary.commissionPkr)}` : ''}
+              <p className="text-[10px] font-semibold text-zinc-400">
+                After platform fee deduction
               </p>
             </div>
             <div
@@ -2319,7 +2387,7 @@ export function RestaurantPortal({
             >
               <p className="text-[11px] font-bold text-emerald-300 flex items-center gap-1">
                 <Banknote className="w-3.5 h-3.5 text-emerald-400" />
-                Amount Paid by Admin
+                Amount Settled by Admin
               </p>
               <p
                 className={`text-lg font-extrabold font-mono-tabular ${
@@ -2332,20 +2400,8 @@ export function RestaurantPortal({
                 {reportSummary.amountPaidPkr > 0
                   ? `${reportSummary.payoutMethod}${reportSummary.paymentRef ? ` · Ref ${reportSummary.paymentRef}` : ''}${reportSummary.paidAt ? ` · ${new Date(reportSummary.paidAt).toLocaleDateString('en-PK', { day: 'numeric', month: 'short' })}` : ''}`
                   : reportSummary.totalPaidAllTimePkr > 0
-                    ? `Pending · Total Paid: ${formatPkr(reportSummary.totalPaidAllTimePkr)}`
-                    : 'Awaiting Admin settlement'}
-              </p>
-            </div>
-            <div className="p-3 rounded-xl bg-zinc-900/80 border border-emerald-500/25">
-              <p className="text-[11px] font-bold text-zinc-400">Online Delivered</p>
-              <p className="text-lg font-extrabold font-mono-tabular text-emerald-400">
-                {formatPkr(reportSummary.onlinePkr)}
-              </p>
-            </div>
-            <div className="p-3 rounded-xl bg-zinc-900/80 border border-zinc-800">
-              <p className="text-[11px] font-bold text-zinc-400">COD Delivered</p>
-              <p className="text-lg font-extrabold font-mono-tabular text-amber-300">
-                {formatPkr(reportSummary.codPkr)}
+                    ? `Pending · Total Settled: ${formatPkr(reportSummary.totalPaidAllTimePkr)}`
+                    : 'Awaiting end-of-day settlement'}
               </p>
             </div>
           </div>
@@ -2405,63 +2461,93 @@ export function RestaurantPortal({
                     <th className="py-3 px-4 font-extrabold">Customer</th>
                     <th className="py-3 px-4 font-extrabold">Items Sold</th>
                     <th className="py-3 px-4 font-extrabold">Payment</th>
-                    <th className="py-3 px-4 font-extrabold text-right">Order Payable</th>
+                    <th className="py-3 px-4 font-extrabold text-right">Item Subtotal</th>
+                    <th className="py-3 px-4 font-extrabold text-right">Fee ({activeFeePercent}%)</th>
+                    <th className="py-3 px-4 font-extrabold text-right">Net Payout</th>
                     <th className="py-3 px-4 font-extrabold">Status</th>
                     <th className="py-3 px-4 font-extrabold text-right">Print</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-800/80">
-                  {businessReportOrders.map((ord) => (
-                    <tr key={ord.id} className="hover:bg-zinc-900/40">
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <span className="font-mono-tabular font-extrabold text-yellow-400">
-                          {ord.orderCode}
-                        </span>
-                        <div className="text-[10px] text-zinc-500">
-                          {new Date(ord.createdAt).toLocaleDateString('en-PK', {
-                            day: 'numeric',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-white">{ord.customerName}</div>
-                      </td>
-                      <td className="py-3 px-4 max-w-[220px] truncate text-zinc-300">
-                        {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
-                            ord.paymentMethod === 'COD'
-                              ? 'bg-amber-500/15 text-amber-300'
-                              : 'bg-emerald-500/15 text-emerald-300'
-                          }`}
-                        >
-                          {ord.paymentMethod}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono-tabular font-extrabold text-yellow-300 whitespace-nowrap">
-                        {formatPkr(ord.subtotalPkr || ord.totalPkr)}
-                      </td>
-                      <td className="py-3 px-4 capitalize font-bold text-amber-300 whitespace-nowrap">
-                        {ord.status.replace(/_/g, ' ')}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => handlePrintSlip(ord)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 hover:border-amber-400 hover:text-yellow-300 font-bold"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          Print Order
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {businessReportOrders.map((ord) => {
+                    const feeInfo = calculateOrderFeeBreakdown(ord, activeFeePercent);
+                    return (
+                      <tr key={ord.id} className="hover:bg-zinc-900/40">
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className="font-mono-tabular font-extrabold text-yellow-400">
+                            {ord.orderCode}
+                          </span>
+                          <div className="text-[10px] text-zinc-500">
+                            {new Date(ord.createdAt).toLocaleDateString('en-PK', {
+                              day: 'numeric',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-white">{ord.customerName}</div>
+                        </td>
+                        <td className="py-3 px-4 max-w-[200px] truncate text-zinc-300">
+                          {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                              ord.paymentMethod === 'COD'
+                                ? 'bg-amber-500/15 text-amber-300'
+                                : 'bg-emerald-500/15 text-emerald-300'
+                            }`}
+                          >
+                            {ord.paymentMethod}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono-tabular font-bold text-zinc-200 whitespace-nowrap">
+                          {formatPkr(feeInfo.itemSubtotalPkr)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono-tabular font-bold text-rose-300 whitespace-nowrap">
+                          {feeInfo.isEligible ? `-${formatPkr(feeInfo.feeDeductedPkr)}` : '—'}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono-tabular font-extrabold text-yellow-300 whitespace-nowrap">
+                          {feeInfo.isEligible ? formatPkr(feeInfo.netBusinessPayoutPkr) : 'Pending'}
+                        </td>
+                        <td className="py-3 px-4 capitalize font-bold text-amber-300 whitespace-nowrap">
+                          {ord.status.replace(/_/g, ' ')}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => handlePrintSlip(ord)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 hover:border-amber-400 hover:text-yellow-300 font-bold"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            Print Order
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
+                <tfoot>
+                  <tr className="bg-zinc-950/90 border-t-2 border-amber-500/35 text-xs font-extrabold">
+                    <td colSpan={4} className="py-3 px-4 text-zinc-300">
+                      End-of-Period Delivered Totals ({reportSummary.count} delivered orders)
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-tabular text-white whitespace-nowrap">
+                      {formatPkr(reportSummary.subtotalPkr)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-tabular text-rose-300 whitespace-nowrap">
+                      -{formatPkr(reportSummary.commissionPkr)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-tabular text-yellow-400 whitespace-nowrap">
+                      {formatPkr(reportSummary.netPayablePkr)}
+                    </td>
+                    <td colSpan={2} className="py-3 px-4 text-right text-[11px] uppercase text-emerald-400">
+                      {reportSummary.payoutStatus === 'paid' ? 'Settled' : 'Pending Settlement'}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}
@@ -2474,18 +2560,23 @@ export function RestaurantPortal({
           <div className="border-b border-slate-300 pb-3 flex justify-between items-start">
             <div>
               <h2 className="text-xl font-extrabold">
-                HSP delivery — Business {reportMode === 'daily' ? 'Daily' : reportMode === 'monthly' ? 'Monthly' : 'Sale Orders'} Report
+                HSP delivery — Business {reportMode === 'daily' ? 'End-of-Day' : reportMode === 'monthly' ? 'Monthly' : 'Sale Orders'} Fee &amp; Payout Report
               </h2>
               <p className="text-xs">
                 Business: {selectedBusiness?.name || 'Store'} ({selectedBusiness?.city || 'Hasilpur'}) ·{' '}
-                {reportPeriodLabel} · Payout Status: {reportSummary.payoutStatus.toUpperCase()}
+                {reportPeriodLabel} · Platform Fee Rate: {activeFeePercent}% · Status:{' '}
+                {reportSummary.payoutStatus.toUpperCase()}
               </p>
             </div>
-            <div className="text-right text-xs">
-              <p>Sale Orders: {reportSummary.count}</p>
-              <p>Net Payable to Business: {formatPkr(reportSummary.netPayablePkr)}</p>
+            <div className="text-right text-xs font-mono-tabular">
+              <p>Delivered Orders: {reportSummary.count}</p>
+              <p>Gross Item Sales: {formatPkr(reportSummary.subtotalPkr)}</p>
+              <p>Platform Fee Deducted: -{formatPkr(reportSummary.commissionPkr)}</p>
               <p className="font-bold">
-                Amount Paid by Admin: {formatPkr(reportSummary.amountPaidPkr)}
+                Net Business Payout: {formatPkr(reportSummary.netPayablePkr)}
+              </p>
+              <p className="font-bold">
+                Settled by Admin: {formatPkr(reportSummary.amountPaidPkr)}
               </p>
             </div>
           </div>
@@ -2496,33 +2587,43 @@ export function RestaurantPortal({
                 <th className="py-1.5 text-left">Customer</th>
                 <th className="py-1.5 text-left">Items Sold</th>
                 <th className="py-1.5 text-left">Method</th>
-                <th className="py-1.5 text-left">Status</th>
-                <th className="py-1.5 text-right">Order Payable</th>
+                <th className="py-1.5 text-right">Item Subtotal</th>
+                <th className="py-1.5 text-right">Fee ({activeFeePercent}%)</th>
+                <th className="py-1.5 text-right">Net Payout</th>
               </tr>
             </thead>
             <tbody>
-              {businessReportOrders.map((ord) => (
-                <tr key={ord.id} className="border-b border-slate-200">
-                  <td className="py-1.5 font-mono-tabular font-bold">{ord.orderCode}</td>
-                  <td className="py-1.5">{ord.customerName}</td>
-                  <td className="py-1.5">
-                    {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                  </td>
-                  <td className="py-1.5">{ord.paymentMethod}</td>
-                  <td className="py-1.5 capitalize">{ord.status.replace(/_/g, ' ')}</td>
-                  <td className="py-1.5 text-right font-mono-tabular">
-                    {formatPkr(ord.subtotalPkr || ord.totalPkr)}
-                  </td>
-                </tr>
-              ))}
+              {businessReportOrders.map((ord) => {
+                const feeInfo = calculateOrderFeeBreakdown(ord, activeFeePercent);
+                return (
+                  <tr key={ord.id} className="border-b border-slate-200">
+                    <td className="py-1.5 font-mono-tabular font-bold">{ord.orderCode}</td>
+                    <td className="py-1.5">{ord.customerName}</td>
+                    <td className="py-1.5">
+                      {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                    </td>
+                    <td className="py-1.5">{ord.paymentMethod}</td>
+                    <td className="py-1.5 text-right font-mono-tabular">
+                      {formatPkr(feeInfo.itemSubtotalPkr)}
+                    </td>
+                    <td className="py-1.5 text-right font-mono-tabular">
+                      {feeInfo.isEligible ? `-${formatPkr(feeInfo.feeDeductedPkr)}` : '—'}
+                    </td>
+                    <td className="py-1.5 text-right font-mono-tabular font-bold">
+                      {feeInfo.isEligible ? formatPkr(feeInfo.netBusinessPayoutPkr) : 'Pending'}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
-          <div className="text-sm font-extrabold flex justify-between pt-2 border-t border-slate-300">
+          <div className="text-sm font-extrabold flex flex-wrap justify-between gap-2 pt-2 border-t border-slate-300 font-mono-tabular">
             <span>
-              Online: {formatPkr(reportSummary.onlinePkr)} · COD: {formatPkr(reportSummary.codPkr)}
+              Gross Sales: {formatPkr(reportSummary.subtotalPkr)} · Fee Deducted: -
+              {formatPkr(reportSummary.commissionPkr)}
             </span>
-            <span className="font-mono-tabular">
-              Payable Total: {formatPkr(reportSummary.netPayablePkr)}
+            <span>
+              Net Payable Total: {formatPkr(reportSummary.netPayablePkr)}
             </span>
           </div>
         </div>

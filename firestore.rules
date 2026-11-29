@@ -315,6 +315,24 @@ service cloud.firestore {
           'playDeveloperName',
           'playSupportEmail',
           'playProductionUrl',
+          'maintenanceMode',
+          'maintenanceMessage',
+          'announcementEnabled',
+          'announcementText',
+          'acceptingOrders',
+          'whatsappOrdersEnabled',
+          'businessRegistrationEnabled',
+          'codEnabled',
+          'jazzCashEnabled',
+          'easyPaisaEnabled',
+          'cardEnabled',
+          'globalMinOrderPkr',
+          'platformCommissionPercent',
+          'legalEntityName',
+          'legalJurisdiction',
+          'legalBusinessAddress',
+          'minimumAgeYears',
+          'termsOfServiceRules',
           'updatedAt'
         ]) &&
         data.whatsappNumber is string && data.whatsappNumber.size() >= 7 && data.whatsappNumber.size() <= 30 &&
@@ -352,6 +370,24 @@ service cloud.firestore {
         (!('playDeveloperName' in data) || (data.playDeveloperName is string && data.playDeveloperName.size() <= 100)) &&
         (!('playSupportEmail' in data) || (data.playSupportEmail is string && data.playSupportEmail.size() <= 160)) &&
         (!('playProductionUrl' in data) || (data.playProductionUrl is string && data.playProductionUrl.size() <= 300)) &&
+        (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
+        (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 400)) &&
+        (!('announcementEnabled' in data) || data.announcementEnabled is bool) &&
+        (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 300)) &&
+        (!('acceptingOrders' in data) || data.acceptingOrders is bool) &&
+        (!('whatsappOrdersEnabled' in data) || data.whatsappOrdersEnabled is bool) &&
+        (!('businessRegistrationEnabled' in data) || data.businessRegistrationEnabled is bool) &&
+        (!('codEnabled' in data) || data.codEnabled is bool) &&
+        (!('jazzCashEnabled' in data) || data.jazzCashEnabled is bool) &&
+        (!('easyPaisaEnabled' in data) || data.easyPaisaEnabled is bool) &&
+        (!('cardEnabled' in data) || data.cardEnabled is bool) &&
+        (!('globalMinOrderPkr' in data) || (data.globalMinOrderPkr is number && data.globalMinOrderPkr >= 0 && data.globalMinOrderPkr <= 50000)) &&
+        (!('platformCommissionPercent' in data) || (data.platformCommissionPercent is number && data.platformCommissionPercent >= 0 && data.platformCommissionPercent <= 50)) &&
+        (!('legalEntityName' in data) || (data.legalEntityName is string && data.legalEntityName.size() <= 160)) &&
+        (!('legalJurisdiction' in data) || (data.legalJurisdiction is string && data.legalJurisdiction.size() <= 120)) &&
+        (!('legalBusinessAddress' in data) || (data.legalBusinessAddress is string && data.legalBusinessAddress.size() <= 240)) &&
+        (!('minimumAgeYears' in data) || (data.minimumAgeYears is number && data.minimumAgeYears >= 13 && data.minimumAgeYears <= 21)) &&
+        (!('termsOfServiceRules' in data) || (data.termsOfServiceRules is string && data.termsOfServiceRules.size() <= 6000)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
@@ -386,7 +422,7 @@ service cloud.firestore {
       allow create: if isValidId(userId) && isVerified() && request.auth.uid == userId && isValidUserProfile(incoming());
       allow update: if isValidId(userId) && isVerified() && request.auth.uid == userId && isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid;
-      allow delete: if isAdmin();
+      allow delete: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
     }
 
     // 2. Restaurants / Businesses (Public directory; non-admins create as 'pending' until App Owner approves)

@@ -30,6 +30,7 @@ import {
   MapPin,
   MessageCircle,
   Package,
+  Percent,
   Phone,
   Plus,
   Printer,
@@ -38,6 +39,7 @@ import {
   Save,
   Search,
   ShieldCheck,
+  Sliders,
   Star,
   Store,
   Tag,
@@ -91,9 +93,19 @@ import { compressFoodImage } from '../utils/sound';
 import { formatTimeRange } from '../utils/storeHours';
 import { FoodImage } from './FoodImage';
 import { AdminPoliciesPanel } from './AdminPoliciesPanel';
+import { AdminAppControlPanel } from './AdminAppControlPanel';
 import { PlayConsolePublishingPanel } from './PlayConsolePublishingPanel';
 import { PolicyModalTab } from './CancellationPolicyModal';
 import { DeliveryProofModal } from './DeliveryProofModal';
+import { OrderZoneLogisticsPanel } from './OrderZoneLogisticsPanel';
+import { ZoneDensityMapOverlay } from './ZoneDensityMapOverlay';
+import { isActiveLogisticsOrder } from '../utils/deliveryZones';
+import {
+  calculateOrderFeeBreakdown,
+  calculateOrdersFeeSummary,
+  resolveBusinessFeePercent,
+  sanitizeFeePercent,
+} from '../utils/businessFees';
 
 interface OperationsDashboardProps {
   orders: Order[];
@@ -173,7 +185,9 @@ interface OperationsDashboardProps {
 
 type DashSection =
   | 'overview'
+  | 'zones'
   | 'payments'
+  | 'control'
   | 'approvals'
   | 'rates'
   | 'policies'
@@ -274,6 +288,7 @@ export function OperationsDashboard({
   const [cityFilter, setCityFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [orderSearch, setOrderSearch] = useState<string>('');
+  const [orderViewMode, setOrderViewMode] = useState<'list' | 'zones'>('list');
   const [waPriceDrafts, setWaPriceDrafts] = useState<Record<string, string>>({});
   const [waConfirmingId, setWaConfirmingId] = useState<string | null>(null);
   const [waRejectingId, setWaRejectingId] = useState<string | null>(null);
@@ -361,6 +376,43 @@ export function OperationsDashboard({
   const [confirmDeleteBizId, setConfirmDeleteBizId] = useState<string | null>(null);
   const [adminPrintOrder, setAdminPrintOrder] = useState<Order | null>(null);
   const [adminPrintDailyReport, setAdminPrintDailyReport] = useState<boolean>(false);
+
+  // Business Per-Order Platform Fee Deduction & End-of-Day Settlement Controls
+  const activePlatformFeePercent = resolveBusinessFeePercent(appSettings);
+  const [feeRateInput, setFeeRateInput] = useState<string>(String(activePlatformFeePercent));
+  const [savingFeeRate, setSavingFeeRate] = useState<boolean>(false);
+  const [feeRateFeedback, setFeeRateFeedback] = useState<string>('');
+  const [settlingAllPending, setSettlingAllPending] = useState<boolean>(false);
+  const [bulkSettleFeedback, setBulkSettleFeedback] = useState<string>('');
+  const [showOverviewZoneMap, setShowOverviewZoneMap] = useState<boolean>(true);
+
+  useEffect(() => {
+    setFeeRateInput(String(resolveBusinessFeePercent(appSettings)));
+  }, [appSettings.platformCommissionPercent]);
+
+  const handleSavePlatformFeeRate = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const parsed = Number(feeRateInput);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 50) {
+      setFeeRateFeedback('Enter a valid percentage between 0% and 50%.');
+      return;
+    }
+    const cleanRate = sanitizeFeePercent(parsed);
+    setSavingFeeRate(true);
+    setFeeRateFeedback('');
+    try {
+      await onUpdateAppSettings({ platformCommissionPercent: cleanRate });
+      setFeeRateInput(String(cleanRate));
+      setFeeRateFeedback(
+        `Saved ${cleanRate}% per-order fee deduction. All unsettled End-of-Day reports updated live.`
+      );
+      window.setTimeout(() => setFeeRateFeedback(''), 4500);
+    } catch {
+      setFeeRateFeedback('Could not save fee rate right now. Please try again.');
+    } finally {
+      setSavingFeeRate(false);
+    }
+  };
 
   // Riders Daily, Monthly & Custom Date Range Payout & Distance Report state
   const [riderReportMode, setRiderReportMode] = useState<'daily' | 'monthly' | 'range'>('daily');
@@ -1151,10 +1203,9 @@ export function OperationsDashboard({
       });
       const deliveredStoreOrders = periodStoreOrders.filter((o) => o.status === 'delivered');
       const inProgressCount = Math.max(0, periodStoreOrders.length - deliveredStoreOrders.length);
-      const computedGross = deliveredStoreOrders.reduce(
-        (s, o) => s + (o.subtotalPkr || o.totalPkr),
-        0
-      );
+      const feeSummary = calculateOrdersFeeSummary(deliveredStoreOrders, activePlatformFeePercent);
+      const computedGross = feeSummary.grossSubtotalPkr;
+      const autoCommissionPkr = feeSummary.autoFeeDeductedPkr;
       const id =
         bizReportMode === 'daily'
           ? `payday-${biz.id}-${reportDate}`
@@ -1170,7 +1221,23 @@ export function OperationsDashboard({
         bizReportMode === 'all'
           ? Math.max(computedGross, existing?.grossSubtotalPkr ?? 0)
           : computedGross;
-      const commissionPkr = existing?.commissionPkr ?? 0;
+
+      // Locked when settled (paid); otherwise auto-calculates per-order % deduction unless Admin saved a custom override
+      const isSettled = existing?.status === 'paid';
+      const hasSavedCustomOverride =
+        !isSettled &&
+        Boolean(
+          existing &&
+            typeof existing.commissionPkr === 'number' &&
+            existing.commissionPkr > 0 &&
+            existing.commissionPkr !== autoCommissionPkr
+        );
+      const commissionPkr = isSettled
+        ? Math.max(0, Math.round(existing?.commissionPkr ?? autoCommissionPkr))
+        : hasSavedCustomOverride
+          ? Math.max(0, Math.round(existing?.commissionPkr ?? 0))
+          : autoCommissionPkr;
+      const isAutoCalculated = !isSettled && !hasSavedCustomOverride;
       const netPayablePkr = Math.max(0, grossSubtotalPkr - commissionPkr);
 
       const record: BusinessPayout = {
@@ -1197,12 +1264,10 @@ export function OperationsDashboard({
         orderCount: deliveredStoreOrders.length,
         inProgressCount,
         deliveredOrders: deliveredStoreOrders,
-        onlineSubtotalPkr: deliveredStoreOrders
-          .filter((o) => o.paymentMethod !== 'COD')
-          .reduce((s, o) => s + (o.subtotalPkr || o.totalPkr), 0),
-        codSubtotalPkr: deliveredStoreOrders
-          .filter((o) => o.paymentMethod === 'COD')
-          .reduce((s, o) => s + (o.subtotalPkr || o.totalPkr), 0),
+        autoCommissionPkr,
+        isAutoCalculated,
+        onlineSubtotalPkr: feeSummary.onlineSubtotalPkr,
+        codSubtotalPkr: feeSummary.codSubtotalPkr,
       };
     });
   }, [
@@ -1216,6 +1281,7 @@ export function OperationsDashboard({
     bizEndDate,
     activeBizPeriodKey,
     currentMonthKey,
+    activePlatformFeePercent,
   ]);
 
   const filteredBusinessPayouts = useMemo(() => {
@@ -1236,21 +1302,67 @@ export function OperationsDashboard({
   }, [businessPayoutRows, bizPayoutStatusFilter, bizPayoutSearch]);
 
   const businessPayoutSummary = useMemo(() => {
+    const totalGrossSales = businessPayoutRows.reduce((s, r) => s + r.record.grossSubtotalPkr, 0);
+    const totalFeesDeducted = businessPayoutRows.reduce((s, r) => s + r.record.commissionPkr, 0);
     const totalPayable = businessPayoutRows.reduce((s, r) => s + r.record.netPayablePkr, 0);
     const totalPaid = businessPayoutRows
       .filter((r) => r.record.status === 'paid')
       .reduce((s, r) => s + r.record.netPayablePkr, 0);
     const totalDeliveredOrders = businessPayoutRows.reduce((s, r) => s + r.orderCount, 0);
     const paidCount = businessPayoutRows.filter((r) => r.record.status === 'paid').length;
+    const pendingWithOrdersCount = businessPayoutRows.filter(
+      (r) => r.record.status !== 'paid' && r.orderCount > 0
+    ).length;
     return {
+      totalGrossSales,
+      totalFeesDeducted,
       totalPayable,
       totalPaid,
       totalDeliveredOrders,
       totalPending: Math.max(0, totalPayable - totalPaid),
       paidCount,
       pendingCount: businessPayoutRows.length - paidCount,
+      pendingWithOrdersCount,
     };
   }, [businessPayoutRows]);
+
+  const handleSettleAllPendingBusinesses = async () => {
+    const pendingTargets = businessPayoutRows.filter(
+      (r) => r.record.status !== 'paid' && r.orderCount > 0
+    );
+    if (pendingTargets.length === 0) return;
+
+    setSettlingAllPending(true);
+    setBulkSettleFeedback('');
+    const nowIso = new Date().toISOString();
+    try {
+      let totalDeductedBatch = 0;
+      for (const { record } of pendingTargets) {
+        const draft = payoutEdits[record.id] || {};
+        const commission = draft.commissionPkr ?? record.commissionPkr;
+        const net = Math.max(0, record.grossSubtotalPkr - commission);
+        totalDeductedBatch += commission;
+        await onSaveBusinessPayout({
+          ...record,
+          commissionPkr: commission,
+          netPayablePkr: net,
+          payoutMethod: draft.payoutMethod ?? record.payoutMethod,
+          paymentRef: (draft.paymentRef ?? record.paymentRef ?? '').trim() || undefined,
+          status: 'paid',
+          paidAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+      setBulkSettleFeedback(
+        `Settled ${pendingTargets.length} ${
+          pendingTargets.length === 1 ? 'business' : 'businesses'
+        } for ${activeBizPeriodLabel} — Total platform fee deducted: ${formatPkr(totalDeductedBatch)}.`
+      );
+      window.setTimeout(() => setBulkSettleFeedback(''), 5500);
+    } finally {
+      setSettlingAllPending(false);
+    }
+  };
 
   // Admin Business Daily, Monthly & Custom Range Delivered Orders
   const adminDailyReportOrders = useMemo(() => {
@@ -1291,20 +1403,18 @@ export function OperationsDashboard({
   ]);
 
   const adminDailyReportTotals = useMemo(() => {
-    const deliveredOrders = adminDailyReportOrders.filter((o) => o.status === 'delivered');
+    const feeSummary = calculateOrdersFeeSummary(adminDailyReportOrders, activePlatformFeePercent);
     return {
       count: adminDailyReportOrders.length,
-      validCount: deliveredOrders.length,
-      subtotalPkr: deliveredOrders.reduce((s, o) => s + (o.subtotalPkr || o.totalPkr), 0),
-      totalBillPkr: deliveredOrders.reduce((s, o) => s + o.totalPkr, 0),
-      onlinePkr: deliveredOrders
-        .filter((o) => o.paymentMethod !== 'COD')
-        .reduce((s, o) => s + (o.subtotalPkr || o.totalPkr), 0),
-      codPkr: deliveredOrders
-        .filter((o) => o.paymentMethod === 'COD')
-        .reduce((s, o) => s + (o.subtotalPkr || o.totalPkr), 0),
+      validCount: feeSummary.deliveredCount,
+      subtotalPkr: feeSummary.grossSubtotalPkr,
+      feeDeductedPkr: feeSummary.autoFeeDeductedPkr,
+      netBusinessPayoutPkr: feeSummary.autoNetPayoutPkr,
+      totalBillPkr: feeSummary.totalCustomerBillPkr,
+      onlinePkr: feeSummary.onlineSubtotalPkr,
+      codPkr: feeSummary.codSubtotalPkr,
     };
-  }, [adminDailyReportOrders]);
+  }, [adminDailyReportOrders, activePlatformFeePercent]);
 
   // Riders Daily, Monthly & Custom Date Range Payout & Distance Report
   const riderPeriodKey =
@@ -1658,14 +1768,26 @@ export function OperationsDashboard({
     );
   }, [staffMembers, staffSearch]);
 
+  const unassignedActiveOrdersCount = useMemo(
+    () => orders.filter((o) => isActiveLogisticsOrder(o) && !o.riderId).length,
+    [orders]
+  );
+
   const subTabs: Array<{ id: DashSection; label: string; badge?: number; visible: boolean }> = [
     { id: 'overview', label: 'Orders & Analytics', visible: perms.canViewAnalytics || perms.canManageOrders },
     {
+      id: 'zones',
+      label: 'Zone Logistics & Routes',
+      badge: unassignedActiveOrdersCount > 0 ? unassignedActiveOrdersCount : undefined,
+      visible: perms.canManageOrders,
+    },
+    {
       id: 'payments',
-      label: 'Business Delivered Payouts & Online',
-      badge: businessPayoutSummary.pendingCount > 0 ? businessPayoutSummary.pendingCount : undefined,
+      label: 'Business Fees, Payouts & EOD Report',
+      badge: businessPayoutSummary.pendingWithOrdersCount > 0 ? businessPayoutSummary.pendingWithOrdersCount : undefined,
       visible: isOwner || perms.canViewAnalytics || perms.canManageOrders,
     },
+    { id: 'control', label: 'App Control & Legal', visible: isOwner },
     {
       id: 'approvals',
       label: 'Businesses & Categories',
@@ -2113,6 +2235,15 @@ export function OperationsDashboard({
             </div>
           </form>
         </section>
+      )}
+
+      {/* SECTION: FULL APP OWNER CONTROL & GOOGLE PLAY LEGAL COMPLIANCE */}
+      {activeSection === 'control' && isOwner && (
+        <AdminAppControlPanel
+          appSettings={appSettings}
+          onUpdateAppSettings={onUpdateAppSettings}
+          onOpenPolicyPreview={onOpenPolicyPreview}
+        />
       )}
 
       {/* SECTION: ORDER CANCELLATION POLICIES (CUSTOMER & BUSINESS OWNER) */}
@@ -4939,9 +5070,46 @@ export function OperationsDashboard({
         </section>
       )}
 
-      {/* SECTION 5: OVERVIEW (KPIs, WHATSAPP ORDER CONFIRMATION, CHARTS & DELIVERY LOGS) */}
+      {/* SECTION 5: OVERVIEW (KPIs, LIVE ZONE DENSITY MAP, WHATSAPP ORDER CONFIRMATION, CHARTS & DELIVERY LOGS) */}
       {activeSection === 'overview' && (
         <div className="space-y-6">
+          {/* Live Collapsible Neighborhood Zone Density Map Overlay */}
+          {perms.canManageOrders && (
+            <div className="space-y-2 no-print">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-yellow-400 inline-flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5" />
+                  Live Neighborhood Order Density Map
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSection('zones')}
+                    className="px-3 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-[11px] font-bold text-zinc-200 hover:border-amber-400 hover:text-yellow-300"
+                  >
+                    Open Full Route Optimizer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowOverviewZoneMap((v) => !v)}
+                    className="px-3 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-[11px] font-bold text-zinc-300 hover:border-amber-400 hover:text-yellow-300"
+                  >
+                    {showOverviewZoneMap ? 'Hide Map' : 'Show Density Map'}
+                  </button>
+                </div>
+              </div>
+              {showOverviewZoneMap && (
+                <ZoneDensityMapOverlay
+                  orders={orders}
+                  riders={riders}
+                  cityFilter={cityFilter}
+                  onAssignRiderToOrder={onAssignRiderToOrder}
+                  compactHeader
+                />
+              )}
+            </div>
+          )}
+
           {/* Step 3: Admin WhatsApp Custom Orders — Pending Confirmation & Link Review */}
           {perms.canManageOrders && pendingWhatsAppOrders.length > 0 && (
             <section className="bg-[#0E0E14] border border-emerald-500/45 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl no-print">
@@ -5382,9 +5550,36 @@ export function OperationsDashboard({
           {perms.canManageOrders && (
             <div className="bg-[#0E0E14] border border-zinc-800 rounded-2xl overflow-hidden shadow-xl">
               <div className="p-5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-base font-extrabold text-white">
-                  Delivery Logs, Rider Dispatch &amp; Rider Earnings ({filteredOrders.length})
-                </h2>
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2 className="text-base font-extrabold text-white">
+                    Delivery Logs, Rider Dispatch &amp; Rider Earnings ({filteredOrders.length})
+                  </h2>
+                  <div className="inline-flex items-center rounded-xl bg-zinc-900 border border-zinc-700 p-0.5 no-print">
+                    <button
+                      type="button"
+                      onClick={() => setOrderViewMode('list')}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                        orderViewMode === 'list'
+                          ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950'
+                          : 'text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      Table View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOrderViewMode('zones')}
+                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                        orderViewMode === 'zones'
+                          ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950'
+                          : 'text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      <Route className="w-3 h-3" />
+                      Group by Zone
+                    </button>
+                  </div>
+                </div>
                 <div className="flex flex-wrap items-center gap-2 no-print">
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-yellow-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -5423,6 +5618,19 @@ export function OperationsDashboard({
                 </div>
               </div>
 
+              {orderViewMode === 'zones' ? (
+                <div className="p-4 sm:p-5">
+                  <OrderZoneLogisticsPanel
+                    embedded
+                    orders={filteredOrders}
+                    riders={riders}
+                    cityFilter={cityFilter}
+                    onCityFilterChange={setCityFilter}
+                    onAssignRiderToOrder={onAssignRiderToOrder}
+                    onPrintOrderSlip={handlePrintAdminOrderSlip}
+                  />
+                </div>
+              ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
@@ -5576,9 +5784,22 @@ export function OperationsDashboard({
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           )}
         </div>
+      )}
+
+      {/* SECTION: AUTOMATED NEIGHBORHOOD & DELIVERY ZONE LOGISTICS */}
+      {activeSection === 'zones' && perms.canManageOrders && (
+        <OrderZoneLogisticsPanel
+          orders={orders}
+          riders={riders}
+          cityFilter={cityFilter}
+          onCityFilterChange={setCityFilter}
+          onAssignRiderToOrder={onAssignRiderToOrder}
+          onPrintOrderSlip={handlePrintAdminOrderSlip}
+        />
       )}
 
       {/* SECTION 6: ONLINE PAYMENTS, PAYMENT RECEIVED METHOD, BUSINESS PAYOUTS & DAILY REPORTS */}
@@ -5923,56 +6144,136 @@ export function OperationsDashboard({
             </div>
           </section>
 
-          {/* 2. Business Owners Daily & Monthly Payment Report (Paid / Pending) Section */}
+          {/* 2. Business Owners Per-Order Fee Deduction & End-of-Day Payout Report */}
           <section className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="p-5 bg-[#0E0E14] border border-amber-500/35 rounded-2xl space-y-1 shadow-xl">
+            {/* Live Platform Fee Rate Control Bar */}
+            <form
+              onSubmit={handleSavePlatformFeeRate}
+              className="p-4 sm:p-5 bg-[#0E0E14] border border-amber-500/40 rounded-2xl shadow-xl flex flex-wrap items-center justify-between gap-4 no-print"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/35 text-yellow-400 flex items-center justify-center shrink-0">
+                  <Percent className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm sm:text-base font-extrabold text-white">
+                      Business Owner Per-Order Fee Deduction Rate
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/35 text-[11px] font-mono-tabular font-extrabold text-rose-300">
+                      Active: {activePlatformFeePercent}% / delivered order
+                    </span>
+                  </div>
+                  <p className="text-xs font-semibold text-zinc-400 mt-0.5">
+                    Automatically calculated on each delivered order&apos;s item subtotal (delivery fee excluded) and deducted at End of Day. Settled historical days remain locked.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-1.5">
+                  <label htmlFor="admin-fee-rate-input" className="text-[11px] font-bold text-zinc-400 whitespace-nowrap">
+                    Fee Rate (%)
+                  </label>
+                  <input
+                    id="admin-fee-rate-input"
+                    type="number"
+                    min={0}
+                    max={50}
+                    step={0.5}
+                    value={feeRateInput}
+                    onChange={(e) => setFeeRateInput(e.target.value)}
+                    disabled={!isOwner}
+                    className="w-20 px-2 py-1 text-sm font-mono-tabular font-extrabold bg-zinc-900 text-yellow-300 rounded-lg border border-zinc-700 focus:outline-none focus:border-amber-400 text-right disabled:opacity-60"
+                  />
+                </div>
+                {isOwner && (
+                  <button
+                    type="submit"
+                    disabled={savingFeeRate}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-50 shadow-sm whitespace-nowrap"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {savingFeeRate ? 'Saving...' : 'Save & Recalculate'}
+                  </button>
+                )}
+              </div>
+
+              {feeRateFeedback && (
+                <div className="w-full px-3 py-2 rounded-xl bg-emerald-500/12 border border-emerald-500/35 text-xs font-bold text-emerald-300 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{feeRateFeedback}</span>
+                </div>
+              )}
+            </form>
+
+            {/* 4-Card End-of-Day Financial Ledger Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-5 bg-[#0E0E14] border border-zinc-800 rounded-2xl space-y-1 shadow-xl">
                 <div className="flex items-center justify-between text-xs font-bold text-zinc-400">
-                  <span>Delivered Orders Payable to Owners ({activeBizPeriodLabel})</span>
-                  <Building2 className="w-4 h-4 text-yellow-400" />
+                  <span>Gross Delivered Item Sales</span>
+                  <Building2 className="w-4 h-4 text-zinc-300" />
+                </div>
+                <p className="text-2xl font-extrabold font-mono-tabular text-white">
+                  {formatPkr(businessPayoutSummary.totalGrossSales)}
+                </p>
+                <p className="text-xs font-semibold text-zinc-400">
+                  {businessPayoutSummary.totalDeliveredOrders} delivered orders · {activeBizPeriodLabel}
+                </p>
+              </div>
+              <div className="p-5 bg-[#0E0E14] border border-rose-500/40 rounded-2xl space-y-1 shadow-xl">
+                <div className="flex items-center justify-between text-xs font-bold text-rose-300">
+                  <span>Platform Fee Deducted ({activePlatformFeePercent}%)</span>
+                  <Percent className="w-4 h-4 text-rose-400" />
+                </div>
+                <p className="text-2xl font-extrabold font-mono-tabular text-rose-300">
+                  {formatPkr(businessPayoutSummary.totalFeesDeducted)}
+                </p>
+                <p className="text-xs font-semibold text-zinc-400">
+                  Admin End-of-Day commission revenue
+                </p>
+              </div>
+              <div className="p-5 bg-[#0E0E14] border border-amber-500/35 rounded-2xl space-y-1 shadow-xl">
+                <div className="flex items-center justify-between text-xs font-bold text-amber-300">
+                  <span>Net Payable to Businesses</span>
+                  <Wallet className="w-4 h-4 text-yellow-400" />
                 </div>
                 <p className="text-2xl font-extrabold font-mono-tabular text-yellow-400">
                   {formatPkr(businessPayoutSummary.totalPayable)}
                 </p>
                 <p className="text-xs font-semibold text-zinc-400">
-                  {businessPayoutSummary.totalDeliveredOrders} delivered orders across{' '}
-                  {businessPayoutRows.length} businesses
+                  Gross sales minus platform fee deductions
                 </p>
               </div>
-              <div className="p-5 bg-[#0E0E14] border border-emerald-500/30 rounded-2xl space-y-1 shadow-xl">
-                <div className="flex items-center justify-between text-xs font-bold text-zinc-400">
-                  <span>Paid to Business Owners</span>
+              <div className="p-5 bg-[#0E0E14] border border-emerald-500/35 rounded-2xl space-y-1 shadow-xl">
+                <div className="flex items-center justify-between text-xs font-bold text-emerald-300">
+                  <span>Settled vs. Pending Payouts</span>
                   <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 </div>
                 <p className="text-2xl font-extrabold font-mono-tabular text-emerald-400">
                   {formatPkr(businessPayoutSummary.totalPaid)}
                 </p>
-                <p className="text-xs font-semibold text-zinc-400">
-                  {businessPayoutSummary.paidCount} businesses settled
-                </p>
-              </div>
-              <div className="p-5 bg-[#0E0E14] border border-zinc-800 rounded-2xl space-y-1 shadow-xl">
-                <div className="flex items-center justify-between text-xs font-bold text-zinc-400">
-                  <span>Pending Business Payments</span>
-                  <Coins className="w-4 h-4 text-amber-400" />
-                </div>
-                <p className="text-2xl font-extrabold font-mono-tabular text-white">
-                  {formatPkr(businessPayoutSummary.totalPending)}
-                </p>
-                <p className="text-xs font-semibold text-zinc-400">
-                  {businessPayoutSummary.pendingCount} businesses awaiting payout
+                <p className="text-xs font-mono-tabular font-semibold text-zinc-400">
+                  {businessPayoutSummary.paidCount} settled · Pending {formatPkr(businessPayoutSummary.totalPending)}
                 </p>
               </div>
             </div>
+
+            {bulkSettleFeedback && (
+              <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs font-bold text-emerald-300 flex items-center gap-2 no-print">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{bulkSettleFeedback}</span>
+              </div>
+            )}
 
             <div className="bg-[#0E0E14] border border-amber-500/30 rounded-2xl overflow-hidden shadow-xl">
               <div className="p-5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-extrabold text-white">
-                    Business Owners Daily &amp; Monthly Delivered Order Payment Report ({activeBizPeriodLabel})
+                    End-of-Day Business Fee Deduction &amp; Settlement Ledger ({activeBizPeriodLabel})
                   </h2>
                   <p className="text-xs font-semibold text-zinc-400">
-                    Calculates payable amount strictly from DELIVERED orders for each business owner. Adjust fees, save reference, and mark Paid or Pending.
+                    Auto-calculates {activePlatformFeePercent}% fee on delivered order item subtotals. Override if needed, save reference, or settle all pending stores at End of Day.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 no-print">
@@ -5989,9 +6290,9 @@ export function OperationsDashboard({
                         }`}
                       >
                         {mode === 'daily'
-                          ? 'Daily Report'
+                          ? 'Daily EOD'
                           : mode === 'monthly'
-                            ? 'Monthly Report'
+                            ? 'Monthly'
                             : mode === 'range'
                               ? 'Custom Range'
                               : 'All Dates'}
@@ -6024,37 +6325,68 @@ export function OperationsDashboard({
                       }}
                     />
                   )}
+                  {businessPayoutSummary.pendingWithOrdersCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={settlingAllPending}
+                      onClick={handleSettleAllPendingBusinesses}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-extrabold hover:bg-emerald-400 disabled:opacity-50 transition-colors shadow-sm"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {settlingAllPending
+                        ? 'Settling...'
+                        : `Settle All Pending (${businessPayoutSummary.pendingWithOrdersCount})`}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
                       downloadCsv(
-                        `hsp-business-${bizReportMode}-payouts-${activeBizPeriodKey}.csv`,
+                        `hsp-business-${bizReportMode}-eod-payouts-${activeBizPeriodKey}.csv`,
                         [
                           'Business Name',
                           'City',
                           'Login ID',
                           'Period',
-                          'Sale Orders Count',
-                          'Gross Sale Orders (PKR)',
-                          'Deduction (PKR)',
+                          'Delivered Orders Count',
+                          'Gross Item Subtotal (PKR)',
+                          'Active Fee Rate (%)',
+                          'Platform Fee Deducted (PKR)',
                           'Net Payable to Owner (PKR)',
                           'Payout Method',
                           'Payment Ref',
                           'Status',
                         ],
-                        filteredBusinessPayouts.map(({ record, orderCount }) => [
-                          record.restaurantName,
-                          record.city,
-                          record.businessLoginId || '',
-                          record.monthKey,
-                          orderCount,
-                          record.grossSubtotalPkr,
-                          record.commissionPkr,
-                          record.netPayablePkr,
-                          record.payoutMethod,
-                          record.paymentRef || '',
-                          record.status.toUpperCase(),
-                        ])
+                        [
+                          ...filteredBusinessPayouts.map(({ record, orderCount }) => [
+                            record.restaurantName,
+                            record.city,
+                            record.businessLoginId || '',
+                            record.monthKey,
+                            orderCount,
+                            record.grossSubtotalPkr,
+                            activePlatformFeePercent,
+                            record.commissionPkr,
+                            record.netPayablePkr,
+                            record.payoutMethod,
+                            record.paymentRef || '',
+                            record.status.toUpperCase(),
+                          ]),
+                          [
+                            'END-OF-DAY TOTAL',
+                            '',
+                            '',
+                            activeBizPeriodKey,
+                            businessPayoutSummary.totalDeliveredOrders,
+                            businessPayoutSummary.totalGrossSales,
+                            activePlatformFeePercent,
+                            businessPayoutSummary.totalFeesDeducted,
+                            businessPayoutSummary.totalPayable,
+                            '',
+                            '',
+                            `${businessPayoutSummary.paidCount} SETTLED / ${businessPayoutSummary.pendingCount} PENDING`,
+                          ],
+                        ]
                       )
                     }
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-200 hover:border-amber-400 hover:text-yellow-300"
@@ -6083,9 +6415,9 @@ export function OperationsDashboard({
                   }
                   className="px-3 py-2 text-xs font-bold rounded-xl bg-zinc-950 border border-zinc-700 text-yellow-300"
                 >
-                  <option value="ALL">All Paid &amp; Pending</option>
+                  <option value="ALL">All Settled &amp; Pending</option>
                   <option value="pending">Pending Only</option>
-                  <option value="paid">Paid Only</option>
+                  <option value="paid">Settled Only</option>
                 </select>
               </div>
 
@@ -6094,9 +6426,9 @@ export function OperationsDashboard({
                   <thead>
                     <tr className="bg-zinc-900/70 border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400">
                       <th className="py-3 px-4 font-extrabold">Business &amp; Login ID</th>
-                      <th className="py-3 px-4 font-extrabold text-right">Delivered Orders &amp; Amount</th>
-                      <th className="py-3 px-4 font-extrabold">Fee / Deduction</th>
-                      <th className="py-3 px-4 font-extrabold text-right">Amount to Pay Owner</th>
+                      <th className="py-3 px-4 font-extrabold text-right">Delivered Sales (Subtotal)</th>
+                      <th className="py-3 px-4 font-extrabold">Platform Fee Deducted ({activePlatformFeePercent}%)</th>
+                      <th className="py-3 px-4 font-extrabold text-right">Net Payable to Owner</th>
                       <th className="py-3 px-4 font-extrabold">Payout Method &amp; Ref</th>
                       <th className="py-3 px-4 font-extrabold">Status</th>
                       <th className="py-3 px-4 font-extrabold text-right no-print">Action</th>
@@ -6108,6 +6440,8 @@ export function OperationsDashboard({
                         record,
                         orderCount,
                         inProgressCount,
+                        autoCommissionPkr,
+                        isAutoCalculated,
                         onlineSubtotalPkr,
                         codSubtotalPkr,
                       }) => {
@@ -6117,6 +6451,10 @@ export function OperationsDashboard({
                         const paymentRef = draft.paymentRef ?? (record.paymentRef || '');
                         const net = Math.max(0, record.grossSubtotalPkr - commission);
                         const isPaid = record.status === 'paid';
+                        const isOverridden =
+                          draft.commissionPkr !== undefined
+                            ? draft.commissionPkr !== autoCommissionPkr
+                            : !isAutoCalculated && !isPaid;
 
                         const buildPayout = (nextStatus: 'paid' | 'pending'): BusinessPayout => ({
                           ...record,
@@ -6148,26 +6486,53 @@ export function OperationsDashboard({
                               </p>
                               {inProgressCount > 0 && (
                                 <p className="text-[10px] text-zinc-500">
-                                  ({inProgressCount} in progress — payable once delivered)
+                                  ({inProgressCount} in progress — excluded until delivered)
                                 </p>
                               )}
                             </td>
                             <td className="py-3.5 px-4">
-                              <input
-                                type="number"
-                                min={0}
-                                value={commission}
-                                onChange={(e) =>
-                                  setPayoutEdits((prev) => ({
-                                    ...prev,
-                                    [record.id]: {
-                                      ...prev[record.id],
-                                      commissionPkr: Math.max(0, Number(e.target.value) || 0),
-                                    },
-                                  }))
-                                }
-                                className="w-24 px-2 py-1.5 text-xs font-mono-tabular font-bold rounded-lg bg-zinc-950 border border-zinc-700 text-rose-300"
-                              />
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={commission}
+                                  onChange={(e) =>
+                                    setPayoutEdits((prev) => ({
+                                      ...prev,
+                                      [record.id]: {
+                                        ...prev[record.id],
+                                        commissionPkr: Math.max(0, Number(e.target.value) || 0),
+                                      },
+                                    }))
+                                  }
+                                  className="w-24 px-2 py-1.5 text-xs font-mono-tabular font-bold rounded-lg bg-zinc-950 border border-rose-500/40 text-rose-300"
+                                />
+                                {!isPaid && isOverridden && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPayoutEdits((prev) => ({
+                                        ...prev,
+                                        [record.id]: {
+                                          ...prev[record.id],
+                                          commissionPkr: autoCommissionPkr,
+                                        },
+                                      }))
+                                    }
+                                    title={`Reset to auto ${activePlatformFeePercent}% (${formatPkr(autoCommissionPkr)})`}
+                                    className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-amber-300 hover:border-amber-400"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                              <p className="text-[10px] font-mono-tabular text-zinc-500 mt-1">
+                                {isPaid
+                                  ? 'Locked at settlement'
+                                  : isOverridden
+                                    ? `Custom · Auto ${activePlatformFeePercent}% = ${formatPkr(autoCommissionPkr)}`
+                                    : `Auto ${activePlatformFeePercent}% of delivered subtotal`}
+                              </p>
                             </td>
                             <td className="py-3.5 px-4 text-right font-mono-tabular font-extrabold text-yellow-400 whitespace-nowrap">
                               {formatPkr(net)}
@@ -6217,7 +6582,7 @@ export function OperationsDashboard({
                                     : 'bg-amber-500/15 text-yellow-300 border-amber-500/35'
                                 }`}
                               >
-                                {isPaid ? 'Paid' : 'Pending'}
+                                {isPaid ? 'Settled' : 'Pending'}
                               </span>
                             </td>
                             <td className="py-3.5 px-4 text-right whitespace-nowrap no-print">
@@ -6254,7 +6619,7 @@ export function OperationsDashboard({
                                       : 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 hover:brightness-105'
                                   }`}
                                 >
-                                  {isPaid ? 'Mark Pending' : 'Mark Paid'}
+                                  {isPaid ? 'Mark Pending' : 'Mark Settled'}
                                 </button>
                               </div>
                             </td>
@@ -6263,20 +6628,53 @@ export function OperationsDashboard({
                       }
                     )}
                   </tbody>
+                  <tfoot>
+                    <tr className="bg-zinc-950 border-t-2 border-amber-500/35 text-xs font-extrabold">
+                      <td className="py-3 px-4 text-zinc-300">
+                        End-of-Day Totals ({filteredBusinessPayouts.length} businesses)
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono-tabular text-white whitespace-nowrap">
+                        {formatPkr(
+                          filteredBusinessPayouts.reduce((s, r) => s + r.record.grossSubtotalPkr, 0)
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-mono-tabular text-rose-300 whitespace-nowrap">
+                        -{formatPkr(
+                          filteredBusinessPayouts.reduce((s, r) => s + r.record.commissionPkr, 0)
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono-tabular text-yellow-400 whitespace-nowrap">
+                        {formatPkr(
+                          filteredBusinessPayouts.reduce((s, r) => s + r.record.netPayablePkr, 0)
+                        )}
+                      </td>
+                      <td colSpan={3} className="py-3 px-4 text-right text-[11px] text-emerald-400">
+                        Settled: {formatPkr(businessPayoutSummary.totalPaid)} · Pending:{' '}
+                        {formatPkr(businessPayoutSummary.totalPending)}
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
           </section>
 
-          {/* 3. Business Sale Orders & Printable Daily / Monthly Reports in Admin */}
+          {/* 3. End-of-Day Itemized Orders & Fee Deduction Report */}
           <section className="bg-[#0E0E14] border border-zinc-800 rounded-2xl overflow-hidden shadow-xl">
             <div className="p-5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-extrabold text-white">
-                  Delivered Orders to Pay Business Owners — {activeBizPeriodLabel} ({adminDailyReportTotals.validCount} delivered)
+                  End-of-Day Orders &amp; Fee Deduction Report — {activeBizPeriodLabel} ({adminDailyReportTotals.validCount} delivered)
                 </h2>
                 <p className="text-xs font-semibold text-zinc-400">
-                  Itemized delivered orders showing business owner order payment ({formatPkr(adminDailyReportTotals.subtotalPkr)}) vs total customer bill.
+                  Itemized delivered orders: Gross {formatPkr(adminDailyReportTotals.subtotalPkr)} − Platform Fee ({activePlatformFeePercent}%){' '}
+                  <span className="text-rose-300 font-mono-tabular font-bold">
+                    {formatPkr(adminDailyReportTotals.feeDeductedPkr)}
+                  </span>{' '}
+                  = Net Business Payable{' '}
+                  <span className="text-yellow-300 font-mono-tabular font-bold">
+                    {formatPkr(adminDailyReportTotals.netBusinessPayoutPkr)}
+                  </span>
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 no-print">
@@ -6284,7 +6682,7 @@ export function OperationsDashboard({
                   type="button"
                   onClick={() =>
                     downloadCsv(
-                      `hsp-admin-business-delivered-orders-${bizReportMode}-${activeBizPeriodKey}.csv`,
+                      `hsp-admin-eod-orders-fee-report-${bizReportMode}-${activeBizPeriodKey}.csv`,
                       [
                         'Order Code',
                         'Date',
@@ -6292,29 +6690,54 @@ export function OperationsDashboard({
                         'City',
                         'Customer',
                         'Method',
-                        'Delivered Order Payable to Business (PKR)',
+                        'Item Subtotal (PKR)',
+                        `Platform Fee (${activePlatformFeePercent}%) (PKR)`,
+                        'Net Business Payout (PKR)',
                         'Delivery & Tip (PKR)',
-                        'Total Bill (PKR)',
+                        'Total Customer Bill (PKR)',
                         'Status',
                       ],
-                      adminDailyReportOrders.map((o) => [
-                        o.orderCode,
-                        o.createdAt,
-                        o.restaurantName,
-                        o.city,
-                        o.customerName,
-                        o.paymentMethod,
-                        o.status === 'delivered' ? o.subtotalPkr || o.totalPkr : 0,
-                        (o.deliveryFeePkr || 0) + (o.tipPkr || 0),
-                        o.totalPkr,
-                        o.status,
-                      ])
+                      [
+                        ...adminDailyReportOrders.map((o) => {
+                          const feeInfo = calculateOrderFeeBreakdown(o, activePlatformFeePercent);
+                          return [
+                            o.orderCode,
+                            o.createdAt,
+                            o.restaurantName,
+                            o.city,
+                            o.customerName,
+                            o.paymentMethod,
+                            feeInfo.itemSubtotalPkr,
+                            feeInfo.feeDeductedPkr,
+                            feeInfo.netBusinessPayoutPkr,
+                            (o.deliveryFeePkr || 0) + (o.tipPkr || 0),
+                            o.totalPkr,
+                            o.status,
+                          ];
+                        }),
+                        [
+                          'END-OF-DAY TOTAL (DELIVERED)',
+                          activeBizPeriodKey,
+                          reportBizId === 'ALL'
+                            ? 'All Businesses'
+                            : restaurants.find((r) => r.id === reportBizId)?.name || 'Store',
+                          '',
+                          `${adminDailyReportTotals.validCount} delivered orders`,
+                          '',
+                          adminDailyReportTotals.subtotalPkr,
+                          adminDailyReportTotals.feeDeductedPkr,
+                          adminDailyReportTotals.netBusinessPayoutPkr,
+                          '',
+                          adminDailyReportTotals.totalBillPkr,
+                          'DELIVERED SUMMARY',
+                        ],
+                      ]
                     )
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-200 hover:border-amber-400 hover:text-yellow-300"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Delivered Orders CSV
+                  End-of-Day Orders CSV
                 </button>
                 <button
                   type="button"
@@ -6322,7 +6745,7 @@ export function OperationsDashboard({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  Print Delivered Payment Report
+                  Print End-of-Day Report
                 </button>
               </div>
             </div>
@@ -6338,7 +6761,7 @@ export function OperationsDashboard({
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  Delivered Only (Payable)
+                  Delivered Only (Fee Eligible)
                 </button>
                 <button
                   type="button"
@@ -6383,98 +6806,134 @@ export function OperationsDashboard({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-zinc-900/70 border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400">
-                    <th className="py-3 px-4 font-extrabold">Order</th>
-                    <th className="py-3 px-4 font-extrabold">Business</th>
-                    <th className="py-3 px-4 font-extrabold">Customer</th>
-                    <th className="py-3 px-4 font-extrabold">Payment</th>
-                    <th className="py-3 px-4 font-extrabold text-right">Order Payable (Owner)</th>
-                    <th className="py-3 px-4 font-extrabold text-right">Total Bill</th>
-                    <th className="py-3 px-4 font-extrabold">Status</th>
-                    <th className="py-3 px-4 font-extrabold text-right no-print">Print Slip</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-800/80">
-                  {adminDailyReportOrders.map((ord) => (
-                    <tr key={ord.id} className="hover:bg-zinc-900/40">
-                      <td className="py-3 px-4 font-mono-tabular font-extrabold text-yellow-400 whitespace-nowrap">
-                        <p>{ord.orderCode}</p>
-                        <p className="text-[10px] text-zinc-500">
-                          {(ord.createdAt || '').slice(0, 10)}
-                        </p>
+            {adminDailyReportOrders.length === 0 ? (
+              <div className="p-8 text-center text-xs font-semibold text-zinc-400">
+                No {bizReportDeliveredOnly ? 'delivered ' : ''}orders found for {activeBizPeriodLabel}.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-zinc-900/70 border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400">
+                      <th className="py-3 px-4 font-extrabold">Order</th>
+                      <th className="py-3 px-4 font-extrabold">Business</th>
+                      <th className="py-3 px-4 font-extrabold">Customer</th>
+                      <th className="py-3 px-4 font-extrabold">Payment</th>
+                      <th className="py-3 px-4 font-extrabold text-right">Item Subtotal</th>
+                      <th className="py-3 px-4 font-extrabold text-right">Fee ({activePlatformFeePercent}%)</th>
+                      <th className="py-3 px-4 font-extrabold text-right">Net Business Payout</th>
+                      <th className="py-3 px-4 font-extrabold">Status</th>
+                      <th className="py-3 px-4 font-extrabold text-right no-print">Print Slip</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/80">
+                    {adminDailyReportOrders.map((ord) => {
+                      const feeInfo = calculateOrderFeeBreakdown(ord, activePlatformFeePercent);
+                      return (
+                        <tr key={ord.id} className="hover:bg-zinc-900/40">
+                          <td className="py-3 px-4 font-mono-tabular font-extrabold text-yellow-400 whitespace-nowrap">
+                            <p>{ord.orderCode}</p>
+                            <p className="text-[10px] text-zinc-500">
+                              {(ord.createdAt || '').slice(0, 10)}
+                            </p>
+                          </td>
+                          <td className="py-3 px-4 font-bold text-white">{ord.restaurantName}</td>
+                          <td className="py-3 px-4 text-zinc-300">{ord.customerName}</td>
+                          <td className="py-3 px-4 whitespace-nowrap font-bold text-emerald-300">
+                            {ord.paymentMethod}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono-tabular font-bold text-zinc-200 whitespace-nowrap">
+                            {formatPkr(feeInfo.itemSubtotalPkr)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono-tabular font-bold text-rose-300 whitespace-nowrap">
+                            {feeInfo.isEligible ? `-${formatPkr(feeInfo.feeDeductedPkr)}` : '—'}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono-tabular font-extrabold text-yellow-300 whitespace-nowrap">
+                            {feeInfo.isEligible ? formatPkr(feeInfo.netBusinessPayoutPkr) : 'Pending'}
+                          </td>
+                          <td className="py-3 px-4 capitalize font-bold text-amber-300 whitespace-nowrap">
+                            {ord.status.replace(/_/g, ' ')}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap no-print">
+                            <button
+                              type="button"
+                              onClick={() => handlePrintAdminOrderSlip(ord)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 hover:border-amber-400 hover:text-yellow-300 font-bold"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              Print Invoice
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-zinc-950 border-t-2 border-amber-500/40 text-xs font-extrabold">
+                      <td colSpan={4} className="py-3.5 px-4 text-zinc-200">
+                        End-of-Day Delivered Summary ({adminDailyReportTotals.validCount} delivered orders)
                       </td>
-                      <td className="py-3 px-4 font-bold text-white">{ord.restaurantName}</td>
-                      <td className="py-3 px-4 text-zinc-300">{ord.customerName}</td>
-                      <td className="py-3 px-4 whitespace-nowrap font-bold text-emerald-300">
-                        {ord.paymentMethod}
+                      <td className="py-3.5 px-4 text-right font-mono-tabular text-white whitespace-nowrap">
+                        {formatPkr(adminDailyReportTotals.subtotalPkr)}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-tabular font-extrabold text-yellow-300 whitespace-nowrap">
-                        {formatPkr(ord.subtotalPkr || ord.totalPkr)}
+                      <td className="py-3.5 px-4 text-right font-mono-tabular text-rose-300 whitespace-nowrap">
+                        -{formatPkr(adminDailyReportTotals.feeDeductedPkr)}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-tabular text-zinc-300 whitespace-nowrap">
-                        {formatPkr(ord.totalPkr)}
+                      <td className="py-3.5 px-4 text-right font-mono-tabular text-yellow-400 whitespace-nowrap">
+                        {formatPkr(adminDailyReportTotals.netBusinessPayoutPkr)}
                       </td>
-                      <td className="py-3 px-4 capitalize font-bold text-amber-300 whitespace-nowrap">
-                        {ord.status.replace(/_/g, ' ')}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap no-print">
-                        <button
-                          type="button"
-                          onClick={() => handlePrintAdminOrderSlip(ord)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 hover:border-amber-400 hover:text-yellow-300 font-bold"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          Print Invoice
-                        </button>
+                      <td colSpan={2} className="py-3.5 px-4 text-right text-[11px] font-mono-tabular text-emerald-400">
+                        Admin Fee Rev: {formatPkr(adminDailyReportTotals.feeDeductedPkr)}
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </tfoot>
+                </table>
+              </div>
+            )}
           </section>
         </div>
       )}
       </div>
 
-      {/* Print-Only Business Owners Daily/Monthly Payout & Sale Orders Report */}
+      {/* Print-Only End-of-Day Business Fee Deduction & Orders Report */}
       {adminPrintDailyReport && (
         <div className="print-only p-6 border border-slate-300 rounded-xl space-y-5">
           <div className="border-b border-slate-300 pb-3 flex justify-between items-start">
             <div>
               <h2 className="text-xl font-extrabold">
-                HSP delivery — Business Owners {bizReportMode.toUpperCase()} Report &amp; Sale Orders
+                HSP delivery — End-of-Day ({bizReportMode.toUpperCase()}) Orders &amp; Business Fee Deduction Report
               </h2>
               <p className="text-xs">
                 Filter:{' '}
                 {reportBizId === 'ALL'
                   ? 'All Businesses'
                   : restaurants.find((r) => r.id === reportBizId)?.name || 'Store'}{' '}
-                · Period: {activeBizPeriodLabel}
+                · Period: {activeBizPeriodLabel} · Platform Fee Rate: {activePlatformFeePercent}% (Delivered Only)
               </p>
             </div>
-            <div className="text-right text-xs">
-              <p>Sale Orders: {adminDailyReportTotals.validCount}</p>
+            <div className="text-right text-xs font-mono-tabular">
+              <p>Delivered Orders: {adminDailyReportTotals.validCount}</p>
+              <p>Gross Item Sales: {formatPkr(adminDailyReportTotals.subtotalPkr)}</p>
               <p className="font-bold">
-                Owner Order Sales Total: {formatPkr(adminDailyReportTotals.subtotalPkr)}
+                Platform Fee Deducted: -{formatPkr(adminDailyReportTotals.feeDeductedPkr)}
+              </p>
+              <p className="font-bold">
+                Net Business Payable: {formatPkr(adminDailyReportTotals.netBusinessPayoutPkr)}
               </p>
             </div>
           </div>
 
           <div>
             <h3 className="text-xs font-extrabold uppercase mb-1.5">
-              Business Owners Payable Summary ({activeBizPeriodLabel})
+              Business Owners End-of-Day Fee &amp; Payout Summary ({activeBizPeriodLabel})
             </h3>
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-300">
                   <th className="py-1.5 text-left">Business</th>
-                  <th className="py-1.5 text-right">Orders</th>
-                  <th className="py-1.5 text-right">Sale Orders (PKR)</th>
-                  <th className="py-1.5 text-right">Deduction</th>
+                  <th className="py-1.5 text-right">Delivered</th>
+                  <th className="py-1.5 text-right">Gross Sales (PKR)</th>
+                  <th className="py-1.5 text-right">Fee Deducted</th>
                   <th className="py-1.5 text-right">Net Payable</th>
                   <th className="py-1.5 text-right">Status</th>
                 </tr>
@@ -6490,12 +6949,14 @@ export function OperationsDashboard({
                         {formatPkr(record.grossSubtotalPkr)}
                       </td>
                       <td className="py-1.5 text-right font-mono-tabular">
-                        {formatPkr(record.commissionPkr)}
+                        -{formatPkr(record.commissionPkr)}
                       </td>
                       <td className="py-1.5 text-right font-mono-tabular font-bold">
                         {formatPkr(record.netPayablePkr)}
                       </td>
-                      <td className="py-1.5 text-right uppercase">{record.status}</td>
+                      <td className="py-1.5 text-right uppercase">
+                        {record.status === 'paid' ? 'SETTLED' : 'PENDING'}
+                      </td>
                     </tr>
                   ))}
               </tbody>
@@ -6504,7 +6965,7 @@ export function OperationsDashboard({
 
           <div>
             <h3 className="text-xs font-extrabold uppercase mb-1.5">
-              Itemized Sale Orders ({adminDailyReportOrders.length})
+              Itemized End-of-Day Orders ({adminDailyReportOrders.length})
             </h3>
             <table className="w-full text-xs border-collapse">
               <thead>
@@ -6513,34 +6974,43 @@ export function OperationsDashboard({
                   <th className="py-1.5 text-left">Business</th>
                   <th className="py-1.5 text-left">Customer</th>
                   <th className="py-1.5 text-left">Method</th>
-                  <th className="py-1.5 text-left">Status</th>
-                  <th className="py-1.5 text-right">Order Payable</th>
+                  <th className="py-1.5 text-right">Item Subtotal</th>
+                  <th className="py-1.5 text-right">Fee ({activePlatformFeePercent}%)</th>
+                  <th className="py-1.5 text-right">Net Payout</th>
                 </tr>
               </thead>
               <tbody>
-                {adminDailyReportOrders.map((ord) => (
-                  <tr key={ord.id} className="border-b border-slate-200">
-                    <td className="py-1.5 font-mono-tabular font-bold">{ord.orderCode}</td>
-                    <td className="py-1.5">{ord.restaurantName}</td>
-                    <td className="py-1.5">{ord.customerName}</td>
-                    <td className="py-1.5">{ord.paymentMethod}</td>
-                    <td className="py-1.5 capitalize">{ord.status.replace(/_/g, ' ')}</td>
-                    <td className="py-1.5 text-right font-mono-tabular">
-                      {formatPkr(ord.subtotalPkr || ord.totalPkr)}
-                    </td>
-                  </tr>
-                ))}
+                {adminDailyReportOrders.map((ord) => {
+                  const feeInfo = calculateOrderFeeBreakdown(ord, activePlatformFeePercent);
+                  return (
+                    <tr key={ord.id} className="border-b border-slate-200">
+                      <td className="py-1.5 font-mono-tabular font-bold">{ord.orderCode}</td>
+                      <td className="py-1.5">{ord.restaurantName}</td>
+                      <td className="py-1.5">{ord.customerName}</td>
+                      <td className="py-1.5">{ord.paymentMethod}</td>
+                      <td className="py-1.5 text-right font-mono-tabular">
+                        {formatPkr(feeInfo.itemSubtotalPkr)}
+                      </td>
+                      <td className="py-1.5 text-right font-mono-tabular">
+                        {feeInfo.isEligible ? `-${formatPkr(feeInfo.feeDeductedPkr)}` : '—'}
+                      </td>
+                      <td className="py-1.5 text-right font-mono-tabular font-bold">
+                        {feeInfo.isEligible ? formatPkr(feeInfo.netBusinessPayoutPkr) : 'Pending'}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
-          <div className="text-sm font-extrabold flex justify-between pt-2 border-t border-slate-300">
+          <div className="text-sm font-extrabold flex flex-wrap justify-between gap-2 pt-2 border-t border-slate-300 font-mono-tabular">
             <span>
-              Online Sales: {formatPkr(adminDailyReportTotals.onlinePkr)} · COD Sales:{' '}
-              {formatPkr(adminDailyReportTotals.codPkr)}
+              Gross Delivered: {formatPkr(adminDailyReportTotals.subtotalPkr)} · Platform Fee Deducted: -
+              {formatPkr(adminDailyReportTotals.feeDeductedPkr)}
             </span>
-            <span className="font-mono-tabular">
-              Payable Store Sales: {formatPkr(adminDailyReportTotals.subtotalPkr)}
+            <span>
+              Net Business Payable: {formatPkr(adminDailyReportTotals.netBusinessPayoutPkr)}
             </span>
           </div>
         </div>

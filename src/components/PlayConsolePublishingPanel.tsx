@@ -18,6 +18,7 @@ import {
   isValidAndroidPackageName,
   isValidSha256Fingerprint,
 } from '../utils/policies';
+import { AppScreenshotsGallery } from './AppScreenshotsGallery';
 
 interface PlayConsolePublishingPanelProps {
   appSettings: AppSettings;
@@ -871,6 +872,12 @@ main().catch((err) => {
           </div>
         </div>
       </section>
+
+      {/* Step 4: Customer & Business Owner App Screenshots for Google Play Store Listing */}
+      <AppScreenshotsGallery
+        heading="Google Play Store Screenshots — Customer & Business Owner"
+        subheading="High-resolution 9:16 mobile screenshots ready to upload under Google Play Console → Main store listing → Phone screenshots."
+      />
     </div>
   );
 }

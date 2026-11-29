@@ -19,6 +19,8 @@ export default defineConfig(() => {
           'apple-touch-icon.png',
           'icon.svg',
           'privacy-policy.html',
+          'delete-account.html',
+          'terms.html',
           '.well-known/assetlinks.json',
           'widgets/active-order-template.json',
           'widgets/active-order-data.json',
@@ -197,6 +199,22 @@ export default defineConfig(() => {
               ],
               auth: false,
               update: 900,
+            },
+          ],
+          screenshots: [
+            {
+              src: '/screenshots/customer-app.jpg',
+              sizes: '768x1376',
+              type: 'image/jpeg',
+              form_factor: 'narrow',
+              label: 'HSP delivery Customer App — Local restaurants, shops, COD/online checkout & live GPS tracking',
+            },
+            {
+              src: '/screenshots/business-owner-app.jpg',
+              sizes: '768x1376',
+              type: 'image/jpeg',
+              form_factor: 'narrow',
+              label: 'HSP delivery Business Owner Portal — Incoming order alerts, menu pricing & daily payouts',
             },
           ],
           icons: [
