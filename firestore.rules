@@ -44,7 +44,8 @@ service cloud.firestore {
         data.language in ['en', 'ur'] &&
         data.role in ['customer', 'restaurant', 'rider', 'staff'] &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
-        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30));
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
     function isValidTimeHHMM(val) {
@@ -59,7 +60,9 @@ service cloud.firestore {
           'minOrderPkr', 'isOpen',
           'businessOpenTime', 'businessCloseTime', 'deliveryOpenTime', 'deliveryCloseTime',
           'ownerId', 'ownerEmail', 'ownerPhone', 'businessLoginId',
-          'approvalStatus', 'createdAt', 'updatedAt'
+          'approvalStatus',
+          'payoutAccountMethod', 'payoutBankName', 'payoutAccountTitle', 'payoutAccountNumber',
+          'createdAt', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
         (!('businessType' in data) || (data.businessType is string && data.businessType.size() >= 2 && data.businessType.size() <= 60)) &&
@@ -73,6 +76,10 @@ service cloud.firestore {
         (!('ownerPhone' in data) || (data.ownerPhone is string && data.ownerPhone.size() <= 30)) &&
         (!('businessLoginId' in data) || (data.businessLoginId is string && data.businessLoginId.size() <= 32)) &&
         (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
+        (!('payoutAccountMethod' in data) || data.payoutAccountMethod in ['BANK', 'JAZZCASH', 'EASYPAISA']) &&
+        (!('payoutBankName' in data) || (data.payoutBankName is string && data.payoutBankName.size() <= 100)) &&
+        (!('payoutAccountTitle' in data) || (data.payoutAccountTitle is string && data.payoutAccountTitle.size() <= 120)) &&
+        (!('payoutAccountNumber' in data) || (data.payoutAccountNumber is string && data.payoutAccountNumber.size() <= 80)) &&
         (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 120000)) &&
         (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
         (!('reviewCount' in data) || (data.reviewCount is number && data.reviewCount >= 0)) &&
@@ -83,18 +90,21 @@ service cloud.firestore {
         (!('businessOpenTime' in data) || isValidTimeHHMM(data.businessOpenTime)) &&
         (!('businessCloseTime' in data) || isValidTimeHHMM(data.businessCloseTime)) &&
         (!('deliveryOpenTime' in data) || isValidTimeHHMM(data.deliveryOpenTime)) &&
-        (!('deliveryCloseTime' in data) || isValidTimeHHMM(data.deliveryCloseTime));
+        (!('deliveryCloseTime' in data) || isValidTimeHHMM(data.deliveryCloseTime)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
     function isValidMenuItem(data) {
       return data.keys().hasAll(['restaurantId', 'name', 'pricePkr', 'category', 'available', 'ownerId']) &&
         data.keys().hasOnly([
-          'restaurantId', 'name', 'description', 'pricePkr', 'varieties', 'category',
+          'restaurantId', 'name', 'description', 'pricePkr', 'compareAtPricePkr', 'varieties', 'category',
           'imageUrl', 'available', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         data.restaurantId is string && isValidId(data.restaurantId) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
         data.pricePkr is number && data.pricePkr > 0 && data.pricePkr <= 100000 &&
+        (!('compareAtPricePkr' in data) || (data.compareAtPricePkr is number && data.compareAtPricePkr > 0 && data.compareAtPricePkr <= 500000)) &&
         (!('varieties' in data) || (
           data.varieties is list &&
           data.varieties.size() <= 4 &&
@@ -117,6 +127,7 @@ service cloud.firestore {
         data.ownerId is string && data.ownerId.size() <= 128 &&
         (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
         (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 120000)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
@@ -142,7 +153,7 @@ service cloud.firestore {
           'restaurantId', 'restaurantName', 'restaurantOwnerId', 'restaurantOwnerEmail',
           'restaurantLat', 'restaurantLng',
           'city', 'items', 'subtotalPkr', 'deliveryFeePkr', 'tipPkr', 'riderEarningPkr', 'totalPkr',
-          'paymentMethod', 'paymentStatus', 'paymentRef', 'status',
+          'paymentMethod', 'paymentStatus', 'paymentRef', 'paymentProofImage', 'status',
           'awaitingRiderDispatch', 'acceptedByBusinessAt', 'rejectedByBusinessAt', 'rejectionReason',
           'cancelledBy', 'cancelledAt', 'cancellationReason',
           'riderAcceptedAt', 'pickedUpAt',
@@ -164,6 +175,12 @@ service cloud.firestore {
         (!('restaurantOwnerEmail' in data) || (data.restaurantOwnerEmail is string && data.restaurantOwnerEmail.size() <= 160)) &&
         data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
+        data.items[0] is map && data.items[0].name is string && data.items[0].name.size() <= 160 &&
+        data.items[0].pricePkr is number && data.items[0].quantity is number &&
+        (!('restaurantLat' in data) || data.restaurantLat is number) &&
+        (!('restaurantLng' in data) || data.restaurantLng is number) &&
+        (!('subtotalPkr' in data) || (data.subtotalPkr is number && data.subtotalPkr >= 0 && data.subtotalPkr <= 500000)) &&
+        (!('deliveryFeePkr' in data) || (data.deliveryFeePkr is number && data.deliveryFeePkr >= 0 && data.deliveryFeePkr <= 50000)) &&
         data.totalPkr is number && data.totalPkr > 0 && data.totalPkr <= 500000 &&
         data.paymentMethod in ['COD', 'JAZZCASH', 'EASYPAISA', 'CARD'] &&
         data.status in ['placed', 'confirmed', 'preparing', 'picked_up', 'on_the_way', 'delivered', 'cancelled'] &&
@@ -178,16 +195,24 @@ service cloud.firestore {
         (!('pickedUpAt' in data) || (data.pickedUpAt is string && data.pickedUpAt.size() <= 40)) &&
         data.deliveryAddress is string && data.deliveryAddress.size() >= 3 && data.deliveryAddress.size() <= 300 &&
         data.deliveryLat is number && data.deliveryLng is number &&
+        (!('riderId' in data) || (data.riderId is string && data.riderId.size() <= 128)) &&
+        (!('riderName' in data) || (data.riderName is string && data.riderName.size() <= 100)) &&
+        (!('riderPhone' in data) || (data.riderPhone is string && data.riderPhone.size() <= 30)) &&
         (!('riderEmail' in data) || (data.riderEmail is string && data.riderEmail.size() <= 160)) &&
+        (!('riderLat' in data) || data.riderLat is number) &&
+        (!('riderLng' in data) || data.riderLng is number) &&
+        (!('etaMinutes' in data) || (data.etaMinutes is number && data.etaMinutes >= 0 && data.etaMinutes <= 600)) &&
+        (!('distanceKm' in data) || (data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 500)) &&
         (!('tipPkr' in data) || (data.tipPkr is number && data.tipPkr >= 0 && data.tipPkr <= 50000)) &&
         (!('riderEarningPkr' in data) || (data.riderEarningPkr is number && data.riderEarningPkr >= 0 && data.riderEarningPkr <= 50000)) &&
         (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30)) &&
         (!('deliveryNotes' in data) || (data.deliveryNotes is string && data.deliveryNotes.size() <= 240)) &&
         (!('paymentStatus' in data) || data.paymentStatus in ['pending_cod', 'paid', 'refunded']) &&
         (!('paymentRef' in data) || (data.paymentRef is string && data.paymentRef.size() <= 80)) &&
+        (!('paymentProofImage' in data) || (data.paymentProofImage is string && data.paymentProofImage.size() <= 120000)) &&
         (!('driverRating' in data) || (data.driverRating is number && data.driverRating >= 1 && data.driverRating <= 5)) &&
         (!('driverReview' in data) || (data.driverReview is string && data.driverReview.size() <= 400)) &&
-        (!('driverTags' in data) || (data.driverTags is list && data.driverTags.size() <= 8)) &&
+        (!('driverTags' in data) || (data.driverTags is list && data.driverTags.size() <= 8 && (data.driverTags.size() == 0 || (data.driverTags[0] is string && data.driverTags[0].size() <= 40)))) &&
         (!('officeSettled' in data) || data.officeSettled is bool) &&
         (!('officeSettledAt' in data) || (data.officeSettledAt is string && data.officeSettledAt.size() <= 40)) &&
         (!('orderSource' in data) || data.orderSource in ['app', 'whatsapp']) &&
@@ -197,7 +222,9 @@ service cloud.firestore {
         (!('whatsappAmountAlreadyPaid' in data) || data.whatsappAmountAlreadyPaid is bool) &&
         (!('whatsappAmountAlreadyPaidAt' in data) || (data.whatsappAmountAlreadyPaidAt is string && data.whatsappAmountAlreadyPaidAt.size() <= 40)) &&
         (!('hasDeliveryProof' in data) || data.hasDeliveryProof is bool) &&
-        (!('deliveryProofCapturedAt' in data) || (data.deliveryProofCapturedAt is string && data.deliveryProofCapturedAt.size() <= 40));
+        (!('deliveryProofCapturedAt' in data) || (data.deliveryProofCapturedAt is string && data.deliveryProofCapturedAt.size() <= 40)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
     function isValidDeliveryProof(data) {
@@ -270,10 +297,14 @@ service cloud.firestore {
         data.targetType in ['rider', 'staff'] &&
         data.targetId is string && data.targetId.size() <= 128 &&
         data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 100 &&
+        (!('roleLabel' in data) || (data.roleLabel is string && data.roleLabel.size() <= 60)) &&
         data.monthKey is string && data.monthKey.size() <= 24 &&
         data.baseSalaryPkr is number && data.baseSalaryPkr >= 0 && data.baseSalaryPkr <= 500000 &&
+        (!('bonusPkr' in data) || (data.bonusPkr is number && data.bonusPkr >= 0 && data.bonusPkr <= 500000)) &&
+        (!('deductionPkr' in data) || (data.deductionPkr is number && data.deductionPkr >= 0 && data.deductionPkr <= 500000)) &&
         data.netAmountPkr is number && data.netAmountPkr >= 0 && data.netAmountPkr <= 1000000 &&
         data.status in ['pending', 'paid'] &&
+        (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 40)) &&
         data.createdAt is string && data.createdAt.size() <= 40;
     }
 
@@ -285,6 +316,7 @@ service cloud.firestore {
         data.targetId is string && data.targetId.size() <= 128 &&
         data.label is string && data.label.size() <= 120 &&
         (!('emailHash' in data) || (data.emailHash is string && data.emailHash.size() <= 64)) &&
+        (!('permissions' in data) || data.permissions is map) &&
         data.active is bool;
     }
 
@@ -333,6 +365,19 @@ service cloud.firestore {
           'legalBusinessAddress',
           'minimumAgeYears',
           'termsOfServiceRules',
+          'advertisingEnabled',
+          'adBannerDailyRatePkr',
+          'adTopStoreDailyRatePkr',
+          'adProductBoostDailyRatePkr',
+          'maxActiveBannerAds',
+          'adPaymentJazzCashName',
+          'adPaymentJazzCashNumber',
+          'adPaymentEasyPaisaName',
+          'adPaymentEasyPaisaNumber',
+          'adPaymentBankName',
+          'adPaymentBankAccountTitle',
+          'adPaymentBankAccountNumber',
+          'adPaymentInstructions',
           'updatedAt'
         ]) &&
         data.whatsappNumber is string && data.whatsappNumber.size() >= 7 && data.whatsappNumber.size() <= 30 &&
@@ -388,6 +433,19 @@ service cloud.firestore {
         (!('legalBusinessAddress' in data) || (data.legalBusinessAddress is string && data.legalBusinessAddress.size() <= 240)) &&
         (!('minimumAgeYears' in data) || (data.minimumAgeYears is number && data.minimumAgeYears >= 13 && data.minimumAgeYears <= 21)) &&
         (!('termsOfServiceRules' in data) || (data.termsOfServiceRules is string && data.termsOfServiceRules.size() <= 6000)) &&
+        (!('advertisingEnabled' in data) || data.advertisingEnabled is bool) &&
+        (!('adBannerDailyRatePkr' in data) || (data.adBannerDailyRatePkr is number && data.adBannerDailyRatePkr >= 0 && data.adBannerDailyRatePkr <= 100000)) &&
+        (!('adTopStoreDailyRatePkr' in data) || (data.adTopStoreDailyRatePkr is number && data.adTopStoreDailyRatePkr >= 0 && data.adTopStoreDailyRatePkr <= 100000)) &&
+        (!('adProductBoostDailyRatePkr' in data) || (data.adProductBoostDailyRatePkr is number && data.adProductBoostDailyRatePkr >= 0 && data.adProductBoostDailyRatePkr <= 100000)) &&
+        (!('maxActiveBannerAds' in data) || (data.maxActiveBannerAds is number && data.maxActiveBannerAds >= 1 && data.maxActiveBannerAds <= 12)) &&
+        (!('adPaymentJazzCashName' in data) || (data.adPaymentJazzCashName is string && data.adPaymentJazzCashName.size() <= 100)) &&
+        (!('adPaymentJazzCashNumber' in data) || (data.adPaymentJazzCashNumber is string && data.adPaymentJazzCashNumber.size() <= 40)) &&
+        (!('adPaymentEasyPaisaName' in data) || (data.adPaymentEasyPaisaName is string && data.adPaymentEasyPaisaName.size() <= 100)) &&
+        (!('adPaymentEasyPaisaNumber' in data) || (data.adPaymentEasyPaisaNumber is string && data.adPaymentEasyPaisaNumber.size() <= 40)) &&
+        (!('adPaymentBankName' in data) || (data.adPaymentBankName is string && data.adPaymentBankName.size() <= 100)) &&
+        (!('adPaymentBankAccountTitle' in data) || (data.adPaymentBankAccountTitle is string && data.adPaymentBankAccountTitle.size() <= 120)) &&
+        (!('adPaymentBankAccountNumber' in data) || (data.adPaymentBankAccountNumber is string && data.adPaymentBankAccountNumber.size() <= 80)) &&
+        (!('adPaymentInstructions' in data) || (data.adPaymentInstructions is string && data.adPaymentInstructions.size() <= 500)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
@@ -395,8 +453,8 @@ service cloud.firestore {
       return data.keys().hasAll(['restaurantId', 'restaurantName', 'city', 'monthKey', 'grossSubtotalPkr', 'commissionPkr', 'netPayablePkr', 'payoutMethod', 'status', 'updatedAt', 'createdAt']) &&
         data.keys().hasOnly([
           'restaurantId', 'restaurantName', 'ownerId', 'ownerEmail', 'city', 'businessLoginId', 'monthKey',
-          'grossSubtotalPkr', 'commissionPkr', 'netPayablePkr', 'payoutMethod', 'paymentRef',
-          'status', 'paidAt', 'updatedAt', 'createdAt'
+          'grossSubtotalPkr', 'commissionPkr', 'adChargesDeductedPkr', 'netPayablePkr', 'payoutMethod', 'paymentRef',
+          'status', 'paidAt', 'lastSettlementDate', 'updatedAt', 'createdAt'
         ]) &&
         data.restaurantId is string && isValidId(data.restaurantId) &&
         data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 120 &&
@@ -407,13 +465,98 @@ service cloud.firestore {
         data.monthKey is string && data.monthKey.size() <= 24 &&
         data.grossSubtotalPkr is number && data.grossSubtotalPkr >= 0 && data.grossSubtotalPkr <= 10000000 &&
         data.commissionPkr is number && data.commissionPkr >= 0 && data.commissionPkr <= 5000000 &&
+        (!('adChargesDeductedPkr' in data) || (data.adChargesDeductedPkr is number && data.adChargesDeductedPkr >= 0 && data.adChargesDeductedPkr <= 5000000)) &&
         data.netPayablePkr is number && data.netPayablePkr >= 0 && data.netPayablePkr <= 10000000 &&
         data.payoutMethod in ['BANK', 'JAZZCASH', 'EASYPAISA', 'CASH'] &&
         (!('paymentRef' in data) || (data.paymentRef is string && data.paymentRef.size() <= 80)) &&
         data.status in ['pending', 'paid'] &&
         (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 40)) &&
+        (!('lastSettlementDate' in data) || (data.lastSettlementDate is string && data.lastSettlementDate.size() <= 24)) &&
         data.updatedAt is string && data.updatedAt.size() <= 40 &&
         data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidSettlementHistory(data) {
+      return data.keys().hasAll([
+          'payoutId', 'restaurantId', 'restaurantName', 'city', 'reportDate', 'dateRangeLabel',
+          'deliveredOrderCount', 'grossSubtotalPkr', 'commissionPercent', 'commissionPkr',
+          'adChargesDeductedPkr', 'netPayablePkr', 'payoutMethod', 'status', 'settledAt',
+          'orders', 'adDeductions', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'payoutId', 'restaurantId', 'restaurantName', 'ownerId', 'ownerEmail', 'city', 'businessLoginId',
+          'reportDate', 'dateRangeLabel', 'deliveredOrderCount', 'grossSubtotalPkr', 'commissionPercent',
+          'commissionPkr', 'adChargesDeductedPkr', 'netPayablePkr', 'payoutMethod', 'paymentRef',
+          'status', 'settledAt', 'settledByEmail', 'orders', 'adDeductions', 'createdAt'
+        ]) &&
+        data.payoutId is string && isValidId(data.payoutId) &&
+        data.restaurantId is string && isValidId(data.restaurantId) &&
+        data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 120 &&
+        (!('ownerId' in data) || (data.ownerId is string && data.ownerId.size() <= 128)) &&
+        (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
+        (!('businessLoginId' in data) || (data.businessLoginId is string && data.businessLoginId.size() <= 32)) &&
+        data.reportDate is string && data.reportDate.size() >= 8 && data.reportDate.size() <= 24 &&
+        data.dateRangeLabel is string && data.dateRangeLabel.size() >= 1 && data.dateRangeLabel.size() <= 80 &&
+        data.deliveredOrderCount is number && data.deliveredOrderCount >= 0 && data.deliveredOrderCount <= 100000 &&
+        data.grossSubtotalPkr is number && data.grossSubtotalPkr >= 0 && data.grossSubtotalPkr <= 10000000 &&
+        data.commissionPercent is number && data.commissionPercent >= 0 && data.commissionPercent <= 50 &&
+        data.commissionPkr is number && data.commissionPkr >= 0 && data.commissionPkr <= 5000000 &&
+        data.adChargesDeductedPkr is number && data.adChargesDeductedPkr >= 0 && data.adChargesDeductedPkr <= 5000000 &&
+        data.netPayablePkr is number && data.netPayablePkr >= 0 && data.netPayablePkr <= 10000000 &&
+        data.payoutMethod in ['BANK', 'JAZZCASH', 'EASYPAISA', 'CASH'] &&
+        (!('paymentRef' in data) || (data.paymentRef is string && data.paymentRef.size() <= 80)) &&
+        data.status == 'paid' &&
+        data.settledAt is string && data.settledAt.size() <= 40 &&
+        (!('settledByEmail' in data) || (data.settledByEmail is string && data.settledByEmail.size() <= 160)) &&
+        data.orders is list && data.orders.size() <= 100 &&
+        (data.orders.size() == 0 || (data.orders[0] is map && data.orders[0].orderCode is string && data.orders[0].itemSubtotalPkr is number)) &&
+        data.adDeductions is list && data.adDeductions.size() <= 30 &&
+        (data.adDeductions.size() == 0 || (data.adDeductions[0] is map && data.adDeductions[0].adId is string && data.adDeductions[0].chargePkr is number)) &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidAdCampaign(data) {
+      return data.keys().hasAll([
+          'restaurantId', 'restaurantName', 'ownerId', 'city', 'placement', 'headline',
+          'durationDays', 'dailyRatePkr', 'totalChargePkr', 'billingMethod', 'billingStatus',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'restaurantId', 'restaurantName', 'ownerId', 'ownerEmail', 'city', 'placement',
+          'targetMenuItemId', 'targetMenuItemName', 'headline', 'tagline', 'bannerImageUrl', 'ctaLabel',
+          'durationDays', 'dailyRatePkr', 'totalChargePkr', 'billingMethod', 'billingStatus',
+          'paymentAccountUsed', 'paymentRef', 'deductedInSettlementId', 'status', 'rejectionReason',
+          'startsAt', 'endsAt', 'approvedByEmail', 'createdByAdmin', 'createdAt', 'updatedAt'
+        ]) &&
+        data.restaurantId is string && isValidId(data.restaurantId) &&
+        data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 120 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
+        data.placement in ['banner', 'top_store', 'product_boost'] &&
+        (!('targetMenuItemId' in data) || (data.targetMenuItemId is string && data.targetMenuItemId.size() <= 128)) &&
+        (!('targetMenuItemName' in data) || (data.targetMenuItemName is string && data.targetMenuItemName.size() <= 120)) &&
+        data.headline is string && data.headline.size() >= 2 && data.headline.size() <= 120 &&
+        (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 240)) &&
+        (!('bannerImageUrl' in data) || (data.bannerImageUrl is string && data.bannerImageUrl.size() <= 120000)) &&
+        (!('ctaLabel' in data) || (data.ctaLabel is string && data.ctaLabel.size() <= 40)) &&
+        data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 30 &&
+        data.dailyRatePkr is number && data.dailyRatePkr >= 0 && data.dailyRatePkr <= 100000 &&
+        data.totalChargePkr is number && data.totalChargePkr >= 0 && data.totalChargePkr <= 5000000 &&
+        data.billingMethod in ['payout_deduction', 'direct_transfer'] &&
+        data.billingStatus in ['pending_deduction', 'deducted_from_payout', 'pending_verification', 'paid_direct', 'waived'] &&
+        (!('paymentAccountUsed' in data) || data.paymentAccountUsed in ['JAZZCASH', 'EASYPAISA', 'BANK']) &&
+        (!('paymentRef' in data) || (data.paymentRef is string && data.paymentRef.size() <= 80)) &&
+        (!('deductedInSettlementId' in data) || (data.deductedInSettlementId is string && data.deductedInSettlementId.size() <= 128)) &&
+        data.status in ['pending_approval', 'active', 'paused', 'rejected', 'completed'] &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+        (!('startsAt' in data) || (data.startsAt is string && data.startsAt.size() <= 40)) &&
+        (!('endsAt' in data) || (data.endsAt is string && data.endsAt.size() <= 40)) &&
+        (!('approvedByEmail' in data) || (data.approvedByEmail is string && data.approvedByEmail.size() <= 160)) &&
+        (!('createdByAdmin' in data) || data.createdByAdmin is bool) &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
     }
 
     // 1. Users (PII isolated to owner or admin)
@@ -448,17 +591,47 @@ service cloud.firestore {
       );
       allow delete: if isValidId(restaurantId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
 
-      // 2a. Menu Items subcollection
+      // 2a. Menu Items subcollection (Master Gate via parent restaurant ownership)
       match /menuItems/{itemId} {
         allow get: if isValidId(restaurantId) && isValidId(itemId);
         allow list: if isValidId(restaurantId);
         allow create: if isValidId(restaurantId) && isValidId(itemId) && isVerified() &&
-          isValidMenuItem(incoming()) && (isAdmin() || incoming().ownerId == request.auth.uid);
+          isValidMenuItem(incoming()) && incoming().restaurantId == restaurantId && (
+            isAdmin() ||
+            (
+              incoming().ownerId == request.auth.uid &&
+              exists(/databases/$(database)/documents/restaurants/$(restaurantId)) && (
+                get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerId == request.auth.uid ||
+                ('ownerEmail' in get(/databases/$(database)/documents/restaurants/$(restaurantId)).data &&
+                  get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerEmail == request.auth.token.email)
+              )
+            )
+          );
         allow update: if isValidId(restaurantId) && isValidId(itemId) && isVerified() &&
-          isValidMenuItem(incoming()) && incoming().restaurantId == existing().restaurantId &&
-          (isAdmin() || existing().ownerId == request.auth.uid);
-        allow delete: if isValidId(restaurantId) && isValidId(itemId) &&
-          (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+          isValidMenuItem(incoming()) && incoming().restaurantId == existing().restaurantId && (
+            isAdmin() ||
+            existing().ownerId == request.auth.uid ||
+            (
+              exists(/databases/$(database)/documents/restaurants/$(restaurantId)) && (
+                get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerId == request.auth.uid ||
+                ('ownerEmail' in get(/databases/$(database)/documents/restaurants/$(restaurantId)).data &&
+                  get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerEmail == request.auth.token.email)
+              )
+            )
+          );
+        allow delete: if isValidId(restaurantId) && isValidId(itemId) && (
+          isAdmin() ||
+          (isVerified() && (
+            existing().ownerId == request.auth.uid ||
+            (
+              exists(/databases/$(database)/documents/restaurants/$(restaurantId)) && (
+                get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerId == request.auth.uid ||
+                ('ownerEmail' in get(/databases/$(database)/documents/restaurants/$(restaurantId)).data &&
+                  get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerEmail == request.auth.token.email)
+              )
+            )
+          ))
+        );
       }
 
       // 2b. Restaurant Reviews subcollection
@@ -504,32 +677,27 @@ service cloud.firestore {
               incoming().status == 'cancelled' &&
               (!('cancelledBy' in incoming()) || incoming().cancelledBy == 'customer') &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledBy', 'cancelledAt', 'cancellationReason', 'updatedAt'])
-            ) ||
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'awaitingRiderDispatch', 'acceptedByBusinessAt', 'rejectedByBusinessAt', 'rejectionReason',
-              'cancelledBy', 'cancelledAt', 'cancellationReason',
-              'riderId', 'riderName', 'riderPhone', 'riderEmail', 'riderAcceptedAt', 'pickedUpAt',
-              'riderLat', 'riderLng', 'etaMinutes', 'distanceKm', 'paymentStatus', 'officeSettled', 'officeSettledAt',
-              'whatsappAmountAlreadyPaid', 'whatsappAmountAlreadyPaidAt', 'updatedAt'
-            ])
+            )
           )) ||
           (
             (
               ('restaurantOwnerId' in existing() && existing().restaurantOwnerId == request.auth.uid) ||
               ('restaurantOwnerEmail' in existing() && existing().restaurantOwnerEmail == request.auth.token.email)
             ) &&
+            existing().status != 'delivered' &&
             (incoming().status != 'cancelled' || existing().status in ['placed', 'confirmed', 'preparing']) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'awaitingRiderDispatch', 'acceptedByBusinessAt', 'rejectedByBusinessAt', 'rejectionReason',
-              'cancelledBy', 'cancelledAt', 'cancellationReason', 'pickedUpAt', 'updatedAt'
+              'cancelledBy', 'cancelledAt', 'cancellationReason', 'pickedUpAt', 'etaMinutes', 'updatedAt'
             ])
           ) ||
           (
             'awaitingRiderDispatch' in existing() && existing().awaitingRiderDispatch == true &&
             existing().status in ['confirmed', 'preparing'] &&
             incoming().awaitingRiderDispatch == false &&
+            incoming().status in ['confirmed', 'preparing'] &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'riderId', 'riderName', 'riderPhone', 'riderEmail', 'riderAcceptedAt', 'awaitingRiderDispatch', 'updatedAt'
+              'riderId', 'riderName', 'riderPhone', 'riderEmail', 'riderAcceptedAt', 'awaitingRiderDispatch', 'status', 'updatedAt'
             ])
           ) ||
           (
@@ -540,7 +708,7 @@ service cloud.firestore {
             existing().status != 'cancelled' &&
             (
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'status', 'pickedUpAt', 'riderLat', 'riderLng', 'etaMinutes', 'distanceKm',
+                'status', 'awaitingRiderDispatch', 'pickedUpAt', 'riderLat', 'riderLng', 'etaMinutes', 'distanceKm',
                 'paymentStatus', 'officeSettled', 'officeSettledAt',
                 'hasDeliveryProof', 'deliveryProofCapturedAt', 'updatedAt'
               ]) ||
@@ -647,6 +815,76 @@ service cloud.firestore {
       allow update: if isValidId(payoutId) && isAdmin() && isValidBusinessPayout(incoming()) &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(payoutId) && isAdmin();
+
+      // 10a. Past Daily Settlement History Subcollection (Master Gate via parent payout; Admin writes, Owner reads own)
+      match /settlement_history/{historyId} {
+        allow get: if isValidId(payoutId) && isValidId(historyId) && (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/businessPayouts/$(payoutId)) && (
+              (isSignedIn() && 'ownerId' in get(/databases/$(database)/documents/businessPayouts/$(payoutId)).data &&
+                get(/databases/$(database)/documents/businessPayouts/$(payoutId)).data.ownerId == request.auth.uid) ||
+              (isVerified() && 'ownerEmail' in get(/databases/$(database)/documents/businessPayouts/$(payoutId)).data &&
+                get(/databases/$(database)/documents/businessPayouts/$(payoutId)).data.ownerEmail == request.auth.token.email)
+            )
+          )
+        );
+        allow list: if isValidId(payoutId) && (
+          isAdmin() ||
+          (isSignedIn() && 'ownerId' in resource.data && resource.data.ownerId == request.auth.uid) ||
+          (isVerified() && 'ownerEmail' in resource.data && resource.data.ownerEmail == request.auth.token.email)
+        );
+        allow create: if isValidId(payoutId) && isValidId(historyId) && isAdmin() &&
+          isValidSettlementHistory(incoming()) && incoming().payoutId == payoutId;
+        allow update: if isValidId(payoutId) && isValidId(historyId) && isAdmin() &&
+          isValidSettlementHistory(incoming()) &&
+          incoming().payoutId == existing().payoutId &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(payoutId) && isValidId(historyId) && isAdmin();
+      }
+    }
+
+    // 11. In-App Advertising Campaigns (Public reads active ads; Business Owners submit pending; Admin controls approval & billing)
+    match /adCampaigns/{adId} {
+      allow get: if isValidId(adId) && (
+        existing().status == 'active' ||
+        isAdmin() ||
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        (isVerified() && 'ownerEmail' in existing() && existing().ownerEmail == request.auth.token.email)
+      );
+      allow list: if resource.data.status == 'active' ||
+        isAdmin() ||
+        (isSignedIn() && resource.data.ownerId == request.auth.uid) ||
+        (isVerified() && 'ownerEmail' in resource.data && resource.data.ownerEmail == request.auth.token.email);
+      allow create: if isValidId(adId) && isVerified() && isValidAdCampaign(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().ownerId == request.auth.uid &&
+          incoming().status == 'pending_approval' &&
+          incoming().billingStatus in ['pending_deduction', 'pending_verification'] &&
+          !('approvedByEmail' in incoming()) &&
+          !('deductedInSettlementId' in incoming())
+        )
+      );
+      allow update: if isValidId(adId) && isVerified() && isValidAdCampaign(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().restaurantId == existing().restaurantId && (
+          isAdmin() ||
+          (
+            (
+              existing().ownerId == request.auth.uid ||
+              ('ownerEmail' in existing() && existing().ownerEmail == request.auth.token.email)
+            ) &&
+            existing().status == 'pending_approval' &&
+            incoming().status == 'rejected' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(adId) && (
+        isAdmin() ||
+        (isVerified() && existing().ownerId == request.auth.uid && existing().status == 'pending_approval')
+      );
     }
   }
 }

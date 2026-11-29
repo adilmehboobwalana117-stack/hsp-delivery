@@ -43,7 +43,11 @@
         "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
         "ownerPhone": { "type": "string", "maxLength": 30 },
         "businessLoginId": { "type": "string", "maxLength": 32 },
-        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] }
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "payoutAccountMethod": { "type": "string", "enum": ["BANK", "JAZZCASH", "EASYPAISA"] },
+        "payoutBankName": { "type": "string", "maxLength": 100 },
+        "payoutAccountTitle": { "type": "string", "maxLength": 120 },
+        "payoutAccountNumber": { "type": "string", "maxLength": 80 }
       },
       "required": ["name", "cuisine", "city", "address", "lat", "lng", "ownerId"]
     },
@@ -56,6 +60,7 @@
         "name": { "type": "string", "maxLength": 120 },
         "description": { "type": "string", "maxLength": 400 },
         "pricePkr": { "type": "number" },
+        "compareAtPricePkr": { "type": "number", "description": "Optional original/compare-at price in PKR to show customer offer price and discount" },
         "varieties": {
           "type": "array",
           "description": "Up to 4 manual product variety options with individual PKR prices"
@@ -107,6 +112,7 @@
         "paymentMethod": { "type": "string", "enum": ["COD", "JAZZCASH", "EASYPAISA", "CARD"] },
         "paymentStatus": { "type": "string", "enum": ["pending_cod", "paid", "refunded"] },
         "paymentRef": { "type": "string", "maxLength": 80 },
+        "paymentProofImage": { "type": "string", "maxLength": 120000 },
         "status": {
           "type": "string",
           "enum": ["placed", "confirmed", "preparing", "picked_up", "on_the_way", "delivered", "cancelled"]
@@ -279,6 +285,37 @@
         "playDeveloperName": { "type": "string", "maxLength": 100, "description": "Google Play Console developer / publisher display name" },
         "playSupportEmail": { "type": "string", "format": "email", "maxLength": 160, "description": "Public support email listed on Google Play Console" },
         "playProductionUrl": { "type": "string", "maxLength": 300, "description": "Live HTTPS web app URL wrapped for Google Play TWA" },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 400 },
+        "announcementEnabled": { "type": "boolean" },
+        "announcementText": { "type": "string", "maxLength": 300 },
+        "acceptingOrders": { "type": "boolean" },
+        "whatsappOrdersEnabled": { "type": "boolean" },
+        "businessRegistrationEnabled": { "type": "boolean" },
+        "codEnabled": { "type": "boolean" },
+        "jazzCashEnabled": { "type": "boolean" },
+        "easyPaisaEnabled": { "type": "boolean" },
+        "cardEnabled": { "type": "boolean" },
+        "globalMinOrderPkr": { "type": "number" },
+        "platformCommissionPercent": { "type": "number", "description": "Admin-managed percentage fee deducted from business owner delivered item subtotals" },
+        "legalEntityName": { "type": "string", "maxLength": 160 },
+        "legalJurisdiction": { "type": "string", "maxLength": 120 },
+        "legalBusinessAddress": { "type": "string", "maxLength": 240 },
+        "minimumAgeYears": { "type": "number" },
+        "termsOfServiceRules": { "type": "string", "maxLength": 6000 },
+        "advertisingEnabled": { "type": "boolean", "description": "Global toggle for in-app sponsored advertising" },
+        "adBannerDailyRatePkr": { "type": "number", "description": "Daily PKR rate for In-App Advertising Banner placement" },
+        "adTopStoreDailyRatePkr": { "type": "number", "description": "Daily PKR rate for Top Store Listing placement" },
+        "adProductBoostDailyRatePkr": { "type": "number", "description": "Daily PKR rate for Product Boost placement" },
+        "maxActiveBannerAds": { "type": "number", "description": "Maximum simultaneous slides in the marketplace ad banner" },
+        "adPaymentJazzCashName": { "type": "string", "maxLength": 100 },
+        "adPaymentJazzCashNumber": { "type": "string", "maxLength": 40 },
+        "adPaymentEasyPaisaName": { "type": "string", "maxLength": 100 },
+        "adPaymentEasyPaisaNumber": { "type": "string", "maxLength": 40 },
+        "adPaymentBankName": { "type": "string", "maxLength": 100 },
+        "adPaymentBankAccountTitle": { "type": "string", "maxLength": 120 },
+        "adPaymentBankAccountNumber": { "type": "string", "maxLength": 80 },
+        "adPaymentInstructions": { "type": "string", "maxLength": 500 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["whatsappNumber"]
@@ -297,15 +334,93 @@
         "monthKey": { "type": "string", "maxLength": 24 },
         "grossSubtotalPkr": { "type": "number" },
         "commissionPkr": { "type": "number" },
+        "adChargesDeductedPkr": { "type": "number" },
         "netPayablePkr": { "type": "number" },
         "payoutMethod": { "type": "string", "enum": ["BANK", "JAZZCASH", "EASYPAISA", "CASH"] },
         "paymentRef": { "type": "string", "maxLength": 80 },
         "status": { "type": "string", "enum": ["pending", "paid"] },
         "paidAt": { "type": "string", "format": "date-time" },
+        "lastSettlementDate": { "type": "string", "maxLength": 24 },
         "updatedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["restaurantId", "restaurantName", "city", "monthKey", "grossSubtotalPkr", "commissionPkr", "netPayablePkr", "payoutMethod", "status", "updatedAt", "createdAt"]
+    },
+    "SettlementHistoryRecord": {
+      "title": "SettlementHistoryRecord",
+      "description": "Immutable daily settlement report snapshot stored in businessPayouts/{payoutId}/settlement_history",
+      "type": "object",
+      "properties": {
+        "payoutId": { "type": "string", "maxLength": 128 },
+        "restaurantId": { "type": "string", "maxLength": 128 },
+        "restaurantName": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "city": { "type": "string", "maxLength": 60 },
+        "businessLoginId": { "type": "string", "maxLength": 32 },
+        "reportDate": { "type": "string", "maxLength": 24 },
+        "dateRangeLabel": { "type": "string", "maxLength": 80 },
+        "deliveredOrderCount": { "type": "number" },
+        "grossSubtotalPkr": { "type": "number" },
+        "commissionPercent": { "type": "number" },
+        "commissionPkr": { "type": "number" },
+        "adChargesDeductedPkr": { "type": "number" },
+        "netPayablePkr": { "type": "number" },
+        "payoutMethod": { "type": "string", "enum": ["BANK", "JAZZCASH", "EASYPAISA", "CASH"] },
+        "paymentRef": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["paid"] },
+        "settledAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "settledByEmail": { "type": "string", "maxLength": 160 },
+        "orders": { "type": "array" },
+        "adDeductions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": [
+        "payoutId", "restaurantId", "restaurantName", "city", "reportDate", "dateRangeLabel",
+        "deliveredOrderCount", "grossSubtotalPkr", "commissionPercent", "commissionPkr",
+        "adChargesDeductedPkr", "netPayablePkr", "payoutMethod", "status", "settledAt",
+        "orders", "adDeductions", "createdAt"
+      ]
+    },
+    "AdCampaign": {
+      "title": "AdCampaign",
+      "description": "In-app store/product sponsored advertisement managed through Admin Advertising Control Panel",
+      "type": "object",
+      "properties": {
+        "restaurantId": { "type": "string", "maxLength": 128 },
+        "restaurantName": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "city": { "type": "string", "maxLength": 60 },
+        "placement": { "type": "string", "enum": ["banner", "top_store", "product_boost"] },
+        "targetMenuItemId": { "type": "string", "maxLength": 128 },
+        "targetMenuItemName": { "type": "string", "maxLength": 120 },
+        "headline": { "type": "string", "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 240 },
+        "bannerImageUrl": { "type": "string", "maxLength": 120000 },
+        "ctaLabel": { "type": "string", "maxLength": 40 },
+        "durationDays": { "type": "number" },
+        "dailyRatePkr": { "type": "number" },
+        "totalChargePkr": { "type": "number" },
+        "billingMethod": { "type": "string", "enum": ["payout_deduction", "direct_transfer"] },
+        "billingStatus": { "type": "string", "enum": ["pending_deduction", "deducted_from_payout", "pending_verification", "paid_direct", "waived"] },
+        "paymentAccountUsed": { "type": "string", "enum": ["JAZZCASH", "EASYPAISA", "BANK"] },
+        "paymentRef": { "type": "string", "maxLength": 80 },
+        "deductedInSettlementId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending_approval", "active", "paused", "rejected", "completed"] },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "startsAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "endsAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "approvedByEmail": { "type": "string", "maxLength": 160 },
+        "createdByAdmin": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": [
+        "restaurantId", "restaurantName", "ownerId", "city", "placement", "headline",
+        "durationDays", "dailyRatePkr", "totalChargePkr", "billingMethod", "billingStatus",
+        "status", "createdAt", "updatedAt"
+      ]
     },
     "DeliveryProof": {
       "title": "DeliveryProof",
@@ -374,6 +489,14 @@
     "/businessPayouts/{payoutId}": {
       "schema": { "$ref": "#/entities/BusinessPayout" },
       "description": "Business owner payment settlements (paid or pending)"
+    },
+    "/businessPayouts/{payoutId}/settlement_history/{historyId}": {
+      "schema": { "$ref": "#/entities/SettlementHistoryRecord" },
+      "description": "Immutable past daily settlement reports for business owners and admin audit"
+    },
+    "/adCampaigns/{adId}": {
+      "schema": { "$ref": "#/entities/AdCampaign" },
+      "description": "In-app store & product advertising campaigns moderated and billed by Admin"
     }
   }
 }

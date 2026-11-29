@@ -19,6 +19,28 @@ function isDynamicImportError(message: string): boolean {
   );
 }
 
+function formatFriendlyErrorMessage(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as { error?: string; operationType?: string; path?: string };
+    if (parsed && typeof parsed.error === 'string') {
+      const lower = parsed.error.toLowerCase();
+      if (lower.includes('permission') || lower.includes('insufficient')) {
+        return 'Your current session does not have permission for this action. Please sign in with your verified Google account or refresh the app.';
+      }
+      if (lower.includes('offline') || lower.includes('unavailable') || lower.includes('network')) {
+        return 'Connection to the server was interrupted. Please check your internet connection and tap Try Again.';
+      }
+      if (lower.includes('quota')) {
+        return 'Daily database usage limit was reached. Please try again shortly or check your Firebase Console quota.';
+      }
+      return 'We could not sync that change right now. Please tap Try Again or reload the app.';
+    }
+  } catch {
+    // Not JSON — keep original message
+  }
+  return raw;
+}
+
 export class ErrorBoundary extends React.Component<{ children: React.ReactNode }, State> {
   constructor(props: { children: React.ReactNode }) {
     super(props);
@@ -29,13 +51,13 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     const message = error?.message || 'An unexpected error occurred.';
     return {
       hasError: true,
-      message,
+      message: formatFriendlyErrorMessage(message),
       isChunkError: isDynamicImportError(message),
     };
   }
 
   componentDidCatch(error: Error) {
-    console.error('HSP food ErrorBoundary caught:', error);
+    console.error('HSP delivery ErrorBoundary caught:', error);
     const message = error?.message || '';
     if (isDynamicImportError(message) && typeof window !== 'undefined') {
       try {

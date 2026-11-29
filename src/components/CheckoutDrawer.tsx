@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
+  Building2,
+  Camera,
+  Check,
   CheckCircle2,
+  Copy,
   CreditCard,
   Crosshair,
   FileText,
@@ -37,6 +41,8 @@ import {
 import { PinPickerMap } from './DeliveryMap';
 import { FoodImage } from './FoodImage';
 import { LoyaltyBadge } from './LoyaltyBadge';
+import { resolveAdvertisingConfig } from '../utils/advertising';
+import { compressImageFile } from '../utils/imageUpload';
 
 interface CheckoutDrawerProps {
   open: boolean;
@@ -66,6 +72,7 @@ interface CheckoutDrawerProps {
     riderEarningPkr: number;
     paymentMethod: PaymentMethod;
     paymentRef?: string;
+    paymentProofImage?: string;
   }) => Promise<void>;
 }
 
@@ -117,8 +124,35 @@ export function CheckoutDrawer({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
   const [walletNumber, setWalletNumber] = useState('03001234567');
   const [cardLast4, setCardLast4] = useState('4242');
+  const [paymentRefInput, setPaymentRefInput] = useState('');
+  const [paymentProofImage, setPaymentProofImage] = useState<string>('');
+  const [copiedAccountKey, setCopiedAccountKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const officialPaymentAccounts = useMemo(
+    () => resolveAdvertisingConfig(appSettings),
+    [appSettings]
+  );
+
+  const handleCopyOfficialAccount = (key: string, value: string) => {
+    if (!value) return;
+    navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedAccountKey(key);
+    window.setTimeout(() => setCopiedAccountKey(null), 1800);
+  };
+
+  const handlePaymentProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    try {
+      const compressed = await compressImageFile(file, 720, 0.72);
+      setPaymentProofImage(compressed);
+    } catch {
+      setError('Could not process screenshot. Please select a valid JPG/PNG image.');
+    }
+  };
 
   const enabledPaymentMethods = useMemo<PaymentMethod[]>(() => {
     const list: PaymentMethod[] = [];
@@ -230,17 +264,25 @@ export function CheckoutDrawer({
       setError('Enter a valid 11-digit Pakistani mobile wallet number (03XXXXXXXXX).');
       return;
     }
+    if (paymentMethod !== 'COD' && !paymentProofImage) {
+      setError(
+        'Please attach your payment proof screenshot after transferring to the official HSP delivery account.'
+      );
+      return;
+    }
 
     setSubmitting(true);
     try {
+      const cleanedRef = paymentRefInput.trim().slice(0, 80);
       const paymentRef =
         paymentMethod === 'COD'
           ? undefined
-          : paymentMethod === 'JAZZCASH'
-            ? `JC-${Date.now().toString().slice(-8)}`
-            : paymentMethod === 'EASYPAISA'
-              ? `EP-${Date.now().toString().slice(-8)}`
-              : `CARD-${cardLast4}-${Date.now().toString().slice(-4)}`;
+          : cleanedRef ||
+            (paymentMethod === 'JAZZCASH'
+              ? `JC-${Date.now().toString().slice(-8)}`
+              : paymentMethod === 'EASYPAISA'
+                ? `EP-${Date.now().toString().slice(-8)}`
+                : `BANK-${cardLast4 || 'TRF'}-${Date.now().toString().slice(-4)}`);
 
       await onPlaceOrder({
         customerName: customerName.trim(),
@@ -255,6 +297,7 @@ export function CheckoutDrawer({
         riderEarningPkr,
         paymentMethod,
         paymentRef,
+        paymentProofImage: paymentMethod !== 'COD' ? paymentProofImage : undefined,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to place order. Please try again.');
@@ -536,34 +579,183 @@ export function CheckoutDrawer({
               )}
             </div>
 
-            {(paymentMethod === 'JAZZCASH' || paymentMethod === 'EASYPAISA') && (
-              <div className="p-3.5 rounded-xl bg-[#12121A] border border-zinc-800 space-y-2">
-                <label className="block text-xs font-bold text-zinc-400">
-                  {paymentMethod === 'JAZZCASH' ? 'JazzCash' : 'EasyPaisa'} Mobile Account Number
-                </label>
-                <input
-                  type="tel"
-                  value={walletNumber}
-                  onChange={(e) => setWalletNumber(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-zinc-900 text-white rounded-lg border border-zinc-700 focus:outline-none focus:border-amber-400"
-                  placeholder="03001234567"
-                />
-              </div>
-            )}
+            {paymentMethod !== 'COD' && (
+              <div className="p-4 rounded-2xl bg-[#12121A] border border-amber-500/40 space-y-3.5">
+                <div className="space-y-1">
+                  <p className="text-xs font-extrabold text-yellow-300 flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4 text-yellow-400" />
+                    Official HSP delivery Receiving Account ({paymentMethod === 'CARD' ? 'Bank / Card Transfer' : paymentMethod})
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    Transfer exact total{' '}
+                    <span className="font-mono-tabular font-bold text-white">{formatPkr(total)}</span>{' '}
+                    to the account below, then attach your payment screenshot (required).
+                  </p>
+                </div>
 
-            {paymentMethod === 'CARD' && (
-              <div className="p-3.5 rounded-xl bg-[#12121A] border border-zinc-800 space-y-2">
-                <label className="block text-xs font-bold text-zinc-400">
-                  Card Ending Digits (Test Mode · PCI Tokenized)
-                </label>
-                <input
-                  type="text"
-                  maxLength={4}
-                  value={cardLast4}
-                  onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, ''))}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-zinc-900 text-white rounded-lg border border-zinc-700 focus:outline-none focus:border-amber-400"
-                  placeholder="4242"
-                />
+                {/* Matching Official Account Box */}
+                {(() => {
+                  const targetAccount =
+                    paymentMethod === 'JAZZCASH'
+                      ? {
+                          key: 'jc',
+                          label: 'JazzCash Official Account',
+                          title: officialPaymentAccounts.adPaymentJazzCashName,
+                          number: officialPaymentAccounts.adPaymentJazzCashNumber,
+                        }
+                      : paymentMethod === 'EASYPAISA'
+                        ? {
+                            key: 'ep',
+                            label: 'EasyPaisa Official Account',
+                            title: officialPaymentAccounts.adPaymentEasyPaisaName,
+                            number: officialPaymentAccounts.adPaymentEasyPaisaNumber,
+                          }
+                        : {
+                            key: 'bank',
+                            label: officialPaymentAccounts.adPaymentBankName || 'Official Bank Account',
+                            title: officialPaymentAccounts.adPaymentBankAccountTitle,
+                            number: officialPaymentAccounts.adPaymentBankAccountNumber,
+                          };
+                  return (
+                    <div className="p-3 rounded-xl bg-[#0B0B10] border border-emerald-500/35 flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs">
+                        <p className="font-bold text-emerald-300">
+                          {targetAccount.label}
+                          {targetAccount.title ? ` · ${targetAccount.title}` : ''}
+                        </p>
+                        <p className="font-mono-tabular text-sm font-extrabold text-white mt-0.5">
+                          {targetAccount.number || 'Contact HSP Support for Account #'}
+                        </p>
+                      </div>
+                      {targetAccount.number && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyOfficialAccount(targetAccount.key, targetAccount.number)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-200 hover:border-amber-400"
+                        >
+                          {copiedAccountKey === targetAccount.key ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy Number
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(paymentMethod === 'JAZZCASH' || paymentMethod === 'EASYPAISA') ? (
+                    <div>
+                      <label className="block text-xs font-bold text-zinc-400 mb-1">
+                        Your {paymentMethod === 'JAZZCASH' ? 'JazzCash' : 'EasyPaisa'} Number
+                      </label>
+                      <input
+                        type="tel"
+                        value={walletNumber}
+                        onChange={(e) => setWalletNumber(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-mono-tabular bg-zinc-900 text-white rounded-lg border border-zinc-700 focus:outline-none focus:border-amber-400"
+                        placeholder="03001234567"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-bold text-zinc-400 mb-1">
+                        Sender Bank / Card Last 4
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={20}
+                        value={cardLast4}
+                        onChange={(e) => setCardLast4(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-mono-tabular bg-zinc-900 text-white rounded-lg border border-zinc-700 focus:outline-none focus:border-amber-400"
+                        placeholder="e.g., HBL / 4242"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-400 mb-1">
+                      Transaction ID / TID (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={paymentRefInput}
+                      onChange={(e) => setPaymentRefInput(e.target.value)}
+                      className="w-full px-3 py-2 text-xs font-mono-tabular bg-zinc-900 text-white rounded-lg border border-zinc-700 focus:outline-none focus:border-amber-400"
+                      placeholder="e.g., TID-12345678"
+                    />
+                  </div>
+                </div>
+
+                {/* Mandatory Payment Proof Screenshot Upload */}
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
+                      <Camera className="w-3.5 h-3.5" />
+                      Payment Proof Screenshot (Required) *
+                    </label>
+                    {paymentProofImage && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentProofImage('')}
+                        className="text-[11px] font-bold text-rose-400 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+
+                  {paymentProofImage ? (
+                    <div className="relative rounded-xl overflow-hidden border border-emerald-500/50 bg-zinc-950">
+                      <img
+                        src={paymentProofImage}
+                        alt="Customer payment proof screenshot"
+                        className="w-full max-h-48 object-contain bg-black"
+                      />
+                      <div className="px-3 py-2 bg-emerald-500/15 border-t border-emerald-500/30 flex items-center justify-between text-xs">
+                        <span className="font-bold text-emerald-300 inline-flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Payment screenshot attached
+                        </span>
+                        <label className="text-yellow-300 font-bold hover:underline cursor-pointer">
+                          Replace
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handlePaymentProofUpload}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  ) : (
+                    <label className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-xl bg-zinc-900/90 border border-dashed border-amber-500/50 hover:border-yellow-400 cursor-pointer text-center">
+                      <Camera className="w-5 h-5 text-yellow-400" />
+                      <span className="text-xs font-extrabold text-white">
+                        Upload Payment Receipt Screenshot
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        Required for JazzCash, EasyPaisa &amp; Bank/Card online orders
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handlePaymentProofUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+                </div>
               </div>
             )}
           </section>

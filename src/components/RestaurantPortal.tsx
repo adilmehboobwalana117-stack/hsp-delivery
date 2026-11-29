@@ -4,29 +4,37 @@ import {
   Banknote,
   BellRing,
   Bike,
+  Building2,
   Calendar,
   CheckCircle2,
   ChefHat,
   Clock,
+  CreditCard,
   Download,
   Edit3,
+  Eye,
   FileText,
   ImagePlus,
   KeyRound,
   LocateFixed,
   MapPin,
+  Megaphone,
   Phone,
   Plus,
   Printer,
+  Receipt,
   Save,
   Search,
   ShieldAlert,
   Store,
+  Tag,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import {
+  AdCampaign,
+  AppSettings,
   BusinessPayout,
   BusinessType,
   CancellationPolicies,
@@ -36,6 +44,7 @@ import {
   Order,
   OrderStatus,
   Restaurant,
+  SettlementHistoryRecord,
 } from '../types';
 import {
   BUSINESS_TYPES,
@@ -62,12 +71,18 @@ import {
   calculateOrdersFeeSummary,
   sanitizeFeePercent,
 } from '../utils/businessFees';
+import { getPendingPayoutDeductionAdsForStore, isAdCampaignCurrentlyLive } from '../utils/advertising';
+import { BusinessSettlementHistoryPanel } from './BusinessSettlementHistoryPanel';
+import { BusinessAdvertisingPanel } from './BusinessAdvertisingPanel';
 
 interface RestaurantPortalProps {
   restaurants: Restaurant[];
   menuItems: MenuItem[];
   orders: Order[];
   businessPayouts?: BusinessPayout[];
+  settlementHistory?: SettlementHistoryRecord[];
+  adCampaigns?: AdCampaign[];
+  appSettings?: AppSettings;
   businessCategories?: string[];
   cancellationPolicies?: CancellationPolicies;
   platformCommissionPercent?: number;
@@ -91,6 +106,8 @@ interface RestaurantPortalProps {
     restaurantId: string,
     updates: Partial<Restaurant>
   ) => Promise<void>;
+  onCreateAdCampaign?: (campaign: AdCampaign) => Promise<void>;
+  onCancelPendingAdCampaign?: (adId: string) => Promise<void>;
 }
 
 const QUICK_REJECTION_REASONS = [
@@ -146,6 +163,9 @@ export function RestaurantPortal({
   menuItems,
   orders,
   businessPayouts = [],
+  settlementHistory = [],
+  adCampaigns = [],
+  appSettings,
   businessCategories,
   cancellationPolicies,
   platformCommissionPercent = 10,
@@ -164,6 +184,8 @@ export function RestaurantPortal({
   onUpdateMenuItem,
   onAddRestaurant,
   onUpdateBusinessDetails,
+  onCreateAdCampaign,
+  onCancelPendingAdCampaign,
 }: RestaurantPortalProps) {
   const policy = resolveCancellationPolicies(cancellationPolicies);
   const activeFeePercent = sanitizeFeePercent(platformCommissionPercent, 10);
@@ -174,6 +196,7 @@ export function RestaurantPortal({
     ? restaurants.filter((r) => r.id === lockedBusinessId)
     : restaurants;
 
+  const [portalTab, setPortalTab] = useState<'operations' | 'settlements' | 'advertising'>('operations');
   const [selectedRestaurantId, setSelectedRestaurantId] = useState(
     lockedBusinessId || accessibleBusinesses[0]?.id || restaurants[0]?.id || ''
   );
@@ -181,6 +204,7 @@ export function RestaurantPortal({
   const [agreedBusinessPolicy, setAgreedBusinessPolicy] = useState(true);
   const [printSlipOrder, setPrintSlipOrder] = useState<Order | null>(null);
   const [printDailyReport, setPrintDailyReport] = useState(false);
+  const [proofPreviewOrder, setProofPreviewOrder] = useState<Order | null>(null);
   const [reportMode, setReportMode] = useState<'daily' | 'monthly' | 'all'>('monthly');
   const [reportDate, setReportDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [reportMonth, setReportMonth] = useState<string>(new Date().toISOString().slice(0, 7));
@@ -229,6 +253,7 @@ export function RestaurantPortal({
   const [dishName, setDishName] = useState('');
   const [dishDesc, setDishDesc] = useState('');
   const [dishPrice, setDishPrice] = useState('950');
+  const [dishComparePrice, setDishComparePrice] = useState('');
   const [dishVarieties, setDishVarieties] = useState<VarietyDraftSlot[]>(() =>
     createEmptyVarietySlots()
   );
@@ -246,6 +271,11 @@ export function RestaurantPortal({
   const [restAddress, setRestAddress] = useState('');
   const [restOwnerEmail, setRestOwnerEmail] = useState('');
   const [restOwnerPhone, setRestOwnerPhone] = useState('+92 300 ');
+  const [restPayoutMethod, setRestPayoutMethod] = useState<'BANK' | 'JAZZCASH' | 'EASYPAISA'>('BANK');
+  const [restPayoutBankName, setRestPayoutBankName] = useState('');
+  const [restPayoutAccountTitle, setRestPayoutAccountTitle] = useState('');
+  const [restPayoutAccountNumber, setRestPayoutAccountNumber] = useState('');
+  const [restPayoutError, setRestPayoutError] = useState('');
   const [restBizOpen, setRestBizOpen] = useState('09:00');
   const [restBizClose, setRestBizClose] = useState('23:00');
   const [restDelOpen, setRestDelOpen] = useState('10:00');
@@ -259,12 +289,24 @@ export function RestaurantPortal({
   const [savingRest, setSavingRest] = useState(false);
   const [togglingStockId, setTogglingStockId] = useState<string | null>(null);
 
-  // Selected Business Opening & Closing Timings (Business & Delivery)
+  // Selected Business Opening & Closing Timings + Receiving Bank / Wallet Payout Account
   const [schedBizOpen, setSchedBizOpen] = useState(selectedBusiness?.businessOpenTime || '09:00');
   const [schedBizClose, setSchedBizClose] = useState(selectedBusiness?.businessCloseTime || '23:00');
   const [schedDelOpen, setSchedDelOpen] = useState(selectedBusiness?.deliveryOpenTime || '10:00');
   const [schedDelClose, setSchedDelClose] = useState(selectedBusiness?.deliveryCloseTime || '22:30');
   const [schedIsOpen, setSchedIsOpen] = useState(selectedBusiness?.isOpen !== false);
+  const [schedPayoutMethod, setSchedPayoutMethod] = useState<'BANK' | 'JAZZCASH' | 'EASYPAISA'>(
+    selectedBusiness?.payoutAccountMethod || 'BANK'
+  );
+  const [schedPayoutBankName, setSchedPayoutBankName] = useState(
+    selectedBusiness?.payoutBankName || ''
+  );
+  const [schedPayoutAccountTitle, setSchedPayoutAccountTitle] = useState(
+    selectedBusiness?.payoutAccountTitle || ''
+  );
+  const [schedPayoutAccountNumber, setSchedPayoutAccountNumber] = useState(
+    selectedBusiness?.payoutAccountNumber || ''
+  );
   const [savingSchedule, setSavingSchedule] = useState(false);
 
   useEffect(() => {
@@ -274,6 +316,10 @@ export function RestaurantPortal({
     setSchedDelOpen(selectedBusiness.deliveryOpenTime || '10:00');
     setSchedDelClose(selectedBusiness.deliveryCloseTime || '22:30');
     setSchedIsOpen(selectedBusiness.isOpen !== false);
+    setSchedPayoutMethod(selectedBusiness.payoutAccountMethod || 'BANK');
+    setSchedPayoutBankName(selectedBusiness.payoutBankName || '');
+    setSchedPayoutAccountTitle(selectedBusiness.payoutAccountTitle || '');
+    setSchedPayoutAccountNumber(selectedBusiness.payoutAccountNumber || '');
   }, [
     selectedBusiness?.id,
     selectedBusiness?.businessOpenTime,
@@ -281,12 +327,17 @@ export function RestaurantPortal({
     selectedBusiness?.deliveryOpenTime,
     selectedBusiness?.deliveryCloseTime,
     selectedBusiness?.isOpen,
+    selectedBusiness?.payoutAccountMethod,
+    selectedBusiness?.payoutBankName,
+    selectedBusiness?.payoutAccountTitle,
+    selectedBusiness?.payoutAccountNumber,
   ]);
 
   // Edit Existing Product / Menu Item inline state
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editItemName, setEditItemName] = useState('');
   const [editItemPrice, setEditItemPrice] = useState('');
+  const [editItemComparePrice, setEditItemComparePrice] = useState('');
   const [editItemVarieties, setEditItemVarieties] = useState<VarietyDraftSlot[]>(() =>
     createEmptyVarietySlots()
   );
@@ -371,7 +422,14 @@ export function RestaurantPortal({
   const periodCommissionPkr = hasLockedOrSavedFee
     ? Math.max(0, Math.round(matchedBusinessPayout?.commissionPkr ?? 0))
     : deliveredFeeSummary.autoFeeDeductedPkr;
-  const periodNetPayablePkr = Math.max(0, deliveredSubtotal - periodCommissionPkr);
+  const storePendingAdDeductions = selectedRestaurantId
+    ? getPendingPayoutDeductionAdsForStore(adCampaigns, selectedRestaurantId)
+    : [];
+  const periodAdChargesPkr =
+    matchedBusinessPayout?.status === 'paid'
+      ? Math.max(0, Math.round(matchedBusinessPayout.adChargesDeductedPkr ?? 0))
+      : storePendingAdDeductions.reduce((sum, ad) => sum + ad.totalChargePkr, 0);
+  const periodNetPayablePkr = Math.max(0, deliveredSubtotal - periodCommissionPkr - periodAdChargesPkr);
   const periodPaidPkr =
     reportMode === 'all'
       ? totalPaidByAdminPkr
@@ -386,6 +444,7 @@ export function RestaurantPortal({
     codPkr: deliveredFeeSummary.codSubtotalPkr,
     feePercent: activeFeePercent,
     commissionPkr: periodCommissionPkr,
+    adChargesPkr: periodAdChargesPkr,
     netPayablePkr: periodNetPayablePkr,
     amountPaidPkr: periodPaidPkr,
     totalPaidAllTimePkr: totalPaidByAdminPkr,
@@ -395,10 +454,19 @@ export function RestaurantPortal({
           ? 'paid'
           : 'pending'
         : matchedBusinessPayout?.status || 'pending',
-    payoutMethod: matchedBusinessPayout?.payoutMethod || 'BANK',
+    payoutMethod:
+      matchedBusinessPayout?.payoutMethod || selectedBusiness?.payoutAccountMethod || 'BANK',
     paymentRef: matchedBusinessPayout?.paymentRef || '',
     paidAt: matchedBusinessPayout?.paidAt || '',
   };
+
+  const storeSettlementHistory = settlementHistory.filter((rec) =>
+    selectedRestaurantId ? rec.restaurantId === selectedRestaurantId : true
+  );
+  const storeAdCampaigns = adCampaigns.filter((c) =>
+    selectedRestaurantId ? c.restaurantId === selectedRestaurantId : true
+  );
+  const storeLiveAdsCount = storeAdCampaigns.filter((c) => isAdCampaignCurrentlyLive(c)).length;
 
   const selectedMenu = menuItems.filter((m) => m.restaurantId === selectedRestaurantId);
 
@@ -559,6 +627,7 @@ export function RestaurantPortal({
       10,
       Math.round(Number(dishPrice) || parsedVarieties[0]?.pricePkr || 500)
     );
+    const parsedCompareAt = Math.round(Number(dishComparePrice) || 0);
     setSavingDish(true);
     try {
       await onAddMenuItem({
@@ -566,6 +635,7 @@ export function RestaurantPortal({
         name: dishName.trim(),
         description: dishDesc.trim() || 'Fresh stock ready for fast local delivery.',
         pricePkr: basePrice,
+        ...(parsedCompareAt > basePrice ? { compareAtPricePkr: parsedCompareAt } : {}),
         ...(parsedVarieties.length > 0 ? { varieties: parsedVarieties } : {}),
         category: dishCategory,
         imageUrl: dishImage,
@@ -574,6 +644,7 @@ export function RestaurantPortal({
       setDishName('');
       setDishDesc('');
       setDishPrice('950');
+      setDishComparePrice('');
       setDishVarieties(createEmptyVarietySlots());
     } finally {
       setSavingDish(false);
@@ -584,6 +655,7 @@ export function RestaurantPortal({
     setEditingItemId(item.id);
     setEditItemName(item.name);
     setEditItemPrice(String(item.pricePkr));
+    setEditItemComparePrice(item.compareAtPricePkr ? String(item.compareAtPricePkr) : '');
     setEditItemVarieties(createEmptyVarietySlots(item.varieties));
     setEditItemCategory(item.category);
     setEditItemDesc(item.description);
@@ -611,11 +683,13 @@ export function RestaurantPortal({
       10,
       Math.round(Number(editItemPrice) || parsedVarieties[0]?.pricePkr || 100)
     );
+    const parsedCompareAt = Math.round(Number(editItemComparePrice) || 0);
     setSavingEditItem(true);
     try {
       await onUpdateMenuItem(editingItemId, {
         name: editItemName.trim(),
         pricePkr: basePrice,
+        compareAtPricePkr: parsedCompareAt > basePrice ? parsedCompareAt : undefined,
         varieties: parsedVarieties,
         category: editItemCategory.trim() || 'General Items',
         description: editItemDesc.trim() || 'Fresh stock ready for fast local delivery.',
@@ -655,6 +729,17 @@ export function RestaurantPortal({
   const handleCreateRestaurant = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!restName.trim() || !restAddress.trim()) return;
+    const cleanPayoutTitle = restPayoutAccountTitle.trim();
+    const cleanPayoutNumber = restPayoutAccountNumber.trim();
+    const cleanBankName = restPayoutBankName.trim();
+    if (restPayoutMethod === 'BANK' && cleanBankName.length < 2) {
+      setRestPayoutError('Please enter your bank name (e.g., Meezan Bank, HBL, UBL, Allied Bank).');
+      return;
+    }
+    if (cleanPayoutTitle.length < 2 || cleanPayoutNumber.length < 6) {
+      setRestPayoutError('Please attach your payout account title and bank / JazzCash / EasyPaisa account number to receive order settlements.');
+      return;
+    }
     if (!restLocationPinned) {
       setRestLocationError('Please attach your exact store GPS location on the map before submitting registration.');
       return;
@@ -662,6 +747,7 @@ export function RestaurantPortal({
     const cityObj = PAKISTAN_CITIES.find((c) => c.name === restCity) || PAKISTAN_CITIES[0];
     setSavingRest(true);
     setRestLocationError('');
+    setRestPayoutError('');
     try {
       const cleanedPhone = restOwnerPhone.trim();
       const cleanedEmail = restOwnerEmail.trim().toLowerCase();
@@ -674,6 +760,10 @@ export function RestaurantPortal({
         address: restAddress.trim(),
         ...(cleanedEmail.includes('@') ? { ownerEmail: cleanedEmail } : {}),
         ...(cleanedPhone.length > 6 ? { ownerPhone: cleanedPhone } : {}),
+        payoutAccountMethod: restPayoutMethod,
+        ...(restPayoutMethod === 'BANK' && cleanBankName ? { payoutBankName: cleanBankName } : {}),
+        payoutAccountTitle: cleanPayoutTitle,
+        payoutAccountNumber: cleanPayoutNumber,
         lat: Number(restLocation.lat.toFixed(6)),
         lng: Number(restLocation.lng.toFixed(6)),
         coverImage: restCoverImage,
@@ -690,6 +780,11 @@ export function RestaurantPortal({
       setRestAddress('');
       setRestOwnerEmail('');
       setRestOwnerPhone('+92 300 ');
+      setRestPayoutMethod('BANK');
+      setRestPayoutBankName('');
+      setRestPayoutAccountTitle('');
+      setRestPayoutAccountNumber('');
+      setRestPayoutError('');
       setRestBizOpen('09:00');
       setRestBizClose('23:00');
       setRestDelOpen('10:00');
@@ -714,6 +809,16 @@ export function RestaurantPortal({
         ...(isValidTimeHHMM(schedBizClose) ? { businessCloseTime: schedBizClose } : {}),
         ...(isValidTimeHHMM(schedDelOpen) ? { deliveryOpenTime: schedDelOpen } : {}),
         ...(isValidTimeHHMM(schedDelClose) ? { deliveryCloseTime: schedDelClose } : {}),
+        payoutAccountMethod: schedPayoutMethod,
+        ...(schedPayoutMethod === 'BANK' && schedPayoutBankName.trim()
+          ? { payoutBankName: schedPayoutBankName.trim() }
+          : {}),
+        ...(schedPayoutAccountTitle.trim()
+          ? { payoutAccountTitle: schedPayoutAccountTitle.trim() }
+          : {}),
+        ...(schedPayoutAccountNumber.trim()
+          ? { payoutAccountNumber: schedPayoutAccountNumber.trim() }
+          : {}),
       });
     } finally {
       setSavingSchedule(false);
@@ -778,7 +883,10 @@ export function RestaurantPortal({
             {canSelfRegisterBusiness ? (
               <button
                 type="button"
-                onClick={() => setShowNewRestaurantForm((v) => !v)}
+                onClick={() => {
+                  setPortalTab('operations');
+                  setShowNewRestaurantForm((v) => !v);
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-lg shadow-amber-500/20"
               >
                 <Store className="w-4 h-4" />
@@ -791,6 +899,100 @@ export function RestaurantPortal({
             )}
           </div>
         </div>
+
+        {/* Portal Workspace Sub-Navigation Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0E0E14] border border-zinc-800 rounded-2xl p-2.5 no-print">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPortalTab('operations')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-all ${
+                portalTab === 'operations'
+                  ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm'
+                  : 'text-zinc-300 hover:bg-zinc-900 hover:text-yellow-300'
+              }`}
+            >
+              <ChefHat className="w-4 h-4" />
+              Live Orders &amp; Catalog
+              {activeOrders.length > 0 && (
+                <span className="font-mono-tabular px-1.5 py-0.5 rounded bg-black/20 text-[10px]">
+                  {activeOrders.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPortalTab('settlements')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-all ${
+                portalTab === 'settlements'
+                  ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm'
+                  : 'text-zinc-300 hover:bg-zinc-900 hover:text-yellow-300'
+              }`}
+            >
+              <Receipt className="w-4 h-4" />
+              Past Daily Settlements
+              {storeSettlementHistory.length > 0 && (
+                <span className="font-mono-tabular px-1.5 py-0.5 rounded bg-black/20 text-[10px]">
+                  {storeSettlementHistory.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPortalTab('advertising')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-all ${
+                portalTab === 'advertising'
+                  ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm'
+                  : 'text-zinc-300 hover:bg-zinc-900 hover:text-yellow-300'
+              }`}
+            >
+              <Megaphone className="w-4 h-4" />
+              Promote &amp; Ads
+              {storeLiveAdsCount > 0 && (
+                <span className="font-mono-tabular px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[10px]">
+                  {storeLiveAdsCount} Live
+                </span>
+              )}
+            </button>
+          </div>
+          {!lockedBusinessId && restaurants.length > 1 && (
+            <select
+              value={selectedRestaurantId}
+              onChange={(e) => handleBusinessSelectChange(e.target.value)}
+              className="px-3 py-2 text-xs font-bold rounded-xl border border-amber-500/35 bg-zinc-900 text-yellow-300 focus:outline-none focus:border-amber-400"
+            >
+              {restaurants.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} ({r.city})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {/* Dedicated Tab: Past Daily Settlement Reports */}
+        {portalTab === 'settlements' && (
+          <BusinessSettlementHistoryPanel
+            records={storeSettlementHistory}
+            storeName={selectedBusiness?.name}
+          />
+        )}
+
+        {/* Dedicated Tab: Business Owner Advertising Studio */}
+        {portalTab === 'advertising' && selectedBusiness && onCreateAdCampaign && onCancelPendingAdCampaign && (
+          <BusinessAdvertisingPanel
+            restaurant={selectedBusiness}
+            menuItems={selectedMenu}
+            campaigns={storeAdCampaigns}
+            appSettings={appSettings}
+            pendingPayoutBalancePkr={reportSummary.netPayablePkr}
+            onCreateCampaign={onCreateAdCampaign}
+            onCancelPendingCampaign={onCancelPendingAdCampaign}
+          />
+        )}
+
+        {portalTab === 'operations' && (
+        <>
 
         {/* Business Owner Cancellation & Rejection Policy Compliance Strip */}
         <div className="p-4 sm:p-5 rounded-2xl bg-[#0E0E14] border border-amber-500/25 shadow-lg space-y-3 no-print">
@@ -1085,6 +1287,109 @@ export function RestaurantPortal({
               </div>
             </div>
 
+            {/* Mandatory Business Owner Bank / Wallet Receiving Account for Payouts */}
+            <div className="p-4 rounded-xl bg-zinc-900/90 border border-emerald-500/35 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-extrabold text-emerald-300 flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4 text-emerald-400" />
+                    Bank / Receiving Payout Account Details (Required for Receiving Payments)
+                  </p>
+                  <p className="text-[11px] font-medium text-zinc-400">
+                    Attach your Bank IBAN, JazzCash, or EasyPaisa account where HSP delivery Admin will transfer your End-of-Day order payouts.
+                  </p>
+                </div>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35">
+                  Mandatory
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                    Payout Account Type *
+                  </label>
+                  <select
+                    required
+                    value={restPayoutMethod}
+                    onChange={(e) => {
+                      setRestPayoutMethod(e.target.value as 'BANK' | 'JAZZCASH' | 'EASYPAISA');
+                      setRestPayoutError('');
+                    }}
+                    className="w-full px-3 py-2.5 text-xs font-bold bg-zinc-950 text-yellow-300 rounded-xl border border-zinc-700 focus:outline-none focus:border-emerald-400"
+                  >
+                    <option value="BANK">Bank Account / IBAN</option>
+                    <option value="JAZZCASH">JazzCash Account</option>
+                    <option value="EASYPAISA">EasyPaisa Account</option>
+                  </select>
+                </div>
+                {restPayoutMethod === 'BANK' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                      Bank Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={100}
+                      value={restPayoutBankName}
+                      onChange={(e) => {
+                        setRestPayoutBankName(e.target.value);
+                        setRestPayoutError('');
+                      }}
+                      placeholder="e.g., Meezan Bank / HBL / UBL"
+                      className="w-full px-3 py-2.5 text-xs font-semibold bg-zinc-950 text-white placeholder:text-zinc-500 rounded-xl border border-zinc-700 focus:outline-none focus:border-emerald-400"
+                    />
+                  </div>
+                )}
+                <div className={restPayoutMethod !== 'BANK' ? 'lg:col-span-1' : ''}>
+                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                    Account Holder Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={restPayoutAccountTitle}
+                    onChange={(e) => {
+                      setRestPayoutAccountTitle(e.target.value);
+                      setRestPayoutError('');
+                    }}
+                    placeholder="e.g., Muhammad Bilal"
+                    className="w-full px-3 py-2.5 text-xs font-semibold bg-zinc-950 text-white placeholder:text-zinc-500 rounded-xl border border-zinc-700 focus:outline-none focus:border-emerald-400"
+                  />
+                </div>
+                <div className={restPayoutMethod !== 'BANK' ? 'sm:col-span-2 lg:col-span-2' : ''}>
+                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                    {restPayoutMethod === 'BANK'
+                      ? 'Bank Account # / IBAN *'
+                      : `${restPayoutMethod === 'JAZZCASH' ? 'JazzCash' : 'EasyPaisa'} Mobile Account # *`}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={restPayoutAccountNumber}
+                    onChange={(e) => {
+                      setRestPayoutAccountNumber(e.target.value);
+                      setRestPayoutError('');
+                    }}
+                    placeholder={
+                      restPayoutMethod === 'BANK'
+                        ? 'PK00 MEZN 0000 0000 0000 0000'
+                        : '0300-1234567'
+                    }
+                    className="w-full px-3 py-2.5 text-xs font-mono-tabular font-bold bg-zinc-950 text-emerald-300 placeholder:text-zinc-500 rounded-xl border border-zinc-700 focus:outline-none focus:border-emerald-400"
+                  />
+                </div>
+              </div>
+              {restPayoutError && (
+                <p className="text-xs font-bold text-rose-400 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  {restPayoutError}
+                </p>
+              )}
+            </div>
+
             {/* Required Store GPS Location Attachment */}
             <div className="p-4 rounded-xl bg-zinc-900/90 border border-amber-500/35 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1312,6 +1617,69 @@ export function RestaurantPortal({
               </div>
             </div>
 
+            {/* Receiving Bank / Wallet Account for Order Payouts */}
+            <div className="p-4 rounded-xl bg-zinc-900/70 border border-emerald-500/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-emerald-300 flex items-center gap-1.5">
+                  <CreditCard className="w-4 h-4 text-emerald-400" />
+                  Receiving Bank / Wallet Account (For Admin Payout Transfers)
+                </p>
+                {selectedBusiness.payoutAccountNumber ? (
+                  <span className="text-[11px] font-mono-tabular font-bold text-emerald-300">
+                    Attached: {selectedBusiness.payoutAccountMethod || 'BANK'} ·{' '}
+                    {selectedBusiness.payoutAccountNumber}
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold text-amber-300">
+                    Add your account to receive settlements
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <select
+                  value={schedPayoutMethod}
+                  onChange={(e) =>
+                    setSchedPayoutMethod(e.target.value as 'BANK' | 'JAZZCASH' | 'EASYPAISA')
+                  }
+                  className="px-3 py-2 text-xs font-bold bg-zinc-950 text-yellow-300 rounded-xl border border-zinc-700 focus:outline-none focus:border-emerald-400"
+                >
+                  <option value="BANK">Bank Account / IBAN</option>
+                  <option value="JAZZCASH">JazzCash</option>
+                  <option value="EASYPAISA">EasyPaisa</option>
+                </select>
+                {schedPayoutMethod === 'BANK' && (
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={schedPayoutBankName}
+                    onChange={(e) => setSchedPayoutBankName(e.target.value)}
+                    placeholder="Bank Name (e.g., Meezan Bank)"
+                    className="px-3 py-2 text-xs font-semibold bg-zinc-950 text-white placeholder:text-zinc-500 rounded-xl border border-zinc-700 focus:outline-none focus:border-emerald-400"
+                  />
+                )}
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={schedPayoutAccountTitle}
+                  onChange={(e) => setSchedPayoutAccountTitle(e.target.value)}
+                  placeholder="Account Title"
+                  className="px-3 py-2 text-xs font-semibold bg-zinc-950 text-white placeholder:text-zinc-500 rounded-xl border border-zinc-700 focus:outline-none focus:border-emerald-400"
+                />
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={schedPayoutAccountNumber}
+                  onChange={(e) => setSchedPayoutAccountNumber(e.target.value)}
+                  placeholder={
+                    schedPayoutMethod === 'BANK' ? 'Account # / IBAN' : '03XX-XXXXXXX'
+                  }
+                  className={`px-3 py-2 text-xs font-mono-tabular font-bold bg-zinc-950 text-emerald-300 placeholder:text-zinc-500 rounded-xl border border-zinc-700 focus:outline-none focus:border-emerald-400 ${
+                    schedPayoutMethod !== 'BANK' ? 'lg:col-span-2' : ''
+                  }`}
+                />
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-800">
               <div className="flex flex-wrap items-center gap-4">
                 <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-200 cursor-pointer">
@@ -1346,7 +1714,7 @@ export function RestaurantPortal({
                   className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[42px] rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-50 transition-all shadow-lg shadow-amber-500/20"
                 >
                   <Save className="w-4 h-4" />
-                  {savingSchedule ? 'Saving Timings...' : 'Save Business & Delivery Timings'}
+                  {savingSchedule ? 'Saving...' : 'Save Timings & Payout Account'}
                 </button>
               </div>
             </div>
@@ -1440,14 +1808,32 @@ export function RestaurantPortal({
                         ))}
                       </ul>
 
-                      <div className="flex items-center justify-between text-xs font-semibold text-zinc-400">
+                      <div className="flex items-center justify-between text-xs font-semibold text-zinc-400 gap-2">
                         <span>
                           {ord.customerName} · {ord.paymentMethod}
+                          {ord.paymentRef ? ` · Ref ${ord.paymentRef}` : ''}
                         </span>
-                        <span className="font-mono-tabular font-extrabold text-sm text-yellow-400">
+                        <span className="font-mono-tabular font-extrabold text-sm text-yellow-400 shrink-0">
                           {formatPkr(ord.totalPkr)}
                         </span>
                       </div>
+
+                      {ord.paymentProofImage && (
+                        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/35 text-xs">
+                          <span className="font-bold text-emerald-300 inline-flex items-center gap-1.5">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                            Customer Payment Proof Attached
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setProofPreviewOrder(ord)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-950 border border-emerald-500/40 text-[11px] font-extrabold text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950 transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            View Screenshot
+                          </button>
+                        </div>
+                      )}
 
                       {/* Step 3 / Step 4 Rider Dispatch Status inside Store Queue */}
                       {!isAwaitingResponse && (
@@ -1795,7 +2181,7 @@ export function RestaurantPortal({
               </div>
 
               <form onSubmit={handleCreateDish} className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-bold text-zinc-400 mb-1.5">
                       Product / Dish Name
@@ -1811,17 +2197,43 @@ export function RestaurantPortal({
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-400 mb-1.5">
-                      Price (PKR)
+                      Offer / Sale Price (PKR)
                     </label>
                     <input
                       type="number"
                       required
-                      min={50}
+                      min={10}
                       max={100000}
                       value={dishPrice}
                       onChange={(e) => setDishPrice(e.target.value)}
                       className="w-full px-3.5 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-yellow-300 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
                     />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-emerald-300 mb-1.5 flex items-center gap-1">
+                      <Tag className="w-3 h-3" />
+                      Compare-at Price (Optional)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={200000}
+                      value={dishComparePrice}
+                      onChange={(e) => setDishComparePrice(e.target.value)}
+                      placeholder="Original Rs."
+                      className="w-full px-3.5 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-zinc-200 placeholder:text-zinc-500 rounded-xl border border-emerald-500/35 focus:outline-none focus:border-emerald-400"
+                    />
+                    {Number(dishComparePrice) > Number(dishPrice) && Number(dishPrice) > 0 && (
+                      <p className="text-[10px] font-mono-tabular font-extrabold text-emerald-400 mt-1">
+                        Customer sees{' '}
+                        {Math.round(
+                          ((Number(dishComparePrice) - Number(dishPrice)) /
+                            Number(dishComparePrice)) *
+                            100
+                        )}
+                        % OFF (Save {formatPkr(Number(dishComparePrice) - Number(dishPrice))})
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -2026,9 +2438,20 @@ export function RestaurantPortal({
                             </div>
                           )}
                         </div>
-                        <span className="font-mono-tabular text-sm font-extrabold text-yellow-400 shrink-0">
-                          {formatPkr(item.pricePkr)}
-                        </span>
+                        <div className="text-right shrink-0">
+                          <span className="font-mono-tabular text-sm font-extrabold text-yellow-400 block">
+                            {formatPkr(item.pricePkr)}
+                          </span>
+                          {typeof item.compareAtPricePkr === 'number' &&
+                            item.compareAtPricePkr > item.pricePkr && (
+                              <span className="font-mono-tabular text-[10px] font-bold text-emerald-400 block">
+                                <span className="line-through text-zinc-500 mr-1">
+                                  {formatPkr(item.compareAtPricePkr)}
+                                </span>
+                                -{Math.round(((item.compareAtPricePkr - item.pricePkr) / item.compareAtPricePkr) * 100)}%
+                              </span>
+                            )}
+                        </div>
                         <button
                           type="button"
                           disabled={togglingStockId === item.id}
@@ -2068,7 +2491,7 @@ export function RestaurantPortal({
                           onSubmit={handleSaveEditedItem}
                           className="p-4 rounded-xl bg-zinc-900/90 border border-amber-500/35 space-y-3 no-print"
                         >
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                             <input
                               type="text"
                               required
@@ -2084,8 +2507,18 @@ export function RestaurantPortal({
                               max={100000}
                               value={editItemPrice}
                               onChange={(e) => setEditItemPrice(e.target.value)}
-                              placeholder="Base Price PKR"
+                              placeholder="Offer Price PKR"
                               className="px-3 py-2 text-xs font-mono-tabular font-extrabold bg-zinc-950 text-yellow-300 rounded-lg border border-amber-500/40 focus:outline-none focus:border-yellow-400"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              max={200000}
+                              value={editItemComparePrice}
+                              onChange={(e) => setEditItemComparePrice(e.target.value)}
+                              placeholder="Compare-at Rs. (Opt)"
+                              title="Original price before discount (must be higher than offer price)"
+                              className="px-3 py-2 text-xs font-mono-tabular font-bold bg-zinc-950 text-emerald-300 placeholder:text-zinc-500 rounded-lg border border-emerald-500/40 focus:outline-none focus:border-emerald-400"
                             />
                           </div>
 
@@ -2375,7 +2808,9 @@ export function RestaurantPortal({
                 {formatPkr(reportSummary.netPayablePkr)}
               </p>
               <p className="text-[10px] font-semibold text-zinc-400">
-                After platform fee deduction
+                {reportSummary.adChargesPkr > 0
+                  ? `Includes -${formatPkr(reportSummary.adChargesPkr)} ad deduction`
+                  : 'After platform fee deduction'}
               </p>
             </div>
             <div
@@ -2552,6 +2987,8 @@ export function RestaurantPortal({
             </div>
           )}
         </section>
+        </>
+        )}
       </div>
 
       {/* Print-Only Business Daily / Monthly Report */}
@@ -2678,6 +3115,44 @@ export function RestaurantPortal({
           <div className="text-sm font-extrabold flex justify-between pt-2 border-t border-slate-300">
             <span>Order Total</span>
             <span className="font-mono-tabular">{formatPkr(printSlipOrder.totalPkr)}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Customer Payment Proof Screenshot Verification Modal */}
+      {proofPreviewOrder?.paymentProofImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+          onClick={() => setProofPreviewOrder(null)}
+        >
+          <div
+            className="relative max-w-lg w-full bg-zinc-950 border border-emerald-500/45 rounded-2xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2 bg-zinc-900/90">
+              <div>
+                <p className="text-xs font-extrabold text-emerald-300">
+                  Customer Payment Proof · {proofPreviewOrder.orderCode}
+                </p>
+                <p className="text-[11px] font-mono-tabular text-zinc-400">
+                  {proofPreviewOrder.paymentMethod} · {formatPkr(proofPreviewOrder.totalPkr)}
+                  {proofPreviewOrder.paymentRef ? ` · Ref: ${proofPreviewOrder.paymentRef}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProofPreviewOrder(null)}
+                className="p-1.5 rounded-lg bg-zinc-950 border border-zinc-700 text-zinc-300 hover:text-yellow-300"
+                aria-label="Close payment proof"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={proofPreviewOrder.paymentProofImage}
+              alt={`Payment proof for ${proofPreviewOrder.orderCode}`}
+              className="w-full max-h-[75vh] object-contain bg-black"
+            />
           </div>
         </div>
       )}

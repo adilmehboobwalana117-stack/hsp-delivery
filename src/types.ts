@@ -57,6 +57,10 @@ export interface Restaurant {
   ownerPhone?: string;
   businessLoginId?: string;
   approvalStatus?: BusinessApprovalStatus;
+  payoutAccountMethod?: 'BANK' | 'JAZZCASH' | 'EASYPAISA';
+  payoutBankName?: string;
+  payoutAccountTitle?: string;
+  payoutAccountNumber?: string;
   isSeed?: boolean;
 }
 
@@ -72,6 +76,7 @@ export interface MenuItem {
   name: string;
   description: string;
   pricePkr: number;
+  compareAtPricePkr?: number;
   varieties?: MenuItemVariety[];
   category: string;
   imageUrl: string;
@@ -121,6 +126,7 @@ export interface Order {
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   paymentRef?: string;
+  paymentProofImage?: string;
   status: OrderStatus;
   awaitingRiderDispatch?: boolean;
   acceptedByBusinessAt?: string;
@@ -322,7 +328,37 @@ export interface AppSettings {
   legalBusinessAddress?: string;
   minimumAgeYears?: number;
   termsOfServiceRules?: string;
+  // In-App Advertising Control System & Admin Payment Accounts
+  advertisingEnabled?: boolean;
+  adBannerDailyRatePkr?: number;
+  adTopStoreDailyRatePkr?: number;
+  adProductBoostDailyRatePkr?: number;
+  maxActiveBannerAds?: number;
+  adPaymentJazzCashName?: string;
+  adPaymentJazzCashNumber?: string;
+  adPaymentEasyPaisaName?: string;
+  adPaymentEasyPaisaNumber?: string;
+  adPaymentBankName?: string;
+  adPaymentBankAccountTitle?: string;
+  adPaymentBankAccountNumber?: string;
+  adPaymentInstructions?: string;
   updatedAt?: string;
+}
+
+export interface AdvertisingConfig {
+  advertisingEnabled: boolean;
+  adBannerDailyRatePkr: number;
+  adTopStoreDailyRatePkr: number;
+  adProductBoostDailyRatePkr: number;
+  maxActiveBannerAds: number;
+  adPaymentJazzCashName: string;
+  adPaymentJazzCashNumber: string;
+  adPaymentEasyPaisaName: string;
+  adPaymentEasyPaisaNumber: string;
+  adPaymentBankName: string;
+  adPaymentBankAccountTitle: string;
+  adPaymentBankAccountNumber: string;
+  adPaymentInstructions: string;
 }
 
 export interface BusinessPayout {
@@ -336,13 +372,107 @@ export interface BusinessPayout {
   monthKey: string;
   grossSubtotalPkr: number;
   commissionPkr: number;
+  adChargesDeductedPkr?: number;
   netPayablePkr: number;
   payoutMethod: 'BANK' | 'JAZZCASH' | 'EASYPAISA' | 'CASH';
   paymentRef?: string;
   status: 'pending' | 'paid';
   paidAt?: string;
+  lastSettlementDate?: string;
   updatedAt: string;
   createdAt: string;
+}
+
+export interface SettlementOrderSnapshot {
+  orderId: string;
+  orderCode: string;
+  createdAt: string;
+  customerName: string;
+  itemSubtotalPkr: number;
+  feePkr: number;
+  netPayoutPkr: number;
+}
+
+export interface SettlementAdDeductionSnapshot {
+  adId: string;
+  title: string;
+  placement: AdPlacement;
+  durationDays: number;
+  chargePkr: number;
+}
+
+export interface SettlementHistoryRecord {
+  id: string;
+  payoutId: string;
+  restaurantId: string;
+  restaurantName: string;
+  ownerId?: string;
+  ownerEmail?: string;
+  city: string;
+  businessLoginId?: string;
+  reportDate: string; // YYYY-MM-DD
+  dateRangeLabel: string;
+  deliveredOrderCount: number;
+  grossSubtotalPkr: number;
+  commissionPercent: number;
+  commissionPkr: number;
+  adChargesDeductedPkr: number;
+  netPayablePkr: number;
+  payoutMethod: 'BANK' | 'JAZZCASH' | 'EASYPAISA' | 'CASH';
+  paymentRef?: string;
+  status: 'paid';
+  settledAt: string;
+  settledByEmail?: string;
+  orders: SettlementOrderSnapshot[];
+  adDeductions: SettlementAdDeductionSnapshot[];
+  createdAt: string;
+}
+
+export type AdPlacement = 'banner' | 'top_store' | 'product_boost';
+export type AdBillingMethod = 'payout_deduction' | 'direct_transfer';
+export type AdBillingStatus =
+  | 'pending_deduction'
+  | 'deducted_from_payout'
+  | 'pending_verification'
+  | 'paid_direct'
+  | 'waived';
+export type AdCampaignStatus =
+  | 'pending_approval'
+  | 'active'
+  | 'paused'
+  | 'rejected'
+  | 'completed';
+
+export interface AdCampaign {
+  id: string;
+  restaurantId: string;
+  restaurantName: string;
+  ownerId: string;
+  ownerEmail?: string;
+  city: string;
+  placement: AdPlacement;
+  targetMenuItemId?: string;
+  targetMenuItemName?: string;
+  headline: string;
+  tagline?: string;
+  bannerImageUrl?: string;
+  ctaLabel?: string;
+  durationDays: number;
+  dailyRatePkr: number;
+  totalChargePkr: number;
+  billingMethod: AdBillingMethod;
+  billingStatus: AdBillingStatus;
+  paymentAccountUsed?: 'JAZZCASH' | 'EASYPAISA' | 'BANK';
+  paymentRef?: string;
+  deductedInSettlementId?: string;
+  status: AdCampaignStatus;
+  rejectionReason?: string;
+  startsAt?: string;
+  endsAt?: string;
+  approvedByEmail?: string;
+  createdByAdmin?: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface RiderEarningEntry {

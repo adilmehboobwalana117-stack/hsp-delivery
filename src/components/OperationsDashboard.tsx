@@ -17,17 +17,23 @@ import {
   Building2,
   Calendar,
   Camera,
+  Check,
   CheckCircle2,
   Clock,
   Coins,
+  Copy,
   CreditCard,
   Download,
   Edit3,
   ExternalLink,
+  Eye,
   FileText,
+  Image as ImageIcon,
   ImagePlus,
   KeyRound,
+  Landmark,
   MapPin,
+  Megaphone,
   MessageCircle,
   Package,
   Percent,
@@ -54,6 +60,7 @@ import {
 } from 'lucide-react';
 import { DateRangePicker, formatDateRangeLabel } from './DateRangePicker';
 import {
+  AdCampaign,
   AppSettings,
   BusinessApprovalStatus,
   BusinessPayout,
@@ -69,6 +76,9 @@ import {
   RiderStatus,
   RiderVehicleType,
   SalaryPayment,
+  SettlementAdDeductionSnapshot,
+  SettlementHistoryRecord,
+  SettlementOrderSnapshot,
   StaffMember,
   StaffPermissions,
 } from '../types';
@@ -94,6 +104,8 @@ import { formatTimeRange } from '../utils/storeHours';
 import { FoodImage } from './FoodImage';
 import { AdminPoliciesPanel } from './AdminPoliciesPanel';
 import { AdminAppControlPanel } from './AdminAppControlPanel';
+import { AdminAdvertisingControlPanel } from './AdminAdvertisingControlPanel';
+import { BusinessSettlementHistoryPanel } from './BusinessSettlementHistoryPanel';
 import { PlayConsolePublishingPanel } from './PlayConsolePublishingPanel';
 import { PolicyModalTab } from './CancellationPolicyModal';
 import { DeliveryProofModal } from './DeliveryProofModal';
@@ -106,6 +118,7 @@ import {
   resolveBusinessFeePercent,
   sanitizeFeePercent,
 } from '../utils/businessFees';
+import { getPendingPayoutDeductionAdsForStore } from '../utils/advertising';
 
 interface OperationsDashboardProps {
   orders: Order[];
@@ -115,8 +128,11 @@ interface OperationsDashboardProps {
   staffMembers: StaffMember[];
   salaryRecords: SalaryPayment[];
   businessPayouts: BusinessPayout[];
+  settlementHistory?: SettlementHistoryRecord[];
+  adCampaigns?: AdCampaign[];
   appSettings: AppSettings;
   isOwner: boolean;
+  adminEmail?: string;
   activeStaffMember?: StaffMember | null;
   onAddRider: (payload: {
     name: string;
@@ -172,6 +188,14 @@ interface OperationsDashboardProps {
   onDeleteStaffMember: (staffId: string) => Promise<void>;
   onSaveSalaryRecord: (record: SalaryPayment) => Promise<void>;
   onSaveBusinessPayout: (payout: BusinessPayout) => Promise<void>;
+  onRecordDailySettlement?: (
+    payout: BusinessPayout,
+    historyRecord: SettlementHistoryRecord,
+    settledAdIds: string[]
+  ) => Promise<void>;
+  onCreateAdCampaign?: (campaign: AdCampaign) => Promise<void>;
+  onUpdateAdCampaign?: (adId: string, patch: Partial<AdCampaign>) => Promise<void>;
+  onDeleteAdCampaign?: (adId: string) => Promise<void>;
   onUpdateAppSettings: (settings: Partial<AppSettings>) => Promise<void>;
   onRenameBusinessCategory?: (oldName: string, newName: string) => Promise<void>;
   onOpenPolicyPreview?: (tab: PolicyModalTab) => void;
@@ -187,6 +211,7 @@ type DashSection =
   | 'overview'
   | 'zones'
   | 'payments'
+  | 'advertising'
   | 'control'
   | 'approvals'
   | 'rates'
@@ -223,8 +248,11 @@ export function OperationsDashboard({
   staffMembers,
   salaryRecords,
   businessPayouts,
+  settlementHistory = [],
+  adCampaigns = [],
   appSettings,
   isOwner,
+  adminEmail = 'adilmehboobwalana117@gmail.com',
   activeStaffMember,
   onAddRider,
   onUpdateRiderStatus,
@@ -246,6 +274,10 @@ export function OperationsDashboard({
   onDeleteStaffMember,
   onSaveSalaryRecord,
   onSaveBusinessPayout,
+  onRecordDailySettlement,
+  onCreateAdCampaign,
+  onUpdateAdCampaign,
+  onDeleteAdCampaign,
   onUpdateAppSettings,
   onRenameBusinessCategory,
   onOpenPolicyPreview,
@@ -294,10 +326,19 @@ export function OperationsDashboard({
   const [waRejectingId, setWaRejectingId] = useState<string | null>(null);
   const [waRejectReason, setWaRejectReason] = useState<string>('');
   const [waPhotoPreview, setWaPhotoPreview] = useState<string | null>(null);
+  const [paymentProofPreviewOrder, setPaymentProofPreviewOrder] = useState<Order | null>(null);
+  const [copiedAccountKey, setCopiedAccountKey] = useState<string | null>(null);
   const [activeProofOrder, setActiveProofOrder] = useState<Order | null>(null);
   const [activeProofRecord, setActiveProofRecord] = useState<DeliveryProofRecord | null>(null);
   const [loadingProof, setLoadingProof] = useState(false);
   const [proofLoadError, setProofLoadError] = useState<string | null>(null);
+
+  const copyAccountNumber = (key: string, value: string) => {
+    if (!value) return;
+    navigator.clipboard?.writeText(value).catch(() => undefined);
+    setCopiedAccountKey(key);
+    window.setTimeout(() => setCopiedAccountKey((curr) => (curr === key ? null : curr)), 1800);
+  };
 
   const openDeliveryProofModal = async (order: Order) => {
     if (!isOwner) return;
@@ -479,6 +520,7 @@ export function OperationsDashboard({
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [prodDraftName, setProdDraftName] = useState('');
   const [prodDraftPrice, setProdDraftPrice] = useState('');
+  const [prodDraftComparePrice, setProdDraftComparePrice] = useState('');
   const [prodDraftVarieties, setProdDraftVarieties] = useState<
     Array<{ label: string; pricePkr: string }>
   >(() => [0, 1, 2, 3].map(() => ({ label: '', pricePkr: '' })));
@@ -1189,7 +1231,7 @@ export function OperationsDashboard({
     return `All Recorded Dates (${currentMonthLabel})`;
   }, [bizReportMode, reportDate, reportMonth, bizStartDate, bizEndDate, currentMonthLabel]);
 
-  // Business Owners Daily, Monthly & Custom Range Payouts (Paid / Pending) strictly from DELIVERED orders
+  // Business Owners Daily, Monthly & Custom Range Payouts (Paid / Pending) strictly from DELIVERED orders + pending ad deductions
   const businessPayoutRows = useMemo(() => {
     const nowIso = new Date().toISOString();
     return restaurants.map((biz) => {
@@ -1237,8 +1279,12 @@ export function OperationsDashboard({
         : hasSavedCustomOverride
           ? Math.max(0, Math.round(existing?.commissionPkr ?? 0))
           : autoCommissionPkr;
+      const pendingAdCampaigns = getPendingPayoutDeductionAdsForStore(adCampaigns, biz.id);
+      const adChargesDeductedPkr = isSettled
+        ? Math.max(0, Math.round(existing?.adChargesDeductedPkr ?? 0))
+        : pendingAdCampaigns.reduce((sum, ad) => sum + ad.totalChargePkr, 0);
       const isAutoCalculated = !isSettled && !hasSavedCustomOverride;
-      const netPayablePkr = Math.max(0, grossSubtotalPkr - commissionPkr);
+      const netPayablePkr = Math.max(0, grossSubtotalPkr - commissionPkr - adChargesDeductedPkr);
 
       const record: BusinessPayout = {
         id,
@@ -1251,19 +1297,24 @@ export function OperationsDashboard({
         monthKey: activeBizPeriodKey,
         grossSubtotalPkr,
         commissionPkr,
+        adChargesDeductedPkr,
         netPayablePkr,
-        payoutMethod: existing?.payoutMethod || 'BANK',
+        payoutMethod: existing?.payoutMethod || biz.payoutAccountMethod || 'BANK',
         paymentRef: existing?.paymentRef,
         status: existing?.status || 'pending',
         paidAt: existing?.paidAt,
+        lastSettlementDate: existing?.lastSettlementDate,
         updatedAt: existing?.updatedAt || nowIso,
         createdAt: existing?.createdAt || nowIso,
       };
       return {
+        biz,
         record,
         orderCount: deliveredStoreOrders.length,
         inProgressCount,
         deliveredOrders: deliveredStoreOrders,
+        pendingAdCampaigns,
+        adChargesDeductedPkr,
         autoCommissionPkr,
         isAutoCalculated,
         onlineSubtotalPkr: feeSummary.onlineSubtotalPkr,
@@ -1274,6 +1325,7 @@ export function OperationsDashboard({
     restaurants,
     orders,
     businessPayouts,
+    adCampaigns,
     bizReportMode,
     reportDate,
     reportMonth,
@@ -1286,7 +1338,7 @@ export function OperationsDashboard({
 
   const filteredBusinessPayouts = useMemo(() => {
     const q = bizPayoutSearch.trim().toLowerCase();
-    return businessPayoutRows.filter(({ record }) => {
+    return businessPayoutRows.filter(({ record, biz }) => {
       if (bizPayoutStatusFilter !== 'ALL' && record.status !== bizPayoutStatusFilter) return false;
       if (q) {
         const hit =
@@ -1294,6 +1346,7 @@ export function OperationsDashboard({
           record.city.toLowerCase().includes(q) ||
           (record.businessLoginId || '').toLowerCase().includes(q) ||
           (record.paymentRef || '').toLowerCase().includes(q) ||
+          (biz.payoutAccountNumber || '').toLowerCase().includes(q) ||
           record.payoutMethod.toLowerCase().includes(q);
         if (!hit) return false;
       }
@@ -1304,6 +1357,10 @@ export function OperationsDashboard({
   const businessPayoutSummary = useMemo(() => {
     const totalGrossSales = businessPayoutRows.reduce((s, r) => s + r.record.grossSubtotalPkr, 0);
     const totalFeesDeducted = businessPayoutRows.reduce((s, r) => s + r.record.commissionPkr, 0);
+    const totalAdChargesDeducted = businessPayoutRows.reduce(
+      (s, r) => s + r.adChargesDeductedPkr,
+      0
+    );
     const totalPayable = businessPayoutRows.reduce((s, r) => s + r.record.netPayablePkr, 0);
     const totalPaid = businessPayoutRows
       .filter((r) => r.record.status === 'paid')
@@ -1311,11 +1368,12 @@ export function OperationsDashboard({
     const totalDeliveredOrders = businessPayoutRows.reduce((s, r) => s + r.orderCount, 0);
     const paidCount = businessPayoutRows.filter((r) => r.record.status === 'paid').length;
     const pendingWithOrdersCount = businessPayoutRows.filter(
-      (r) => r.record.status !== 'paid' && r.orderCount > 0
+      (r) => r.record.status !== 'paid' && (r.orderCount > 0 || r.adChargesDeductedPkr > 0)
     ).length;
     return {
       totalGrossSales,
       totalFeesDeducted,
+      totalAdChargesDeducted,
       totalPayable,
       totalPaid,
       totalDeliveredOrders,
@@ -1326,9 +1384,65 @@ export function OperationsDashboard({
     };
   }, [businessPayoutRows]);
 
+  const buildSettlementHistoryRecord = (
+    row: (typeof businessPayoutRows)[number],
+    settledPayout: BusinessPayout
+  ): SettlementHistoryRecord => {
+    const nowIso = settledPayout.paidAt || new Date().toISOString();
+    const orderSnapshots: SettlementOrderSnapshot[] = row.deliveredOrders.slice(0, 100).map((ord) => {
+      const feeInfo = calculateOrderFeeBreakdown(ord, activePlatformFeePercent);
+      return {
+        orderId: ord.id,
+        orderCode: ord.orderCode,
+        createdAt: ord.createdAt || nowIso,
+        customerName: ord.customerName,
+        itemSubtotalPkr: feeInfo.itemSubtotalPkr,
+        feePkr: feeInfo.feeDeductedPkr,
+        netPayoutPkr: feeInfo.netBusinessPayoutPkr,
+      };
+    });
+    const adSnapshots: SettlementAdDeductionSnapshot[] = row.pendingAdCampaigns
+      .slice(0, 30)
+      .map((ad) => ({
+        adId: ad.id,
+        title: ad.headline,
+        placement: ad.placement,
+        durationDays: ad.durationDays,
+        chargePkr: ad.totalChargePkr,
+      }));
+    const reportDateIso =
+      bizReportMode === 'daily' ? reportDate : new Date().toISOString().slice(0, 10);
+    return {
+      id: `hist-${settledPayout.id}-${Date.now().toString(36)}`,
+      payoutId: settledPayout.id,
+      restaurantId: settledPayout.restaurantId,
+      restaurantName: settledPayout.restaurantName,
+      ownerId: settledPayout.ownerId,
+      ownerEmail: settledPayout.ownerEmail,
+      city: settledPayout.city,
+      businessLoginId: settledPayout.businessLoginId,
+      reportDate: reportDateIso,
+      dateRangeLabel: activeBizPeriodLabel,
+      deliveredOrderCount: row.orderCount,
+      grossSubtotalPkr: settledPayout.grossSubtotalPkr,
+      commissionPercent: activePlatformFeePercent,
+      commissionPkr: settledPayout.commissionPkr,
+      adChargesDeductedPkr: row.adChargesDeductedPkr,
+      netPayablePkr: settledPayout.netPayablePkr,
+      payoutMethod: settledPayout.payoutMethod,
+      paymentRef: settledPayout.paymentRef,
+      status: 'paid',
+      settledAt: nowIso,
+      settledByEmail: adminEmail,
+      orders: orderSnapshots,
+      adDeductions: adSnapshots,
+      createdAt: nowIso,
+    };
+  };
+
   const handleSettleAllPendingBusinesses = async () => {
     const pendingTargets = businessPayoutRows.filter(
-      (r) => r.record.status !== 'paid' && r.orderCount > 0
+      (r) => r.record.status !== 'paid' && (r.orderCount > 0 || r.adChargesDeductedPkr > 0)
     );
     if (pendingTargets.length === 0) return;
 
@@ -1337,26 +1451,43 @@ export function OperationsDashboard({
     const nowIso = new Date().toISOString();
     try {
       let totalDeductedBatch = 0;
-      for (const { record } of pendingTargets) {
+      let totalAdsBatch = 0;
+      for (const row of pendingTargets) {
+        const { record, adChargesDeductedPkr, pendingAdCampaigns } = row;
         const draft = payoutEdits[record.id] || {};
         const commission = draft.commissionPkr ?? record.commissionPkr;
-        const net = Math.max(0, record.grossSubtotalPkr - commission);
+        const net = Math.max(0, record.grossSubtotalPkr - commission - adChargesDeductedPkr);
         totalDeductedBatch += commission;
-        await onSaveBusinessPayout({
+        totalAdsBatch += adChargesDeductedPkr;
+        const settledPayout: BusinessPayout = {
           ...record,
           commissionPkr: commission,
+          adChargesDeductedPkr,
           netPayablePkr: net,
           payoutMethod: draft.payoutMethod ?? record.payoutMethod,
           paymentRef: (draft.paymentRef ?? record.paymentRef ?? '').trim() || undefined,
           status: 'paid',
           paidAt: nowIso,
+          lastSettlementDate: bizReportMode === 'daily' ? reportDate : nowIso.slice(0, 10),
           updatedAt: nowIso,
-        });
+        };
+        if (onRecordDailySettlement) {
+          const histRec = buildSettlementHistoryRecord(row, settledPayout);
+          await onRecordDailySettlement(
+            settledPayout,
+            histRec,
+            pendingAdCampaigns.map((a) => a.id)
+          );
+        } else {
+          await onSaveBusinessPayout(settledPayout);
+        }
       }
       setBulkSettleFeedback(
         `Settled ${pendingTargets.length} ${
           pendingTargets.length === 1 ? 'business' : 'businesses'
-        } for ${activeBizPeriodLabel} — Total platform fee deducted: ${formatPkr(totalDeductedBatch)}.`
+        } for ${activeBizPeriodLabel} — Platform fee: ${formatPkr(totalDeductedBatch)}${
+          totalAdsBatch > 0 ? ` · Ad charges: ${formatPkr(totalAdsBatch)}` : ''
+        }. Daily settlement history archived.`
       );
       window.setTimeout(() => setBulkSettleFeedback(''), 5500);
     } finally {
@@ -1773,6 +1904,11 @@ export function OperationsDashboard({
     [orders]
   );
 
+  const pendingAdApprovalsCount = useMemo(
+    () => adCampaigns.filter((c) => c.status === 'pending_approval').length,
+    [adCampaigns]
+  );
+
   const subTabs: Array<{ id: DashSection; label: string; badge?: number; visible: boolean }> = [
     { id: 'overview', label: 'Orders & Analytics', visible: perms.canViewAnalytics || perms.canManageOrders },
     {
@@ -1786,6 +1922,12 @@ export function OperationsDashboard({
       label: 'Business Fees, Payouts & EOD Report',
       badge: businessPayoutSummary.pendingWithOrdersCount > 0 ? businessPayoutSummary.pendingWithOrdersCount : undefined,
       visible: isOwner || perms.canViewAnalytics || perms.canManageOrders,
+    },
+    {
+      id: 'advertising',
+      label: 'Advertising Control',
+      badge: pendingAdApprovalsCount > 0 ? pendingAdApprovalsCount : undefined,
+      visible: isOwner,
     },
     { id: 'control', label: 'App Control & Legal', visible: isOwner },
     {
@@ -2237,6 +2379,25 @@ export function OperationsDashboard({
         </section>
       )}
 
+      {/* SECTION: DEDICATED IN-APP ADVERTISING CONTROL SYSTEM */}
+      {activeSection === 'advertising' &&
+        isOwner &&
+        onCreateAdCampaign &&
+        onUpdateAdCampaign &&
+        onDeleteAdCampaign && (
+          <AdminAdvertisingControlPanel
+            appSettings={appSettings}
+            campaigns={adCampaigns}
+            restaurants={restaurants}
+            menuItems={menuItems}
+            adminEmail={adminEmail}
+            onUpdateAppSettings={onUpdateAppSettings}
+            onCreateAdCampaign={onCreateAdCampaign}
+            onUpdateAdCampaign={onUpdateAdCampaign}
+            onDeleteAdCampaign={onDeleteAdCampaign}
+          />
+        )}
+
       {/* SECTION: FULL APP OWNER CONTROL & GOOGLE PLAY LEGAL COMPLIANCE */}
       {activeSection === 'control' && isOwner && (
         <AdminAppControlPanel
@@ -2484,6 +2645,23 @@ export function OperationsDashboard({
                             {biz.cuisine} · {biz.address}
                             {biz.ownerPhone ? ` · Owner: ${biz.ownerPhone}` : ''}
                           </p>
+                          {biz.payoutAccountNumber ? (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] font-semibold text-emerald-300">
+                              <Building2 className="w-3 h-3 shrink-0" />
+                              <span>
+                                Payout ({biz.payoutAccountMethod || 'BANK'}
+                                {biz.payoutBankName ? ` · ${biz.payoutBankName}` : ''}):{' '}
+                                {biz.payoutAccountTitle || 'Account'} ·{' '}
+                                <span className="font-mono-tabular font-extrabold">
+                                  {biz.payoutAccountNumber}
+                                </span>
+                              </span>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] font-semibold text-amber-300 mt-0.5">
+                              No payout bank / wallet account attached yet
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -2600,6 +2778,42 @@ export function OperationsDashboard({
                             )}
                           </div>
                         )}
+                        {biz.payoutAccountNumber ? (
+                          <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] font-semibold text-emerald-300">
+                            <Building2 className="w-3 h-3 shrink-0" />
+                            <span>
+                              Payout: {biz.payoutAccountMethod || 'BANK'}
+                              {biz.payoutBankName ? ` (${biz.payoutBankName})` : ''} ·{' '}
+                              {biz.payoutAccountTitle || 'Account'} ·{' '}
+                              <span className="font-mono-tabular font-extrabold">
+                                {biz.payoutAccountNumber}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                copyAccountNumber(`biz-${biz.id}`, biz.payoutAccountNumber || '')
+                              }
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-900 border border-emerald-500/35 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950 no-print"
+                            >
+                              {copiedAccountKey === `biz-${biz.id}` ? (
+                                <>
+                                  <Check className="w-2.5 h-2.5" />
+                                  Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-2.5 h-2.5" />
+                                  Copy
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] font-semibold text-zinc-500 mt-0.5">
+                            Payout Account: Not attached yet (click edit to add)
+                          </p>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 no-print">
                         <input
@@ -2640,6 +2854,10 @@ export function OperationsDashboard({
                                     ownerPhone: biz.ownerPhone || '',
                                     businessLoginId: biz.businessLoginId || draftId,
                                     approvalStatus: biz.approvalStatus || 'approved',
+                                    payoutAccountMethod: biz.payoutAccountMethod || 'BANK',
+                                    payoutBankName: biz.payoutBankName || '',
+                                    payoutAccountTitle: biz.payoutAccountTitle || '',
+                                    payoutAccountNumber: biz.payoutAccountNumber || '',
                                     deliveryTimeMin: biz.deliveryTimeMin,
                                     minOrderPkr: biz.minOrderPkr,
                                     isOpen: biz.isOpen,
@@ -2848,6 +3066,69 @@ export function OperationsDashboard({
                                 setBizDraft((p) => ({ ...p, deliveryCloseTime: e.target.value }))
                               }
                               className="w-full px-3 py-2 text-xs font-mono-tabular font-bold bg-zinc-950 text-yellow-300 rounded-lg border border-amber-500/40"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Business Owner Receiving Bank / Wallet Account */}
+                        <div className="p-3 rounded-xl bg-zinc-950/90 border border-emerald-500/35 space-y-2">
+                          <p className="text-[11px] font-extrabold text-emerald-300 flex items-center gap-1.5">
+                            <Building2 className="w-3.5 h-3.5" />
+                            Business Owner Payout Bank / Wallet Account
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                            <select
+                              value={bizDraft.payoutAccountMethod || 'BANK'}
+                              onChange={(e) =>
+                                setBizDraft((p) => ({
+                                  ...p,
+                                  payoutAccountMethod: e.target.value as
+                                    | 'BANK'
+                                    | 'JAZZCASH'
+                                    | 'EASYPAISA',
+                                }))
+                              }
+                              className="px-3 py-2 text-xs font-bold bg-zinc-900 text-yellow-300 rounded-lg border border-zinc-700"
+                            >
+                              <option value="BANK">Bank Account / IBAN</option>
+                              <option value="JAZZCASH">JazzCash</option>
+                              <option value="EASYPAISA">EasyPaisa</option>
+                            </select>
+                            {(bizDraft.payoutAccountMethod || 'BANK') === 'BANK' && (
+                              <input
+                                type="text"
+                                maxLength={100}
+                                value={bizDraft.payoutBankName || ''}
+                                onChange={(e) =>
+                                  setBizDraft((p) => ({ ...p, payoutBankName: e.target.value }))
+                                }
+                                placeholder="Bank Name (e.g., Meezan Bank)"
+                                className="px-3 py-2 text-xs font-semibold bg-zinc-900 text-white rounded-lg border border-zinc-700"
+                              />
+                            )}
+                            <input
+                              type="text"
+                              maxLength={120}
+                              value={bizDraft.payoutAccountTitle || ''}
+                              onChange={(e) =>
+                                setBizDraft((p) => ({ ...p, payoutAccountTitle: e.target.value }))
+                              }
+                              placeholder="Account Holder Title"
+                              className="px-3 py-2 text-xs font-semibold bg-zinc-900 text-white rounded-lg border border-zinc-700"
+                            />
+                            <input
+                              type="text"
+                              maxLength={80}
+                              value={bizDraft.payoutAccountNumber || ''}
+                              onChange={(e) =>
+                                setBizDraft((p) => ({ ...p, payoutAccountNumber: e.target.value }))
+                              }
+                              placeholder="Account # / IBAN / Mobile"
+                              className={`px-3 py-2 text-xs font-mono-tabular font-bold bg-zinc-900 text-emerald-300 rounded-lg border border-zinc-700 ${
+                                (bizDraft.payoutAccountMethod || 'BANK') !== 'BANK'
+                                  ? 'lg:col-span-2'
+                                  : ''
+                              }`}
                             />
                           </div>
                         </div>
@@ -4864,9 +5145,21 @@ export function OperationsDashboard({
                             </div>
                           )}
                         </div>
-                        <span className="font-mono-tabular text-sm font-extrabold text-yellow-400 shrink-0">
-                          {formatPkr(item.pricePkr)}
-                        </span>
+                        <div className="flex flex-col items-end shrink-0">
+                          {item.compareAtPricePkr && item.compareAtPricePkr > item.pricePkr && (
+                            <div className="flex items-center gap-1">
+                              <span className="font-mono-tabular text-[11px] line-through text-zinc-500">
+                                {formatPkr(item.compareAtPricePkr)}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-[9px] font-extrabold text-rose-300">
+                                -{Math.round(((item.compareAtPricePkr - item.pricePkr) / item.compareAtPricePkr) * 100)}%
+                              </span>
+                            </div>
+                          )}
+                          <span className="font-mono-tabular text-sm font-extrabold text-yellow-400">
+                            {formatPkr(item.pricePkr)}
+                          </span>
+                        </div>
                         <button
                           type="button"
                           onClick={() => {
@@ -4876,6 +5169,9 @@ export function OperationsDashboard({
                               setEditingProductId(item.id);
                               setProdDraftName(item.name);
                               setProdDraftPrice(String(item.pricePkr));
+                              setProdDraftComparePrice(
+                                item.compareAtPricePkr ? String(item.compareAtPricePkr) : ''
+                              );
                               setProdDraftVarieties(
                                 [0, 1, 2, 3].map((idx) => ({
                                   label: item.varieties?.[idx]?.label || '',
@@ -4891,7 +5187,7 @@ export function OperationsDashboard({
                             }
                           }}
                           className="p-2 rounded-lg bg-zinc-900 border border-zinc-700 text-amber-300 hover:border-yellow-400 no-print"
-                          title="Edit product price, varieties & image"
+                          title="Edit product price, compare-at price, varieties & image"
                         >
                           {isEditingProd ? <X className="w-4 h-4" /> : <Edit3 className="w-4 h-4" />}
                         </button>
@@ -4908,14 +5204,18 @@ export function OperationsDashboard({
                                 pricePkr: Math.round(Number(v.pricePkr) || 0),
                               }))
                               .filter((v) => v.label.length >= 1 && v.pricePkr > 0);
+                            const basePrice = Math.max(
+                              10,
+                              Math.round(
+                                Number(prodDraftPrice) || parsedVarieties[0]?.pricePkr || 100
+                              )
+                            );
+                            const parsedCompareAt = Math.round(Number(prodDraftComparePrice) || 0);
                             await onUpdateMenuItem(item.id, {
                               name: prodDraftName.trim(),
-                              pricePkr: Math.max(
-                                10,
-                                Math.round(
-                                  Number(prodDraftPrice) || parsedVarieties[0]?.pricePkr || 100
-                                )
-                              ),
+                              pricePkr: basePrice,
+                              compareAtPricePkr:
+                                parsedCompareAt > basePrice ? parsedCompareAt : undefined,
                               varieties: parsedVarieties,
                               category: prodDraftCategory.trim() || item.category,
                               description: prodDraftDesc.trim(),
@@ -4926,7 +5226,7 @@ export function OperationsDashboard({
                           }}
                           className="p-4 rounded-xl bg-zinc-900/90 border border-amber-500/35 space-y-3 no-print"
                         >
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                             <input
                               type="text"
                               required
@@ -4942,8 +5242,18 @@ export function OperationsDashboard({
                               max={100000}
                               value={prodDraftPrice}
                               onChange={(e) => setProdDraftPrice(e.target.value)}
-                              placeholder="Base Price PKR"
+                              placeholder="Offer / Base Price PKR"
                               className="px-3 py-2 text-xs font-mono-tabular font-extrabold bg-zinc-950 text-yellow-300 rounded-lg border border-amber-500/40"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              max={500000}
+                              value={prodDraftComparePrice}
+                              onChange={(e) => setProdDraftComparePrice(e.target.value)}
+                              placeholder="Compare-at PKR (optional)"
+                              title="Original price before discount (must be higher than base price)"
+                              className="px-3 py-2 text-xs font-mono-tabular font-bold bg-zinc-950 text-rose-300 placeholder:text-zinc-500 rounded-lg border border-rose-500/35"
                             />
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -5750,6 +6060,17 @@ export function OperationsDashboard({
                           </td>
                           <td className="py-3.5 px-4 text-right whitespace-nowrap no-print">
                             <div className="inline-flex items-center justify-end gap-2">
+                              {ord.paymentProofImage && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPaymentProofPreviewOrder(ord)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/45 text-xs font-extrabold text-yellow-300 hover:bg-amber-500/25 transition-colors"
+                                  title="View customer payment proof screenshot"
+                                >
+                                  <ImageIcon className="w-3.5 h-3.5" />
+                                  Pay Proof
+                                </button>
+                              )}
                               {isOwner && ord.hasDeliveryProof && (
                                 <button
                                   type="button"
@@ -6072,6 +6393,16 @@ export function OperationsDashboard({
                                   <div className="text-[11px] font-mono-tabular text-zinc-400">
                                     Ref: {ord.paymentRef || 'Verified Online'}
                                   </div>
+                                  {ord.paymentProofImage && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPaymentProofPreviewOrder(ord)}
+                                      className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-[10px] font-extrabold text-yellow-300 hover:bg-amber-500/25 transition-colors no-print"
+                                    >
+                                      <ImageIcon className="w-3 h-3" />
+                                      View Payment Proof
+                                    </button>
+                                  )}
                                 </div>
                               )}
                             </td>
@@ -6347,26 +6678,32 @@ export function OperationsDashboard({
                           'Business Name',
                           'City',
                           'Login ID',
+                          'Owner Payout Account',
                           'Period',
                           'Delivered Orders Count',
                           'Gross Item Subtotal (PKR)',
                           'Active Fee Rate (%)',
                           'Platform Fee Deducted (PKR)',
+                          'Ad Charges Deducted (PKR)',
                           'Net Payable to Owner (PKR)',
                           'Payout Method',
                           'Payment Ref',
                           'Status',
                         ],
                         [
-                          ...filteredBusinessPayouts.map(({ record, orderCount }) => [
+                          ...filteredBusinessPayouts.map(({ biz, record, orderCount, adChargesDeductedPkr }) => [
                             record.restaurantName,
                             record.city,
                             record.businessLoginId || '',
+                            biz.payoutAccountNumber
+                              ? `${biz.payoutAccountMethod || 'BANK'}${biz.payoutBankName ? ` (${biz.payoutBankName})` : ''} · ${biz.payoutAccountTitle || ''} · ${biz.payoutAccountNumber}`
+                              : 'Not Provided',
                             record.monthKey,
                             orderCount,
                             record.grossSubtotalPkr,
                             activePlatformFeePercent,
                             record.commissionPkr,
+                            adChargesDeductedPkr,
                             record.netPayablePkr,
                             record.payoutMethod,
                             record.paymentRef || '',
@@ -6376,11 +6713,13 @@ export function OperationsDashboard({
                             'END-OF-DAY TOTAL',
                             '',
                             '',
+                            '',
                             activeBizPeriodKey,
                             businessPayoutSummary.totalDeliveredOrders,
                             businessPayoutSummary.totalGrossSales,
                             activePlatformFeePercent,
                             businessPayoutSummary.totalFeesDeducted,
+                            businessPayoutSummary.totalAdChargesDeducted,
                             businessPayoutSummary.totalPayable,
                             '',
                             '',
@@ -6404,7 +6743,7 @@ export function OperationsDashboard({
                     type="text"
                     value={bizPayoutSearch}
                     onChange={(e) => setBizPayoutSearch(e.target.value)}
-                    placeholder="Search business name, city, Login ID, payout ref..."
+                    placeholder="Search business name, city, Login ID, payout ref, account #..."
                     className="w-full pl-9 pr-3 py-2 text-xs font-semibold bg-zinc-950 text-white placeholder:text-zinc-500 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
                   />
                 </div>
@@ -6425,9 +6764,10 @@ export function OperationsDashboard({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-zinc-900/70 border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400">
-                      <th className="py-3 px-4 font-extrabold">Business &amp; Login ID</th>
+                      <th className="py-3 px-4 font-extrabold">Business &amp; Payout Account</th>
                       <th className="py-3 px-4 font-extrabold text-right">Delivered Sales (Subtotal)</th>
                       <th className="py-3 px-4 font-extrabold">Platform Fee Deducted ({activePlatformFeePercent}%)</th>
+                      <th className="py-3 px-4 font-extrabold text-right">Ad Charges</th>
                       <th className="py-3 px-4 font-extrabold text-right">Net Payable to Owner</th>
                       <th className="py-3 px-4 font-extrabold">Payout Method &amp; Ref</th>
                       <th className="py-3 px-4 font-extrabold">Status</th>
@@ -6435,198 +6775,273 @@ export function OperationsDashboard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/80">
-                    {filteredBusinessPayouts.map(
-                      ({
+                    {filteredBusinessPayouts.map((row) => {
+                      const {
+                        biz,
                         record,
                         orderCount,
                         inProgressCount,
+                        pendingAdCampaigns,
+                        adChargesDeductedPkr,
                         autoCommissionPkr,
                         isAutoCalculated,
                         onlineSubtotalPkr,
                         codSubtotalPkr,
-                      }) => {
-                        const draft = payoutEdits[record.id] || {};
-                        const commission = draft.commissionPkr ?? record.commissionPkr;
-                        const payoutMethod = draft.payoutMethod ?? record.payoutMethod;
-                        const paymentRef = draft.paymentRef ?? (record.paymentRef || '');
-                        const net = Math.max(0, record.grossSubtotalPkr - commission);
-                        const isPaid = record.status === 'paid';
-                        const isOverridden =
-                          draft.commissionPkr !== undefined
-                            ? draft.commissionPkr !== autoCommissionPkr
-                            : !isAutoCalculated && !isPaid;
+                      } = row;
+                      const draft = payoutEdits[record.id] || {};
+                      const commission = draft.commissionPkr ?? record.commissionPkr;
+                      const payoutMethod = draft.payoutMethod ?? record.payoutMethod;
+                      const paymentRef = draft.paymentRef ?? (record.paymentRef || '');
+                      const net = Math.max(
+                        0,
+                        record.grossSubtotalPkr - commission - adChargesDeductedPkr
+                      );
+                      const isPaid = record.status === 'paid';
+                      const isOverridden =
+                        draft.commissionPkr !== undefined
+                          ? draft.commissionPkr !== autoCommissionPkr
+                          : !isAutoCalculated && !isPaid;
 
-                        const buildPayout = (nextStatus: 'paid' | 'pending'): BusinessPayout => ({
+                      const buildPayout = (nextStatus: 'paid' | 'pending'): BusinessPayout => {
+                        const nowIso = new Date().toISOString();
+                        return {
                           ...record,
                           commissionPkr: commission,
+                          adChargesDeductedPkr,
                           netPayablePkr: net,
                           payoutMethod,
                           paymentRef: paymentRef.trim() || undefined,
                           status: nextStatus,
-                          updatedAt: new Date().toISOString(),
-                          ...(nextStatus === 'paid' ? { paidAt: new Date().toISOString() } : {}),
-                        });
+                          updatedAt: nowIso,
+                          ...(nextStatus === 'paid'
+                            ? {
+                                paidAt: nowIso,
+                                lastSettlementDate:
+                                  bizReportMode === 'daily' ? reportDate : nowIso.slice(0, 10),
+                              }
+                            : {}),
+                        };
+                      };
 
-                        return (
-                          <tr key={record.id} className="hover:bg-zinc-900/40">
-                            <td className="py-3.5 px-4">
-                              <p className="font-extrabold text-white">{record.restaurantName}</p>
-                              <p className="text-[11px] text-zinc-400">
-                                {record.city}
-                                {record.businessLoginId ? ` · ID ${record.businessLoginId}` : ''}
+                      const acctCopyKey = `eod-acct-${record.id}`;
+
+                      return (
+                        <tr key={record.id} className="hover:bg-zinc-900/40">
+                          <td className="py-3.5 px-4">
+                            <p className="font-extrabold text-white">{record.restaurantName}</p>
+                            <p className="text-[11px] text-zinc-400">
+                              {record.city}
+                              {record.businessLoginId ? ` · ID ${record.businessLoginId}` : ''}
+                            </p>
+                            {biz.payoutAccountNumber ? (
+                              <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30">
+                                <Landmark className="w-3 h-3 text-emerald-300 shrink-0" />
+                                <span className="text-[10px] font-extrabold text-emerald-200">
+                                  {biz.payoutAccountMethod || 'BANK'}
+                                  {biz.payoutBankName ? ` (${biz.payoutBankName})` : ''}
+                                </span>
+                                {biz.payoutAccountTitle && (
+                                  <span className="text-[10px] text-zinc-300">
+                                    · {biz.payoutAccountTitle}
+                                  </span>
+                                )}
+                                <span className="text-[10px] font-mono-tabular font-extrabold text-yellow-300">
+                                  {biz.payoutAccountNumber}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => copyAccountNumber(acctCopyKey, biz.payoutAccountNumber!)}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[9px] font-bold text-zinc-200 hover:border-amber-400 hover:text-yellow-300 no-print"
+                                  title="Copy owner payout account number"
+                                >
+                                  <Copy className="w-2.5 h-2.5" />
+                                  {copiedAccountKey === acctCopyKey ? 'Copied!' : 'Copy'}
+                                </button>
+                              </div>
+                            ) : (
+                              <p className="mt-1 text-[10px] font-bold text-amber-400/90">
+                                No payout bank/wallet account on file
                               </p>
-                            </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono-tabular">
-                              <p className="font-extrabold text-white">
-                                {formatPkr(record.grossSubtotalPkr)}
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono-tabular">
+                            <p className="font-extrabold text-white">
+                              {formatPkr(record.grossSubtotalPkr)}
+                            </p>
+                            <p className="text-[10px] text-emerald-300">
+                              {orderCount} delivered · Onl {formatPkr(onlineSubtotalPkr)} / COD{' '}
+                              {formatPkr(codSubtotalPkr)}
+                            </p>
+                            {inProgressCount > 0 && (
+                              <p className="text-[10px] text-zinc-500">
+                                ({inProgressCount} in progress — excluded until delivered)
                               </p>
-                              <p className="text-[10px] text-emerald-300">
-                                {orderCount} delivered · Onl {formatPkr(onlineSubtotalPkr)} / COD{' '}
-                                {formatPkr(codSubtotalPkr)}
-                              </p>
-                              {inProgressCount > 0 && (
-                                <p className="text-[10px] text-zinc-500">
-                                  ({inProgressCount} in progress — excluded until delivered)
-                                </p>
-                              )}
-                            </td>
-                            <td className="py-3.5 px-4">
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  type="number"
-                                  min={0}
-                                  value={commission}
-                                  onChange={(e) =>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={0}
+                                value={commission}
+                                onChange={(e) =>
+                                  setPayoutEdits((prev) => ({
+                                    ...prev,
+                                    [record.id]: {
+                                      ...prev[record.id],
+                                      commissionPkr: Math.max(0, Number(e.target.value) || 0),
+                                    },
+                                  }))
+                                }
+                                className="w-24 px-2 py-1.5 text-xs font-mono-tabular font-bold rounded-lg bg-zinc-950 border border-rose-500/40 text-rose-300"
+                              />
+                              {!isPaid && isOverridden && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
                                     setPayoutEdits((prev) => ({
                                       ...prev,
                                       [record.id]: {
                                         ...prev[record.id],
-                                        commissionPkr: Math.max(0, Number(e.target.value) || 0),
+                                        commissionPkr: autoCommissionPkr,
                                       },
                                     }))
                                   }
-                                  className="w-24 px-2 py-1.5 text-xs font-mono-tabular font-bold rounded-lg bg-zinc-950 border border-rose-500/40 text-rose-300"
-                                />
-                                {!isPaid && isOverridden && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPayoutEdits((prev) => ({
-                                        ...prev,
-                                        [record.id]: {
-                                          ...prev[record.id],
-                                          commissionPkr: autoCommissionPkr,
-                                        },
-                                      }))
-                                    }
-                                    title={`Reset to auto ${activePlatformFeePercent}% (${formatPkr(autoCommissionPkr)})`}
-                                    className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-amber-300 hover:border-amber-400"
-                                  >
-                                    <RotateCcw className="w-3 h-3" />
-                                  </button>
+                                  title={`Reset to auto ${activePlatformFeePercent}% (${formatPkr(autoCommissionPkr)})`}
+                                  className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-amber-300 hover:border-amber-400"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                            <p className="text-[10px] font-mono-tabular text-zinc-500 mt-1">
+                              {isPaid
+                                ? 'Locked at settlement'
+                                : isOverridden
+                                  ? `Custom · Auto ${activePlatformFeePercent}% = ${formatPkr(autoCommissionPkr)}`
+                                  : `Auto ${activePlatformFeePercent}% of delivered subtotal`}
+                            </p>
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono-tabular">
+                            {adChargesDeductedPkr > 0 ? (
+                              <div>
+                                <p className="font-extrabold text-amber-300">
+                                  -{formatPkr(adChargesDeductedPkr)}
+                                </p>
+                                {pendingAdCampaigns.length > 0 && (
+                                  <p className="text-[10px] text-amber-400/80">
+                                    {pendingAdCampaigns.length}{' '}
+                                    {pendingAdCampaigns.length === 1 ? 'ad' : 'ads'} pending deduction
+                                  </p>
                                 )}
                               </div>
-                              <p className="text-[10px] font-mono-tabular text-zinc-500 mt-1">
-                                {isPaid
-                                  ? 'Locked at settlement'
-                                  : isOverridden
-                                    ? `Custom · Auto ${activePlatformFeePercent}% = ${formatPkr(autoCommissionPkr)}`
-                                    : `Auto ${activePlatformFeePercent}% of delivered subtotal`}
-                              </p>
-                            </td>
-                            <td className="py-3.5 px-4 text-right font-mono-tabular font-extrabold text-yellow-400 whitespace-nowrap">
-                              {formatPkr(net)}
-                            </td>
-                            <td className="py-3.5 px-4">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <select
-                                  value={payoutMethod}
-                                  onChange={(e) =>
-                                    setPayoutEdits((prev) => ({
-                                      ...prev,
-                                      [record.id]: {
-                                        ...prev[record.id],
-                                        payoutMethod: e.target.value as BusinessPayout['payoutMethod'],
-                                      },
-                                    }))
+                            ) : (
+                              <span className="text-zinc-500">Rs. 0</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-mono-tabular font-extrabold text-yellow-400 whitespace-nowrap">
+                            {formatPkr(net)}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <select
+                                value={payoutMethod}
+                                onChange={(e) =>
+                                  setPayoutEdits((prev) => ({
+                                    ...prev,
+                                    [record.id]: {
+                                      ...prev[record.id],
+                                      payoutMethod: e.target.value as BusinessPayout['payoutMethod'],
+                                    },
+                                  }))
+                                }
+                                className="px-2 py-1.5 text-xs font-bold rounded-lg bg-zinc-950 border border-zinc-700 text-white"
+                              >
+                                <option value="BANK">Bank Transfer</option>
+                                <option value="JAZZCASH">JazzCash</option>
+                                <option value="EASYPAISA">EasyPaisa</option>
+                                <option value="CASH">Office Cash</option>
+                              </select>
+                              <input
+                                type="text"
+                                value={paymentRef}
+                                onChange={(e) =>
+                                  setPayoutEdits((prev) => ({
+                                    ...prev,
+                                    [record.id]: {
+                                      ...prev[record.id],
+                                      paymentRef: e.target.value,
+                                    },
+                                  }))
+                                }
+                                placeholder="Ref / Slip #"
+                                className="w-28 px-2 py-1.5 text-xs font-mono-tabular rounded-lg bg-zinc-950 border border-zinc-700 text-zinc-200"
+                              />
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <span
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase border ${
+                                isPaid
+                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                  : 'bg-amber-500/15 text-yellow-300 border-amber-500/35'
+                              }`}
+                            >
+                              {isPaid ? 'Settled' : 'Pending'}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap no-print">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setIndividualReportPreview({
+                                    type: 'business',
+                                    targetId: record.restaurantId,
+                                  })
+                                }
+                                className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 hover:border-amber-400 hover:text-yellow-300 text-xs font-bold inline-flex items-center gap-1"
+                                title="Check & Print individual business owner report"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                Report
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onSaveBusinessPayout(buildPayout(record.status))}
+                                className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!isPaid && onRecordDailySettlement) {
+                                    const settledPayout = buildPayout('paid');
+                                    await onRecordDailySettlement(
+                                      settledPayout,
+                                      buildSettlementHistoryRecord(row, settledPayout),
+                                      pendingAdCampaigns.map((a) => a.id)
+                                    );
+                                  } else {
+                                    await onSaveBusinessPayout(
+                                      buildPayout(isPaid ? 'pending' : 'paid')
+                                    );
                                   }
-                                  className="px-2 py-1.5 text-xs font-bold rounded-lg bg-zinc-950 border border-zinc-700 text-white"
-                                >
-                                  <option value="BANK">Bank Transfer</option>
-                                  <option value="JAZZCASH">JazzCash</option>
-                                  <option value="EASYPAISA">EasyPaisa</option>
-                                  <option value="CASH">Office Cash</option>
-                                </select>
-                                <input
-                                  type="text"
-                                  value={paymentRef}
-                                  onChange={(e) =>
-                                    setPayoutEdits((prev) => ({
-                                      ...prev,
-                                      [record.id]: {
-                                        ...prev[record.id],
-                                        paymentRef: e.target.value,
-                                      },
-                                    }))
-                                  }
-                                  placeholder="Ref / Slip #"
-                                  className="w-28 px-2 py-1.5 text-xs font-mono-tabular rounded-lg bg-zinc-950 border border-zinc-700 text-zinc-200"
-                                />
-                              </div>
-                            </td>
-                            <td className="py-3.5 px-4 whitespace-nowrap">
-                              <span
-                                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase border ${
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
                                   isPaid
-                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                                    : 'bg-amber-500/15 text-yellow-300 border-amber-500/35'
+                                    ? 'bg-zinc-900 border border-amber-500/40 text-amber-300 hover:bg-amber-500/15'
+                                    : 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 hover:brightness-105'
                                 }`}
                               >
-                                {isPaid ? 'Settled' : 'Pending'}
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap no-print">
-                              <div className="inline-flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setIndividualReportPreview({
-                                      type: 'business',
-                                      targetId: record.restaurantId,
-                                    })
-                                  }
-                                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 hover:border-amber-400 hover:text-yellow-300 text-xs font-bold inline-flex items-center gap-1"
-                                  title="Check & Print individual business owner report"
-                                >
-                                  <Printer className="w-3.5 h-3.5" />
-                                  Report
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onSaveBusinessPayout(buildPayout(record.status))}
-                                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400"
-                                >
-                                  Save
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onSaveBusinessPayout(buildPayout(isPaid ? 'pending' : 'paid'))
-                                  }
-                                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
-                                    isPaid
-                                      ? 'bg-zinc-900 border border-amber-500/40 text-amber-300 hover:bg-amber-500/15'
-                                      : 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 hover:brightness-105'
-                                  }`}
-                                >
-                                  {isPaid ? 'Mark Pending' : 'Mark Settled'}
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      }
-                    )}
+                                {isPaid ? 'Mark Pending' : 'Mark Settled'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                   <tfoot>
                     <tr className="bg-zinc-950 border-t-2 border-amber-500/35 text-xs font-extrabold">
@@ -6641,6 +7056,11 @@ export function OperationsDashboard({
                       <td className="py-3 px-4 font-mono-tabular text-rose-300 whitespace-nowrap">
                         -{formatPkr(
                           filteredBusinessPayouts.reduce((s, r) => s + r.record.commissionPkr, 0)
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono-tabular text-amber-300 whitespace-nowrap">
+                        -{formatPkr(
+                          filteredBusinessPayouts.reduce((s, r) => s + r.adChargesDeductedPkr, 0)
                         )}
                       </td>
                       <td className="py-3 px-4 text-right font-mono-tabular text-yellow-400 whitespace-nowrap">
@@ -6891,6 +7311,14 @@ export function OperationsDashboard({
               </div>
             )}
           </section>
+
+          {/* 4. Archived Daily Settlement History (Firestore settlement_history subcollection) */}
+          <section className="no-print">
+            <BusinessSettlementHistoryPanel
+              records={settlementHistory}
+              isAdminView
+            />
+          </section>
         </div>
       )}
       </div>
@@ -6934,6 +7362,7 @@ export function OperationsDashboard({
                   <th className="py-1.5 text-right">Delivered</th>
                   <th className="py-1.5 text-right">Gross Sales (PKR)</th>
                   <th className="py-1.5 text-right">Fee Deducted</th>
+                  <th className="py-1.5 text-right">Ad Charges</th>
                   <th className="py-1.5 text-right">Net Payable</th>
                   <th className="py-1.5 text-right">Status</th>
                 </tr>
@@ -6941,7 +7370,7 @@ export function OperationsDashboard({
               <tbody>
                 {filteredBusinessPayouts
                   .filter(({ record }) => reportBizId === 'ALL' || record.restaurantId === reportBizId)
-                  .map(({ record, orderCount }) => (
+                  .map(({ record, orderCount, adChargesDeductedPkr }) => (
                     <tr key={record.id} className="border-b border-slate-200">
                       <td className="py-1.5 font-bold">{record.restaurantName}</td>
                       <td className="py-1.5 text-right font-mono-tabular">{orderCount}</td>
@@ -6950,6 +7379,9 @@ export function OperationsDashboard({
                       </td>
                       <td className="py-1.5 text-right font-mono-tabular">
                         -{formatPkr(record.commissionPkr)}
+                      </td>
+                      <td className="py-1.5 text-right font-mono-tabular">
+                        -{formatPkr(adChargesDeductedPkr)}
                       </td>
                       <td className="py-1.5 text-right font-mono-tabular font-bold">
                         {formatPkr(record.netPayablePkr)}
@@ -7893,6 +8325,47 @@ export function OperationsDashboard({
             </div>
           );
         })()}
+
+      {/* Zoomed Customer Payment Proof Verification Modal */}
+      {paymentProofPreviewOrder?.paymentProofImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+          onClick={() => setPaymentProofPreviewOrder(null)}
+        >
+          <div
+            className="relative max-w-lg w-full bg-zinc-950 border border-amber-500/45 rounded-2xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2 bg-zinc-900/90">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-yellow-300 truncate">
+                  Customer Payment Proof — {paymentProofPreviewOrder.orderCode}
+                </p>
+                <p className="text-[11px] text-zinc-400 truncate">
+                  {paymentProofPreviewOrder.customerName} · {paymentProofPreviewOrder.paymentMethod}{' '}
+                  · {formatPkr(paymentProofPreviewOrder.totalPkr)}
+                  {paymentProofPreviewOrder.paymentRef
+                    ? ` · TID: ${paymentProofPreviewOrder.paymentRef}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentProofPreviewOrder(null)}
+                className="p-2 rounded-xl bg-black/80 text-white hover:text-yellow-400 shrink-0"
+                aria-label="Close payment proof preview"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <img
+              src={paymentProofPreviewOrder.paymentProofImage}
+              alt={`Payment proof for ${paymentProofPreviewOrder.orderCode}`}
+              className="w-full max-h-[75vh] object-contain bg-black"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Zoomed Photo Preview Modal for WhatsApp Order Attachments */}
       {waPhotoPreview && (

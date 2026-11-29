@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AppSettings } from '../types';
 import { PolicyModalTab } from './CancellationPolicyModal';
+import { resolveAdvertisingConfig } from '../utils/advertising';
 
 interface AdminAppControlPanelProps {
   appSettings: AppSettings;
@@ -70,6 +71,26 @@ export function AdminAppControlPanel({
   const [platformCommissionPercent, setPlatformCommissionPercent] = useState(
     String(appSettings.platformCommissionPercent ?? 10)
   );
+  const resolvedPayAccounts = resolveAdvertisingConfig(appSettings);
+  const [adPaymentJazzCashName, setAdPaymentJazzCashName] = useState(
+    resolvedPayAccounts.adPaymentJazzCashName
+  );
+  const [adPaymentJazzCashNumber, setAdPaymentJazzCashNumber] = useState(
+    resolvedPayAccounts.adPaymentJazzCashNumber
+  );
+  const [adPaymentEasyPaisaName, setAdPaymentEasyPaisaName] = useState(
+    resolvedPayAccounts.adPaymentEasyPaisaName
+  );
+  const [adPaymentEasyPaisaNumber, setAdPaymentEasyPaisaNumber] = useState(
+    resolvedPayAccounts.adPaymentEasyPaisaNumber
+  );
+  const [adPaymentBankName, setAdPaymentBankName] = useState(resolvedPayAccounts.adPaymentBankName);
+  const [adPaymentBankAccountTitle, setAdPaymentBankAccountTitle] = useState(
+    resolvedPayAccounts.adPaymentBankAccountTitle
+  );
+  const [adPaymentBankAccountNumber, setAdPaymentBankAccountNumber] = useState(
+    resolvedPayAccounts.adPaymentBankAccountNumber
+  );
 
   // Branding & Legal Entity
   const [welcomeTitle, setWelcomeTitle] = useState(
@@ -123,6 +144,14 @@ export function AdminAppControlPanel({
     setCardEnabled(appSettings.cardEnabled !== false);
     setGlobalMinOrderPkr(String(appSettings.globalMinOrderPkr ?? 0));
     setPlatformCommissionPercent(String(appSettings.platformCommissionPercent ?? 10));
+    const nextPay = resolveAdvertisingConfig(appSettings);
+    setAdPaymentJazzCashName(nextPay.adPaymentJazzCashName);
+    setAdPaymentJazzCashNumber(nextPay.adPaymentJazzCashNumber);
+    setAdPaymentEasyPaisaName(nextPay.adPaymentEasyPaisaName);
+    setAdPaymentEasyPaisaNumber(nextPay.adPaymentEasyPaisaNumber);
+    setAdPaymentBankName(nextPay.adPaymentBankName);
+    setAdPaymentBankAccountTitle(nextPay.adPaymentBankAccountTitle);
+    setAdPaymentBankAccountNumber(nextPay.adPaymentBankAccountNumber);
     setWelcomeTitle(appSettings.welcomeTitle || 'HSP delivery');
     setWelcomeSubtitle(
       appSettings.welcomeSubtitle ||
@@ -229,6 +258,13 @@ export function AdminAppControlPanel({
         legalJurisdiction: legalJurisdiction.trim().slice(0, 120),
         minimumAgeYears: minAgeNum,
         termsOfServiceRules: termsOfServiceRules.trim().slice(0, 6000),
+        adPaymentJazzCashName: adPaymentJazzCashName.trim().slice(0, 100),
+        adPaymentJazzCashNumber: adPaymentJazzCashNumber.trim().slice(0, 40),
+        adPaymentEasyPaisaName: adPaymentEasyPaisaName.trim().slice(0, 100),
+        adPaymentEasyPaisaNumber: adPaymentEasyPaisaNumber.trim().slice(0, 40),
+        adPaymentBankName: adPaymentBankName.trim().slice(0, 100),
+        adPaymentBankAccountTitle: adPaymentBankAccountTitle.trim().slice(0, 120),
+        adPaymentBankAccountNumber: adPaymentBankAccountNumber.trim().slice(0, 80),
       });
       setSavedNotice('All Admin App Controls & Legal Compliance settings saved live across the app.');
     } catch (err) {
@@ -535,6 +571,76 @@ export function AdminAppControlPanel({
               onChange={(e) => setWelcomeSubtitle(e.target.value)}
               className="w-full px-3 py-2 text-xs font-semibold bg-zinc-900 text-zinc-200 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
             />
+          </div>
+
+          {/* Official Business Account Numbers for Customer Online Payments */}
+          <div className="pt-3 border-t border-zinc-800 space-y-2.5">
+            <div>
+              <p className="text-xs font-extrabold text-yellow-300">
+                Official Business Receiving Accounts (Customer Payments &amp; Ads)
+              </p>
+              <p className="text-[11px] text-zinc-400">
+                Shown directly in Checkout when customers pay online (with mandatory payment screenshot proof).
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                maxLength={100}
+                value={adPaymentJazzCashName}
+                onChange={(e) => setAdPaymentJazzCashName(e.target.value)}
+                placeholder="JazzCash Account Title"
+                className="px-3 py-2 text-xs bg-zinc-900 text-white rounded-xl border border-zinc-700"
+              />
+              <input
+                type="text"
+                maxLength={40}
+                value={adPaymentJazzCashNumber}
+                onChange={(e) => setAdPaymentJazzCashNumber(e.target.value)}
+                placeholder="JazzCash Number (0300-...)"
+                className="px-3 py-2 text-xs font-mono-tabular text-yellow-300 bg-zinc-900 rounded-xl border border-zinc-700"
+              />
+              <input
+                type="text"
+                maxLength={100}
+                value={adPaymentEasyPaisaName}
+                onChange={(e) => setAdPaymentEasyPaisaName(e.target.value)}
+                placeholder="EasyPaisa Account Title"
+                className="px-3 py-2 text-xs bg-zinc-900 text-white rounded-xl border border-zinc-700"
+              />
+              <input
+                type="text"
+                maxLength={40}
+                value={adPaymentEasyPaisaNumber}
+                onChange={(e) => setAdPaymentEasyPaisaNumber(e.target.value)}
+                placeholder="EasyPaisa Number (0345-...)"
+                className="px-3 py-2 text-xs font-mono-tabular text-emerald-300 bg-zinc-900 rounded-xl border border-zinc-700"
+              />
+              <input
+                type="text"
+                maxLength={100}
+                value={adPaymentBankName}
+                onChange={(e) => setAdPaymentBankName(e.target.value)}
+                placeholder="Bank Name (e.g., Meezan Bank)"
+                className="px-3 py-2 text-xs bg-zinc-900 text-white rounded-xl border border-zinc-700"
+              />
+              <input
+                type="text"
+                maxLength={120}
+                value={adPaymentBankAccountTitle}
+                onChange={(e) => setAdPaymentBankAccountTitle(e.target.value)}
+                placeholder="Bank Account Title"
+                className="px-3 py-2 text-xs bg-zinc-900 text-white rounded-xl border border-zinc-700"
+              />
+              <input
+                type="text"
+                maxLength={80}
+                value={adPaymentBankAccountNumber}
+                onChange={(e) => setAdPaymentBankAccountNumber(e.target.value)}
+                placeholder="Official Bank Account Number / IBAN"
+                className="sm:col-span-2 px-3 py-2 text-xs font-mono-tabular text-emerald-300 font-bold bg-zinc-900 rounded-xl border border-zinc-700"
+              />
+            </div>
           </div>
         </section>
       </div>

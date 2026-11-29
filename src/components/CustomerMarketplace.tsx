@@ -24,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  AdCampaign,
   BusinessType,
   CityConfig,
   Language,
@@ -46,8 +47,10 @@ import { LoyaltyTierInfo } from '../utils/loyalty';
 import { downloadOrderReceipt, triggerPrintWithTitle } from '../utils/exportPrint';
 import { resolveDeliveryRates } from '../utils/pricing';
 import { getStoreScheduleStatus } from '../utils/storeHours';
+import { isAdCampaignCurrentlyLive } from '../utils/advertising';
 import { FoodImage } from './FoodImage';
 import { LoyaltyBadge } from './LoyaltyBadge';
+import { MarketplaceAdBanner } from './MarketplaceAdBanner';
 
 interface CustomerMarketplaceProps {
   language: Language;
@@ -69,6 +72,9 @@ interface CustomerMarketplaceProps {
   welcomeSubtitle?: string;
   deliveryRates?: DeliveryRates;
   businessCategories?: string[];
+  adCampaigns?: AdCampaign[];
+  advertisingEnabled?: boolean;
+  maxActiveBannerAds?: number;
   onSearchQueryChange: (q: string) => void;
   onAddToCart: (restaurant: Restaurant, item: MenuItem, variety?: MenuItemVariety) => void;
   onOpenCheckout: () => void;
@@ -99,6 +105,9 @@ export function CustomerMarketplace({
   welcomeSubtitle = 'Hasilpur’s Live Express Delivery for Food, Grocery, Pharmacy & Local Stores — Other Cities Coming Soon.',
   deliveryRates,
   businessCategories,
+  adCampaigns = [],
+  advertisingEnabled = true,
+  maxActiveBannerAds = 5,
   onSearchQueryChange,
   onAddToCart,
   onOpenCheckout,
@@ -181,31 +190,93 @@ export function CustomerMarketplace({
     [approvedRestaurants, activeRestaurantId]
   );
 
+  const liveCityAds = useMemo(() => {
+    if (!advertisingEnabled) return [];
+    const nowMs = Date.now();
+    return adCampaigns.filter(
+      (c) =>
+        isAdCampaignCurrentlyLive(c, nowMs) &&
+        c.city.toLowerCase() === selectedCity.name.toLowerCase()
+    );
+  }, [adCampaigns, advertisingEnabled, selectedCity.name]);
+
+  const sponsoredTopStoreIds = useMemo(() => {
+    const ids = new Set<string>();
+    liveCityAds.forEach((c) => {
+      if (c.placement === 'top_store' || c.placement === 'banner') {
+        ids.add(c.restaurantId);
+      }
+    });
+    return ids;
+  }, [liveCityAds]);
+
+  const boostedProductIds = useMemo(() => {
+    const ids = new Set<string>();
+    liveCityAds.forEach((c) => {
+      if (c.placement === 'product_boost' && c.targetMenuItemId) {
+        ids.add(c.targetMenuItemId);
+      }
+    });
+    return ids;
+  }, [liveCityAds]);
+
+  const featuredBoostedProducts = useMemo(() => {
+    return liveCityAds
+      .filter((c) => c.placement === 'product_boost' && c.targetMenuItemId)
+      .map((ad) => {
+        const item = menuItems.find((m) => m.id === ad.targetMenuItemId && m.available);
+        const rest = approvedRestaurants.find((r) => r.id === ad.restaurantId);
+        return item && rest ? { ad, item, rest } : null;
+      })
+      .filter((entry): entry is { ad: AdCampaign; item: MenuItem; rest: Restaurant } => Boolean(entry));
+  }, [liveCityAds, menuItems, approvedRestaurants]);
+
   const filteredRestaurants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return approvedRestaurants.filter((r) => {
-      if (r.city !== selectedCity.name) return false;
-      const bType = r.businessType || 'Restaurant';
-      if (businessFilter !== 'ALL' && bType !== businessFilter) return false;
-      if (!q) return true;
-      const hasMatchingProduct = menuItems.some(
-        (m) =>
-          m.restaurantId === r.id &&
-          (m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q))
-      );
-      return (
-        r.name.toLowerCase().includes(q) ||
-        bType.toLowerCase().includes(q) ||
-        r.cuisine.toLowerCase().includes(q) ||
-        r.address.toLowerCase().includes(q) ||
-        hasMatchingProduct
-      );
-    });
-  }, [approvedRestaurants, menuItems, selectedCity.name, businessFilter, searchQuery]);
+    return approvedRestaurants
+      .filter((r) => {
+        if (r.city !== selectedCity.name) return false;
+        const bType = r.businessType || 'Restaurant';
+        if (businessFilter !== 'ALL' && bType !== businessFilter) return false;
+        if (!q) return true;
+        const hasMatchingProduct = menuItems.some(
+          (m) =>
+            m.restaurantId === r.id &&
+            (m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q))
+        );
+        return (
+          r.name.toLowerCase().includes(q) ||
+          bType.toLowerCase().includes(q) ||
+          r.cuisine.toLowerCase().includes(q) ||
+          r.address.toLowerCase().includes(q) ||
+          hasMatchingProduct
+        );
+      })
+      .sort((a, b) => {
+        const aSponsored = sponsoredTopStoreIds.has(a.id) ? 1 : 0;
+        const bSponsored = sponsoredTopStoreIds.has(b.id) ? 1 : 0;
+        if (aSponsored !== bSponsored) return bSponsored - aSponsored;
+        return b.rating - a.rating;
+      });
+  }, [
+    approvedRestaurants,
+    menuItems,
+    selectedCity.name,
+    businessFilter,
+    searchQuery,
+    sponsoredTopStoreIds,
+  ]);
 
   const activeMenu = useMemo(
-    () => menuItems.filter((m) => m.restaurantId === activeRestaurantId && m.available),
-    [menuItems, activeRestaurantId]
+    () =>
+      menuItems
+        .filter((m) => m.restaurantId === activeRestaurantId && m.available)
+        .sort((a, b) => {
+          const aBoost = boostedProductIds.has(a.id) ? 1 : 0;
+          const bBoost = boostedProductIds.has(b.id) ? 1 : 0;
+          return bBoost - aBoost;
+        }),
+    [menuItems, activeRestaurantId, boostedProductIds]
   );
 
   const activeReviews = useMemo(
@@ -409,13 +480,33 @@ export function CustomerMarketplace({
                         .reduce((s, c) => s + c.quantity, 0)
                     : 0;
 
+                const isBoostedItem = boostedProductIds.has(item.id);
+                const compareAtPrice =
+                  !chosenVariety &&
+                  typeof item.compareAtPricePkr === 'number' &&
+                  item.compareAtPricePkr > effectivePrice
+                    ? item.compareAtPricePkr
+                    : null;
+                const discountPercent = compareAtPrice
+                  ? Math.round(((compareAtPrice - effectivePrice) / compareAtPrice) * 100)
+                  : 0;
+                const savingsPkr = compareAtPrice ? compareAtPrice - effectivePrice : 0;
                 return (
                   <div
                     key={item.id}
-                    className="bg-[#0E0E14] border border-zinc-800 hover:border-amber-400/50 rounded-2xl overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5 shadow-xl"
+                    className={`bg-[#0E0E14] border rounded-2xl overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5 shadow-xl ${
+                      isBoostedItem
+                        ? 'border-amber-400/70'
+                        : 'border-zinc-800 hover:border-amber-400/50'
+                    }`}
                   >
                     <div className="aspect-[4/3] bg-zinc-900 overflow-hidden relative">
                       <FoodImage src={item.imageUrl} alt={item.name} />
+                      {discountPercent > 0 && (
+                        <span className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-emerald-500 text-zinc-950 text-[10px] font-extrabold font-mono-tabular shadow-md">
+                          {discountPercent}% OFF
+                        </span>
+                      )}
                       {hasVarieties && (
                         <span className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-black/80 backdrop-blur-md border border-amber-500/40 text-[10px] font-extrabold text-yellow-300">
                           {varieties.length} Varieties
@@ -425,7 +516,15 @@ export function CustomerMarketplace({
                     <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                       <div className="space-y-2.5">
                         <div>
-                          <p className="text-xs font-bold text-amber-400">{item.category}</p>
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-amber-400">
+                            <span>{item.category}</span>
+                            {isBoostedItem && (
+                              <>
+                                <span aria-hidden="true" className="text-zinc-600">·</span>
+                                <span className="text-yellow-300">Sponsored</span>
+                              </>
+                            )}
+                          </div>
                           <h3 className="text-base font-extrabold text-white">{item.name}</h3>
                           <p className="text-xs font-medium text-zinc-400 line-clamp-2 leading-relaxed mt-0.5">
                             {item.description}
@@ -494,9 +593,21 @@ export function CustomerMarketplace({
 
                       <div className="flex items-center justify-between pt-3 border-t border-zinc-800 gap-2">
                         <div>
-                          <span className="text-lg font-extrabold font-mono-tabular text-yellow-400">
-                            {formatPkr(effectivePrice)}
-                          </span>
+                          <div className="flex items-baseline gap-2 flex-wrap">
+                            <span className="text-lg font-extrabold font-mono-tabular text-yellow-400">
+                              {formatPkr(effectivePrice)}
+                            </span>
+                            {compareAtPrice && (
+                              <span className="text-xs font-mono-tabular font-semibold text-zinc-500 line-through">
+                                {formatPkr(compareAtPrice)}
+                              </span>
+                            )}
+                          </div>
+                          {compareAtPrice && savingsPkr > 0 && (
+                            <p className="text-[10px] font-extrabold text-emerald-400 font-mono-tabular">
+                              Offer Price · Save {formatPkr(savingsPkr)}
+                            </p>
+                          )}
                           {chosenVariety && (
                             <p className="text-[10px] font-bold text-amber-300 truncate max-w-[140px]">
                               {chosenVariety.label}
@@ -683,6 +794,89 @@ export function CustomerMarketplace({
               : `${selectedCity.name} · Delivery from Rs. ${rates.customerBaseFeePkr}`}
           </div>
         </section>
+
+        {/* Live Admin-Approved In-App Advertising Banner Carousel */}
+        {!isCityComingSoon && advertisingEnabled && (
+          <MarketplaceAdBanner
+            campaigns={adCampaigns}
+            restaurants={approvedRestaurants}
+            menuItems={menuItems}
+            cityName={selectedCity.name}
+            maxSlides={maxActiveBannerAds}
+            onOpenStore={(restId) => {
+              setActiveRestaurantId(restId);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onQuickAddItem={(rest, item) => {
+              onAddToCart(rest, item);
+              onOpenCheckout();
+            }}
+          />
+        )}
+
+        {/* Featured Sponsored Boosted Products Strip */}
+        {!isCityComingSoon && advertisingEnabled && featuredBoostedProducts.length > 0 && (
+          <section className="space-y-3 no-print">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-amber-400">Sponsored Products · {selectedCity.name}</p>
+                <h2 className="text-lg font-display font-extrabold text-white">
+                  Featured Promoted Items
+                </h2>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {featuredBoostedProducts.slice(0, 6).map(({ ad, item, rest }) => (
+                <div
+                  key={ad.id}
+                  className="p-4 rounded-2xl bg-[#0E0E14] border border-amber-400/50 flex items-center gap-4 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setActiveRestaurantId(rest.id)}
+                    className="w-20 h-20 rounded-xl overflow-hidden bg-zinc-900 border border-zinc-800 shrink-0"
+                  >
+                    <FoodImage src={ad.bannerImageUrl || item.imageUrl} alt={item.name} />
+                  </button>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <p className="text-[11px] font-semibold text-amber-300 truncate">
+                      Sponsored · {rest.name}
+                    </p>
+                    <h3 className="text-sm font-extrabold text-white truncate">{item.name}</h3>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-baseline gap-1.5 flex-wrap">
+                        <span className="text-xs font-mono-tabular font-extrabold text-yellow-300">
+                          {formatPkr(item.pricePkr)}
+                        </span>
+                        {typeof item.compareAtPricePkr === 'number' &&
+                          item.compareAtPricePkr > item.pricePkr && (
+                            <>
+                              <span className="text-[10px] font-mono-tabular text-zinc-500 line-through">
+                                {formatPkr(item.compareAtPricePkr)}
+                              </span>
+                              <span className="text-[10px] font-extrabold font-mono-tabular text-emerald-400">
+                                -{Math.round(((item.compareAtPricePkr - item.pricePkr) / item.compareAtPricePkr) * 100)}%
+                              </span>
+                            </>
+                          )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAddToCart(rest, item);
+                          onOpenCheckout();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-400 text-zinc-950 text-[11px] font-extrabold hover:brightness-105 whitespace-nowrap"
+                      >
+                        {ad.ctaLabel || 'Order'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Coming Soon Notice when a non-active city is selected */}
         {isCityComingSoon && (
@@ -1136,12 +1330,17 @@ export function CustomerMarketplace({
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
               {filteredRestaurants.map((rest) => {
                 const sched = getStoreScheduleStatus(rest);
+                const isSponsoredStore = sponsoredTopStoreIds.has(rest.id);
                 return (
                   <button
                     key={rest.id}
                     type="button"
                     onClick={() => setActiveRestaurantId(rest.id)}
-                    className="group text-left bg-[#0E0E14] border border-zinc-800 hover:border-amber-400/60 rounded-2xl overflow-hidden hover:-translate-y-1 transition-all duration-200 flex flex-col shadow-xl"
+                    className={`group text-left bg-[#0E0E14] border rounded-2xl overflow-hidden hover:-translate-y-1 transition-all duration-200 flex flex-col shadow-xl ${
+                      isSponsoredStore
+                        ? 'border-amber-400/70'
+                        : 'border-zinc-800 hover:border-amber-400/60'
+                    }`}
                   >
                     <div className="aspect-[4/3] w-full bg-zinc-900 overflow-hidden relative">
                       <FoodImage
@@ -1166,6 +1365,12 @@ export function CustomerMarketplace({
                     <div className="p-5 flex-1 flex flex-col justify-between gap-4 w-full">
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-1.5 text-xs font-bold text-amber-400">
+                          {isSponsoredStore && (
+                            <>
+                              <span className="text-yellow-300 shrink-0">Sponsored</span>
+                              <span aria-hidden="true" className="text-zinc-600">·</span>
+                            </>
+                          )}
                           <span className="truncate">{rest.cuisine}</span>
                           <span aria-hidden="true" className="text-zinc-600">·</span>
                           <span className="text-yellow-300 shrink-0">{rest.city}</span>

@@ -40,6 +40,21 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   businessCancelPenaltyPkr: 150,
   playAndroidPackageName: 'hspdeliverypk.com',
   playDeveloperName: 'HSP delivery',
+  platformCommissionPercent: 10,
+  advertisingEnabled: true,
+  adBannerDailyRatePkr: 500,
+  adTopStoreDailyRatePkr: 300,
+  adProductBoostDailyRatePkr: 200,
+  maxActiveBannerAds: 5,
+  adPaymentJazzCashName: 'HSP delivery Official',
+  adPaymentJazzCashNumber: '0300-7741209',
+  adPaymentEasyPaisaName: 'HSP delivery Official',
+  adPaymentEasyPaisaNumber: '0345-7741209',
+  adPaymentBankName: 'Meezan Bank (Hasilpur Branch)',
+  adPaymentBankAccountTitle: 'HSP delivery Enterprises',
+  adPaymentBankAccountNumber: 'PK42 MEZN 0002 1801 0458 9210',
+  adPaymentInstructions:
+    'Transfer exact campaign amount to any official HSP delivery account below and submit your Transaction ID (TID) for fast Admin verification, or choose Deduct from Payout Balance.',
 };
 
 export const PRODUCT_CATEGORIES_BY_TYPE: Record<BusinessType, string[]> = {
