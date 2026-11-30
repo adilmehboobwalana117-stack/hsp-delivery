@@ -2,7 +2,6 @@ import { useRef, useState } from 'react';
 import {
   Check,
   Copy,
-  Download,
   FileText,
   ImageDown,
   Printer,
@@ -12,7 +11,6 @@ import {
   Store,
   Trash2,
 } from 'lucide-react';
-import { usePWAInstall } from '../hooks/usePWAInstall';
 import { usePrintManager } from '../context/PrintManagerContext';
 import { PrintableQRPoster } from './PrintableDocuments';
 import { PolicyModalTab } from './CancellationPolicyModal';
@@ -21,29 +19,17 @@ import { BrandedHSPQRCode, downloadBrandedQRPng } from './BrandedHSPQRCode';
 import { getPublicAppDownloadUrl } from '../utils/appDownload';
 
 interface QRDownloadFooterProps {
-  onOpenRoleSetup: () => void;
+  onOpenRoleSetup?: () => void;
   onOpenPolicy?: (tab: PolicyModalTab) => void;
 }
 
-export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFooterProps) {
-  const { isInstallable, isInstalled, install, openInstallModal } = usePWAInstall();
+export function QRDownloadFooter({ onOpenPolicy }: QRDownloadFooterProps) {
   const { openPrintJob } = usePrintManager();
   const qrSvgRef = useRef<SVGSVGElement | null>(null);
   const [copied, setCopied] = useState(false);
   const [savedQrPng, setSavedQrPng] = useState(false);
 
   const downloadUrl = getPublicAppDownloadUrl();
-
-  const handleDirectInstall = async () => {
-    if (isInstallable) {
-      const ok = await install();
-      if (ok) {
-        onOpenRoleSetup();
-        return;
-      }
-    }
-    openInstallModal('button');
-  };
 
   const handleCopy = async () => {
     try {
@@ -114,16 +100,6 @@ export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFo
         </div>
 
         <div className="flex flex-wrap items-center justify-center lg:justify-end gap-2 shrink-0 no-print">
-          {!isInstalled && (
-            <button
-              type="button"
-              onClick={handleDirectInstall}
-              className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-sm whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5 stroke-[2.5]" />
-              Install App
-            </button>
-          )}
           <button
             type="button"
             onClick={handleDownloadQRImage}

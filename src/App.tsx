@@ -4444,16 +4444,16 @@ export default function App() {
                   </nav>
                 )}
 
-                {/* Zone 3: Slim Primary Action (Install App moved down for Customer) */}
+                {/* Zone 3: Always-on-top Install App & Account Sign In */}
                 <div className="flex items-center gap-2 shrink-0">
                   {effectiveRole === 'customer' && (
-                    <span className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold text-zinc-400 mr-1">
+                    <span className="hidden md:inline-flex items-center gap-1 text-xs font-semibold text-zinc-400 mr-1">
                       <MapPin className="w-3.5 h-3.5 text-yellow-400" />
                       {selectedCity.name}
                     </span>
                   )}
 
-                  {effectiveRole !== 'customer' && (
+                  {effectiveRole !== 'customer' && effectiveRole !== 'admin' && (
                     <PWAInstallButton
                       onInstalledRolePrompt={() => {
                         setRolePromptReason('Select Your Account Role');
@@ -4474,7 +4474,7 @@ export default function App() {
                           );
                         });
                       }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400 transition-colors whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400 transition-colors whitespace-nowrap shrink-0"
                     >
                       <LogOut className="w-3.5 h-3.5 text-yellow-400" />
                       <span className="hidden sm:inline">{t.signOut}</span>
@@ -4494,39 +4494,48 @@ export default function App() {
                           }
                         });
                       }}
-                      className="btn-shimmer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-sm shadow-amber-500/25 whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] rounded-xl bg-zinc-900 border border-amber-500/45 text-amber-200 text-xs font-bold hover:border-yellow-400 hover:text-yellow-200 transition-colors whitespace-nowrap shrink-0"
                     >
-                      <LogIn className="w-3.5 h-3.5" />
-                      {t.signIn}
+                      <LogIn className="w-3.5 h-3.5 text-yellow-400" />
+                      <span>{t.signIn}</span>
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Row 2: Global Search Bar in header only for Admin (Customer has single clean search right under Business Categories) */}
+              {/* Row 2: Global Search Bar + Install App on same line for Admin */}
               {effectiveRole === 'admin' && (
-                <div className="relative">
-                  <Search className="w-4 h-4 text-yellow-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={globalSearchQuery}
-                    onChange={(e) => {
-                      setGlobalSearchQuery(e.target.value);
-                      if (activeTab !== 'order') setActiveTab('order');
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-4 h-4 text-yellow-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={globalSearchQuery}
+                      onChange={(e) => {
+                        setGlobalSearchQuery(e.target.value);
+                        if (activeTab !== 'order') setActiveTab('order');
+                      }}
+                      placeholder={t.searchPlaceholder}
+                      className="w-full min-h-[42px] pl-10 pr-10 py-2.5 text-xs sm:text-sm font-semibold rounded-xl bg-zinc-900/95 border border-zinc-700/90 text-white placeholder:text-zinc-400 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/40 transition-all"
+                    />
+                    {globalSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setGlobalSearchQuery('')}
+                        aria-label="Clear search"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-yellow-300 p-1"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <PWAInstallButton
+                    onInstalledRolePrompt={() => {
+                      setRolePromptReason('Select Your Account Role');
+                      setRoleModalOpen(true);
                     }}
-                    placeholder={t.searchPlaceholder}
-                    className="w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm font-semibold rounded-xl bg-zinc-900/95 border border-zinc-700/90 text-white placeholder:text-zinc-400 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/40 transition-all"
+                    className="min-h-[42px]"
                   />
-                  {globalSearchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setGlobalSearchQuery('')}
-                      aria-label="Clear search"
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-yellow-300 p-1"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
                 </div>
               )}
             </div>
@@ -4876,6 +4885,10 @@ export default function App() {
                   hasMorePastOrders={hasMorePastOrders}
                   loadingMorePastOrders={loadingMorePastOrders}
                   onLoadMorePastOrders={handleLoadMorePastOrders}
+                  onInstalledRolePrompt={() => {
+                    setRolePromptReason('App Installed · Select Your Account Role');
+                    setRoleModalOpen(true);
+                  }}
                 />
               )}
 
@@ -5069,13 +5082,6 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <PWAInstallButton
-                    onInstalledRolePrompt={() => {
-                      setRolePromptReason('Select Your Account Role');
-                      setRoleModalOpen(true);
-                    }}
-                  />
-
                   <button
                     type="button"
                     onClick={() => {
