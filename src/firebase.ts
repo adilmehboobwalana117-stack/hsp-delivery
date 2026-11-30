@@ -45,6 +45,8 @@ try {
 export const db = dbInstance;
 export const auth = getAuth(app);
 export const storage = getStorage(app);
+storage.maxUploadRetryTime = 4000;
+storage.maxOperationRetryTime = 4000;
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

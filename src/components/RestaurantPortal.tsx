@@ -1310,7 +1310,9 @@ export function RestaurantPortal({
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-zinc-400 mb-1.5">City</label>
+                <label className="block text-xs font-bold text-amber-300 mb-1.5">
+                  Select Your City
+                </label>
                 <select
                   value={restCity}
                   onChange={(e) => {
@@ -1322,7 +1324,7 @@ export function RestaurantPortal({
                       setRestLocationPinned(false);
                     }
                   }}
-                  className="w-full px-3.5 py-2.5 text-sm font-bold bg-zinc-900 text-white rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+                  className="w-full px-3.5 py-2.5 text-sm font-bold bg-zinc-900 text-white rounded-xl border border-amber-500/45 focus:outline-none focus:border-amber-400"
                 >
                   {PAKISTAN_CITIES.map((c) => (
                     <option key={c.id} value={c.name}>
@@ -1349,7 +1351,7 @@ export function RestaurantPortal({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-center">
               <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-xs font-bold text-yellow-300 hover:bg-amber-500/25 cursor-pointer transition-colors">
                 <ImagePlus className="w-4 h-4 text-yellow-400" />
-                {uploadingCover ? 'Converting WebP...' : 'Upload Store Photo'}
+                {uploadingCover ? 'Saving Store Photo...' : 'Upload Store Photo'}
                 <input
                   type="file"
                   accept="image/*"
@@ -2530,7 +2532,7 @@ export function RestaurantPortal({
                   <div className="sm:col-span-8 space-y-3">
                     <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-xs font-bold text-yellow-300 hover:bg-amber-500/25 cursor-pointer transition-colors">
                       <ImagePlus className="w-4 h-4 text-yellow-400" />
-                      {uploadingImg ? 'Converting to WebP...' : 'Upload Product Photo'}
+                      {uploadingImg ? 'Saving Product Photo...' : 'Upload Product Photo'}
                       <input
                         type="file"
                         accept="image/*"

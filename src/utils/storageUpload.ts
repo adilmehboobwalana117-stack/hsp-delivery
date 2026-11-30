@@ -16,8 +16,7 @@ function sanitizeSegment(raw: string, fallback = 'general'): string {
 }
 
 /**
- * Compresses an image client-side to max width 800px using WebP (0.8 quality)
- * with automatic JPEG (0.8 quality) fallback for browsers lacking WebP canvas encode.
+ * Compresses an image client-side to max width using WebP (with JPEG fallback).
  */
 export function compressImageToBlob(
   file: File,
@@ -87,47 +86,172 @@ export function compressImageToBlob(
   });
 }
 
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string' && reader.result.startsWith('data:')) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not encode compressed image.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Could not read compressed image.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Produces a fast, compact compressed WebP/JPEG Data URL strictly within Firestore's
+ * field size budget when Firebase Storage is unavailable or not yet enabled.
+ */
+async function compressImageWithinCharBudget(
+  file: File,
+  initialMaxWidth: number,
+  initialQuality: number,
+  maxChars: number
+): Promise<string> {
+  const steps: Array<{ width: number; quality: number }> = [
+    { width: initialMaxWidth, quality: initialQuality },
+    { width: Math.min(initialMaxWidth, 560), quality: Math.min(initialQuality, 0.72) },
+    { width: Math.min(initialMaxWidth, 420), quality: 0.62 },
+    { width: 320, quality: 0.52 },
+  ];
+
+  let lastDataUrl = '';
+  for (const step of steps) {
+    const { blob } = await compressImageToBlob(file, step.width, step.quality);
+    const dataUrl = await blobToDataUrl(blob);
+    lastDataUrl = dataUrl;
+    if (dataUrl.length <= maxChars) {
+      return dataUrl;
+    }
+  }
+  if (lastDataUrl && lastDataUrl.length <= 115000) {
+    return lastDataUrl;
+  }
+  throw new Error('Selected photo is too large to save. Please try a smaller image.');
+}
+
+// Cached probe so if Firebase Storage bucket is not provisioned (HTTP 404),
+// subsequent photo uploads NEVER wait on doomed network retries.
+let cachedBucketAvailable: boolean | null = null;
+let bucketProbePromise: Promise<boolean> | null = null;
+
+async function isFirebaseStorageBucketAvailable(): Promise<boolean> {
+  if (cachedBucketAvailable !== null) {
+    return cachedBucketAvailable;
+  }
+  if (bucketProbePromise) {
+    return bucketProbePromise;
+  }
+
+  const bucket = storage.app.options.storageBucket;
+  if (!bucket || typeof fetch === 'undefined') {
+    cachedBucketAvailable = false;
+    return false;
+  }
+
+  bucketProbePromise = (async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 1800);
+    try {
+      const res = await fetch(
+        `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?maxResults=1`,
+        {
+          method: 'GET',
+          mode: 'cors',
+          signal: controller.signal,
+        }
+      );
+      // 200, 401, or 403 all prove the Storage bucket exists. Only 404 means not provisioned.
+      cachedBucketAvailable = res.status !== 404;
+      return cachedBucketAvailable;
+    } catch {
+      // CORS/network error or timeout (unprovisioned bucket returns 404 without CORS headers)
+      cachedBucketAvailable = false;
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+      bucketProbePromise = null;
+    }
+  })();
+
+  return bucketProbePromise;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error('storage-timeout')), ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function uploadCompressedBlob(
   file: File,
   pathPrefix: string,
   filePrefix: string,
   maxWidth = 800,
-  quality = 0.8
+  quality = 0.8,
+  fallbackMaxChars = 88000,
+  fallbackMaxWidth = 640
 ): Promise<string> {
-  const { blob, contentType, ext } = await compressImageToBlob(file, maxWidth, quality);
-  const rand = Math.random().toString(36).slice(2, 8);
-  const fileName = `${sanitizeSegment(filePrefix, 'img')}-${Date.now()}-${rand}.${ext}`;
-  const fullPath = `${pathPrefix}/${fileName}`;
-  const storageRef = ref(storage, fullPath);
+  const bucketReady = await isFirebaseStorageBucketAvailable();
 
-  try {
-    await uploadBytes(storageRef, blob, {
-      contentType,
-      cacheControl: 'public, max-age=31536000',
-    });
-    return await getDownloadURL(storageRef);
-  } catch (err) {
-    const code =
-      typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code?: unknown }).code)
-        : '';
-    if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
-      throw new Error(
-        'Sign in with Google to upload images to Firebase Storage (and ensure storage.rules are published).'
+  if (bucketReady) {
+    try {
+      const { blob, contentType, ext } = await compressImageToBlob(file, maxWidth, quality);
+      const rand = Math.random().toString(36).slice(2, 8);
+      const fileName = `${sanitizeSegment(filePrefix, 'img')}-${Date.now()}-${rand}.${ext}`;
+      const fullPath = `${pathPrefix}/${fileName}`;
+      const storageRef = ref(storage, fullPath);
+
+      await withTimeout(
+        uploadBytes(storageRef, blob, {
+          contentType,
+          cacheControl: 'public, max-age=31536000',
+        }),
+        4000
       );
+      return await withTimeout(getDownloadURL(storageRef), 3000);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (
+        code === 'storage/bucket-not-found' ||
+        code === 'storage/project-not-found' ||
+        code === 'storage/retry-limit-exceeded' ||
+        (err instanceof Error && err.message === 'storage-timeout')
+      ) {
+        cachedBucketAvailable = false;
+      }
+      // Fall back seamlessly to instant compact compressed image so users are never stuck
     }
-    throw new Error(
-      err instanceof Error
-        ? `Firebase Storage upload failed: ${err.message}`
-        : 'Firebase Storage upload failed. Please check your connection and try again.'
-    );
   }
+
+  return compressImageWithinCharBudget(
+    file,
+    fallbackMaxWidth,
+    Math.min(quality, 0.74),
+    fallbackMaxChars
+  );
 }
 
 /**
  * Compresses and uploads a restaurant cover, product, or ad banner image to
- * Firebase Storage under `menu-images/{restaurantId}/{fileName}` and returns
- * the public download URL (never Base64).
+ * Firebase Storage under `menu-images/{restaurantId}/{fileName}` when enabled,
+ * with instant compact WebP fallback so saving never stalls on unprovisioned buckets.
  */
 export async function uploadMenuImage(
   file: File,
@@ -135,12 +259,23 @@ export async function uploadMenuImage(
   kind: 'cover' | 'item' | 'banner' = 'item'
 ): Promise<string> {
   const safeRestId = sanitizeSegment(restaurantId, 'store');
-  return uploadCompressedBlob(file, `menu-images/${safeRestId}`, kind, 800, 0.8);
+  // Keep embedded menu items extra-compact (~12-26KB) so 30+ items fit comfortably in 1 restaurant doc
+  const fallbackMaxChars = kind === 'item' ? 28000 : 88000;
+  const fallbackMaxWidth = kind === 'item' ? 440 : 680;
+  return uploadCompressedBlob(
+    file,
+    `menu-images/${safeRestId}`,
+    kind,
+    800,
+    0.8,
+    fallbackMaxChars,
+    fallbackMaxWidth
+  );
 }
 
 /**
  * Compresses and uploads an order-related image (payment proof, WhatsApp item
- * photo, or delivery proof) to Firebase Storage and returns the download URL.
+ * photo, or delivery proof) with instant compact WebP fallback when Storage is unavailable.
  */
 export async function uploadOrderAssetImage(
   file: File,
@@ -148,5 +283,13 @@ export async function uploadOrderAssetImage(
   scopeId: string
 ): Promise<string> {
   const safeScope = sanitizeSegment(scopeId, 'order');
-  return uploadCompressedBlob(file, `order-assets/${category}/${safeScope}`, category, 800, 0.8);
+  return uploadCompressedBlob(
+    file,
+    `order-assets/${category}/${safeScope}`,
+    category,
+    800,
+    0.8,
+    88000,
+    640
+  );
 }

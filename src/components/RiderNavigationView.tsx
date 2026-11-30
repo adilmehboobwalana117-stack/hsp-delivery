@@ -1142,7 +1142,7 @@ export function RiderNavigationView({
                         {compressingProof ? (
                           <div className="flex items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-950/70 py-5 text-xs font-bold text-amber-300">
                             <Loader2 className="w-4 h-4 animate-spin" />
-                            Compressing photo for fast upload...
+                            Saving delivery photo...
                           </div>
                         ) : proofDraft ? (
                           <div className="space-y-2.5">

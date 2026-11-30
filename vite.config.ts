@@ -39,8 +39,6 @@ export default defineConfig(() => {
           background_color: '#07070A',
           display: 'standalone',
           display_override: [
-            'tabbed',
-            'window-controls-overlay',
             'standalone',
             'minimal-ui',
             'browser',
@@ -243,7 +241,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,json}'],
         },
         devOptions: {
-          enabled: false,
+          enabled: true,
           type: 'module',
         },
       }),

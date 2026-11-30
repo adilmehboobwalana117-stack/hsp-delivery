@@ -1,5 +1,5 @@
 import React from 'react';
-import { QRCodeSVG } from 'qrcode.react';
+import { BrandedHSPQRCode } from './BrandedHSPQRCode';
 import { MenuItem, Order, Restaurant, Rider, DeliveryRates } from '../types';
 import { formatPkr } from '../data/pakistanData';
 import {
@@ -472,7 +472,7 @@ export function PrintableQRPoster({ downloadUrl }: { downloadUrl: string }) {
           HSP delivery · Hasilpur &amp; Pakistan
         </p>
         <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-          Scan QR to Download HSP delivery App
+          Scan QR to Install HSP delivery App
         </h1>
         <p className="text-xs text-slate-600">
           Fast local delivery for Restaurants, Groceries, Bakery &amp; Pharmacy
@@ -480,21 +480,30 @@ export function PrintableQRPoster({ downloadUrl }: { downloadUrl: string }) {
       </div>
 
       <div className="flex justify-center py-2">
-        <div className="p-4 rounded-2xl border-2 border-slate-900 bg-white inline-block">
-          <QRCodeSVG
-            value={downloadUrl}
-            size={210}
-            bgColor="#ffffff"
-            fgColor="#09090b"
-            level="M"
-          />
+        <div className="p-3.5 rounded-2xl border-2 border-slate-900 bg-white inline-block">
+          <BrandedHSPQRCode value={downloadUrl} size={236} className="block" />
         </div>
       </div>
 
-      <div className="space-y-2 max-w-md mx-auto text-xs text-slate-700">
+      <div className="space-y-2.5 max-w-md mx-auto text-xs text-slate-700">
         <p className="font-bold text-slate-900">
-          Point your phone camera at this QR code to open &amp; install directly.
+          Point your phone camera at this HSP delivery QR code to install directly.
         </p>
+        <div className="grid grid-cols-2 gap-2 text-left border border-slate-300 rounded-xl p-2.5 bg-slate-50">
+          <div>
+            <p className="font-extrabold text-slate-900 text-[11px]">Android Phones</p>
+            <p className="text-[11px] text-slate-600">
+              Scan with Camera or Google Lens, open in Chrome, and tap <strong>Install</strong>.
+            </p>
+          </div>
+          <div>
+            <p className="font-extrabold text-slate-900 text-[11px]">iPhone / iPad (iOS)</p>
+            <p className="text-[11px] text-slate-600">
+              Scan in Camera, open in Safari, tap <strong>Share</strong> →{' '}
+              <strong>Add to Home Screen</strong>.
+            </p>
+          </div>
+        </div>
         <p>
           Available portals: <strong>Customer</strong> · <strong>Rider</strong> ·{' '}
           <strong>Business Owner</strong> · <strong>Staff / Manager</strong>

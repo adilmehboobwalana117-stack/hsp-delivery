@@ -70,21 +70,25 @@ const sw = self as unknown as SWGlobalScopeLike;
 sw.skipWaiting();
 clientsClaim();
 
-// Precache all Vite-built assets and remove outdated caches
+// Precache all Vite-built assets and remove outdated caches (guarded for Vite dev mode)
 cleanupOutdatedCaches();
-precacheAndRoute(self.__WB_MANIFEST);
+const rawManifest = self.__WB_MANIFEST;
+const manifestEntries = Array.isArray(rawManifest) ? rawManifest : [];
+if (manifestEntries.length > 0) {
+  precacheAndRoute(manifestEntries);
 
-// SPA Navigation fallback for offline support (preserving standalone static assets)
-registerRoute(
-  new NavigationRoute(createHandlerBoundToURL('/index.html'), {
-    denylist: [
-      /^\/privacy-policy\.html/,
-      /^\/\.well-known\//,
-      /^\/widgets\//,
-      /^\/manifest\.webmanifest/,
-    ],
-  })
-);
+  // SPA Navigation fallback for offline support (preserving standalone static assets)
+  registerRoute(
+    new NavigationRoute(createHandlerBoundToURL('/index.html'), {
+      denylist: [
+        /^\/privacy-policy\.html/,
+        /^\/\.well-known\//,
+        /^\/widgets\//,
+        /^\/manifest\.webmanifest/,
+      ],
+    })
+  );
+}
 
 // Runtime caching for Google Fonts
 registerRoute(

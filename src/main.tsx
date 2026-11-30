@@ -3,9 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { PrintManagerProvider } from './context/PrintManagerContext';
+import { initGlobalPWAInstallListener } from './hooks/usePWAInstall';
 import './index.css';
 
-// Automatic PWA Update Listener for Production Builds (and clean up any stale dev SW)
+// Capture `beforeinstallprompt` & `appinstalled` immediately before React mounts
+initGlobalPWAInstallListener();
+
+// Register Service Worker so PWA installability works in both production and preview
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -61,14 +65,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       },
     });
   } else {
-    navigator.serviceWorker
-      .getRegistrations()
-      .then((regs) => {
-        regs.forEach((reg) => {
-          void reg.unregister();
-        });
-      })
-      .catch(() => undefined);
+    registerSW({ immediate: true });
   }
 }
 

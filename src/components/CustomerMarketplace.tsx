@@ -869,6 +869,20 @@ export function CustomerMarketplace({
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenRestaurantPortal}
+            className="group w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0E0E14] border border-amber-500/35 hover:border-amber-400/75 hover:bg-amber-500/10 flex items-center justify-between gap-3 transition-colors whitespace-nowrap"
+          >
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <Store className="w-4 h-4 text-yellow-400 shrink-0" />
+              <span className="text-xs sm:text-sm font-bold text-amber-300 group-hover:text-yellow-200 truncate">
+                Bring your business online with us
+              </span>
+            </span>
+            <ArrowRight className="w-4 h-4 text-yellow-400 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
+          </button>
         </section>
 
         {/* 2. Single Clean Advertising Banner */}
@@ -1018,9 +1032,9 @@ export function CustomerMarketplace({
                 <button
                   type="button"
                   onClick={onOpenRestaurantPortal}
-                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-md shadow-amber-500/20"
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-md shadow-amber-500/20 whitespace-nowrap"
                 >
-                  Register Your {selectedCity.name} Business
+                  Bring your business online with us
                 </button>
               </div>
             </div>
@@ -1545,50 +1559,6 @@ export function CustomerMarketplace({
               </button>
             </div>
           )}
-        </section>
-
-        {/* Cities & Register Business Bar (Moved Cleanly Down) */}
-        <section className="p-5 bg-[#0E0E14] border border-zinc-800 rounded-2xl space-y-4 no-print">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold text-amber-400">Service Areas &amp; Store Partners</p>
-              <h3 className="text-sm font-extrabold text-white">Switch City or List Your Business</h3>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenRestaurantPortal}
-              className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-amber-500/15 border border-amber-400/45 text-yellow-300 text-xs font-extrabold hover:bg-amber-500 hover:text-zinc-950 transition-all whitespace-nowrap"
-            >
-              <Store className="w-4 h-4" />
-              Add Business &amp; Products
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {PAKISTAN_CITIES.map((city) => {
-              const isActive = selectedCity.id === city.id;
-              const cityLabel = language === 'ur' ? city.urduName : city.name;
-              return (
-                <button
-                  key={city.id}
-                  type="button"
-                  onClick={() => onSelectCity(city)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
-                    isActive
-                      ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950'
-                      : 'bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
-                  }`}
-                >
-                  <span>{cityLabel}</span>
-                  {city.comingSoon && (
-                    <span className={`text-[10px] font-bold ${isActive ? 'text-zinc-900' : 'text-zinc-500'}`}>
-                      · Soon
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
         </section>
       </div>
 

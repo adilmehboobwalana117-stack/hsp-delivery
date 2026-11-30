@@ -400,7 +400,7 @@ export function WhatsAppOrderModal({
                     <label className="flex flex-col items-center justify-center gap-2 h-36 rounded-xl border border-dashed border-amber-500/45 bg-zinc-900/70 hover:bg-zinc-900 hover:border-yellow-400 cursor-pointer transition-colors px-3 text-center">
                       <ImagePlus className="w-6 h-6 text-yellow-400" />
                       <span className="text-xs font-extrabold text-white">
-                        {photoUploading ? 'Compressing Photo...' : 'Upload or Capture Photo'}
+                        {photoUploading ? 'Saving Photo...' : 'Upload or Capture Photo'}
                       </span>
                       <span className="text-[11px] text-zinc-400">
                         Product photo, medicine prescription, or shop list

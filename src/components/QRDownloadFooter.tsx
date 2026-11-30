@@ -1,31 +1,40 @@
-import { useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
-import { Check, Copy, Download, FileText, Printer, Scale, ShieldCheck, Smartphone, Store, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  FileText,
+  ImageDown,
+  Printer,
+  Scale,
+  ShieldCheck,
+  Smartphone,
+  Store,
+  Trash2,
+} from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { usePrintManager } from '../context/PrintManagerContext';
 import { PrintableQRPoster } from './PrintableDocuments';
 import { PolicyModalTab } from './CancellationPolicyModal';
 import { AppScreenshotsGallery } from './AppScreenshotsGallery';
+import { BrandedHSPQRCode, downloadBrandedQRPng } from './BrandedHSPQRCode';
+import { getPublicAppDownloadUrl } from '../utils/appDownload';
 
 interface QRDownloadFooterProps {
   onOpenRoleSetup: () => void;
   onOpenPolicy?: (tab: PolicyModalTab) => void;
 }
 
-const FALLBACK_SHARE_URL =
-  'https://ais-pre-jjyvyo7m4unbdm4dz4upjq-756142993760.asia-southeast1.run.app/?download=1';
-
 export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFooterProps) {
-  const { isInstallable, isInstalled, install } = usePWAInstall();
+  const { isInstallable, isInstalled, install, openInstallModal } = usePWAInstall();
   const { openPrintJob } = usePrintManager();
+  const qrSvgRef = useRef<SVGSVGElement | null>(null);
   const [copied, setCopied] = useState(false);
+  const [savedQrPng, setSavedQrPng] = useState(false);
 
-  const downloadUrl =
-    typeof window !== 'undefined' && window.location.origin
-      ? `${window.location.origin}/?download=1`
-      : FALLBACK_SHARE_URL;
+  const downloadUrl = getPublicAppDownloadUrl();
 
-  const handleDirectDownload = async () => {
+  const handleDirectInstall = async () => {
     if (isInstallable) {
       const ok = await install();
       if (ok) {
@@ -33,7 +42,7 @@ export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFo
         return;
       }
     }
-    onOpenRoleSetup();
+    openInstallModal('button');
   };
 
   const handleCopy = async () => {
@@ -46,10 +55,18 @@ export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFo
     }
   };
 
+  const handleDownloadQRImage = async () => {
+    const ok = await downloadBrandedQRPng(qrSvgRef.current, downloadUrl);
+    if (ok) {
+      setSavedQrPng(true);
+      window.setTimeout(() => setSavedQrPng(false), 2400);
+    }
+  };
+
   const handlePrintQRPoster = () => {
     openPrintJob({
       title: 'HSP-delivery-QR-Download-Poster',
-      subtitle: 'Standalone QR App Download Poster',
+      subtitle: 'Standalone Branded HSP delivery QR Poster',
       category: 'qr',
       defaultSize: 'a4',
       content: <PrintableQRPoster downloadUrl={downloadUrl} />,
@@ -63,59 +80,78 @@ export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFo
         heading="App Screenshots for Customers & Business Owners"
         subheading="See how Customers browse & track live deliveries and how Business Owners manage incoming orders, menus, and daily payouts."
       />
-      <div className="rounded-2xl bg-[#0D0D14] border border-amber-500/25 p-5 sm:p-6 flex flex-col sm:flex-row items-center justify-between gap-5 shadow-xl">
+      <div className="rounded-2xl bg-[#0D0D14] border border-amber-500/25 p-5 sm:p-6 flex flex-col lg:flex-row items-center justify-between gap-6 shadow-xl">
         <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
           <div className="p-2.5 rounded-2xl bg-white border-2 border-amber-400 shadow-md shrink-0">
-            <QRCodeSVG
+            <BrandedHSPQRCode
+              svgRef={qrSvgRef}
               value={downloadUrl}
-              size={104}
-              bgColor="#ffffff"
-              fgColor="#09090b"
-              level="M"
+              size={136}
+              className="block"
             />
           </div>
 
           <div className="space-y-1.5 max-w-lg">
-            <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-yellow-400 inline-flex items-center gap-1.5">
+            <p className="text-xs font-semibold text-amber-400 inline-flex items-center gap-1.5">
               <Smartphone className="w-3.5 h-3.5" />
-              Direct QR App Download
+              Direct QR App Install · Android &amp; iOS
             </p>
             <h3 className="text-base sm:text-lg font-display font-extrabold text-white">
-              Scan QR to Download HSP delivery
+              Scan QR to Install HSP delivery
             </h3>
             <p className="text-xs font-medium text-zinc-400 leading-relaxed">
-              Scan with any phone camera to open &amp; install directly. Choose{' '}
+              Point any Android or iPhone camera at the HSP delivery QR code to open the Instant
+              Install Screen directly — for{' '}
               <span className="text-amber-300 font-semibold">Customer</span>,{' '}
               <span className="text-amber-300 font-semibold">Rider</span>,{' '}
               <span className="text-amber-300 font-semibold">Staff / Manager</span>, or{' '}
               <span className="text-amber-300 font-semibold">Business Owner</span>.
             </p>
+            <p className="text-[11px] font-mono-tabular text-zinc-500 break-all pt-0.5">
+              {downloadUrl}
+            </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 shrink-0 no-print">
+        <div className="flex flex-wrap items-center justify-center lg:justify-end gap-2 shrink-0 no-print">
           {!isInstalled && (
             <button
               type="button"
-              onClick={handleDirectDownload}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-sm"
+              onClick={handleDirectInstall}
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-sm whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5 stroke-[2.5]" />
-              Download App
+              Install App
             </button>
           )}
           <button
             type="button"
-            onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400/60 hover:text-amber-200 transition-colors"
+            onClick={handleDownloadQRImage}
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400/60 hover:text-amber-200 transition-colors whitespace-nowrap"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-amber-400" />}
+            {savedQrPng ? (
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <ImageDown className="w-3.5 h-3.5 text-amber-400" />
+            )}
+            {savedQrPng ? 'QR Saved' : 'Save QR PNG'}
+          </button>
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400/60 hover:text-amber-200 transition-colors whitespace-nowrap"
+          >
+            {copied ? (
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Copy className="w-3.5 h-3.5 text-amber-400" />
+            )}
             {copied ? 'Link Copied' : 'Copy Link'}
           </button>
           <button
             type="button"
             onClick={handlePrintQRPoster}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400/60 hover:text-amber-200 transition-colors"
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400/60 hover:text-amber-200 transition-colors whitespace-nowrap"
           >
             <Printer className="w-3.5 h-3.5 text-amber-400" />
             Print QR Poster

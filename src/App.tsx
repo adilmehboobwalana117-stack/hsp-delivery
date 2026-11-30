@@ -118,11 +118,13 @@ import { hashEmailForPass } from './utils/hash';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoyaltyBadge } from './components/LoyaltyBadge';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { InstantInstallModal } from './components/InstantInstallModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { SplashScreen } from './components/SplashScreen';
 import { RoleAccessModal, RoleSessionGrant } from './components/RoleAccessModal';
 import { QRDownloadFooter } from './components/QRDownloadFooter';
 import { CancellationPolicyModal, PolicyModalTab } from './components/CancellationPolicyModal';
+import { openGlobalInstallModal } from './hooks/usePWAInstall';
 
 import { CustomerMarketplace } from './components/CustomerMarketplace';
 
@@ -560,11 +562,16 @@ export default function App() {
     }
 
     if (isDownloadLaunch) {
-      setRolePromptReason('Direct Download Link · Choose Your Role');
-      setRoleModalOpen(true);
       params.delete('download');
       const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
       window.history.replaceState({}, '', nextUrl);
+      if (!isStandalone) {
+        // Show the dedicated Android/iOS Instant Install Screen right away
+        openGlobalInstallModal('qr');
+      } else if (!hasSavedGrant) {
+        setRolePromptReason('App Installed · Select Your Account Role');
+        setRoleModalOpen(true);
+      }
     } else if (isStandalone && !hasSavedGrant) {
       setRolePromptReason('App Installed · Select Your Account Role');
       setRoleModalOpen(true);
@@ -2670,7 +2677,7 @@ export default function App() {
 
     if (isVerifiedUser) {
       const { id: _id, ...payload } = created;
-      if (isBase64DataUrl(payload.coverImage)) {
+      if (payload.coverImage && payload.coverImage.length > 115000) {
         delete (payload as Partial<Restaurant>).coverImage;
       }
       try {
@@ -2981,7 +2988,7 @@ export default function App() {
 
     if (isOwner || isStoreOwnerUser) {
       const safeCoverImage =
-        cleaned.coverImage && !isBase64DataUrl(cleaned.coverImage)
+        cleaned.coverImage && cleaned.coverImage.length <= 115000
           ? cleaned.coverImage
           : undefined;
       const firestorePayload = isOwner
@@ -3139,8 +3146,13 @@ export default function App() {
     const id = `dish-${Date.now()}`;
     const nowIso = new Date().toISOString();
     const parentRest = restaurants.find((r) => r.id === item.restaurantId);
-    const safeImageUrl =
-      item.imageUrl && !isBase64DataUrl(item.imageUrl) ? item.imageUrl.slice(0, 2048) : '';
+    const safeImageUrl = item.imageUrl
+      ? isBase64DataUrl(item.imageUrl)
+        ? item.imageUrl.length <= 115000
+          ? item.imageUrl
+          : ''
+        : item.imageUrl.slice(0, 2048)
+      : '';
     const created = stripUndefined<MenuItem>({
       ...item,
       name: (item.name || 'Item').trim().slice(0, 120),
@@ -3161,7 +3173,12 @@ export default function App() {
     const nextStoreItems = nextAllItems
       .filter((m) => m.restaurantId === item.restaurantId)
       .slice(0, 120)
-      .map((m) => stripUndefined({ ...m, imageUrl: isBase64DataUrl(m.imageUrl) ? '' : m.imageUrl }));
+      .map((m) =>
+        stripUndefined({
+          ...m,
+          imageUrl: m.imageUrl && m.imageUrl.length <= 115000 ? m.imageUrl : '',
+        })
+      );
     const nextRestaurants = restaurants.map((r) =>
       r.id === item.restaurantId ? { ...r, menuItems: nextStoreItems } : r
     );
@@ -3213,9 +3230,9 @@ export default function App() {
       ...(updates.imageUrl !== undefined
         ? {
             imageUrl: isBase64DataUrl(updates.imageUrl)
-              ? target?.imageUrl && !isBase64DataUrl(target.imageUrl)
-                ? target.imageUrl
-                : ''
+              ? updates.imageUrl.length <= 115000
+                ? updates.imageUrl
+                : target?.imageUrl || ''
               : updates.imageUrl.slice(0, 2048),
           }
         : {}),
@@ -3247,7 +3264,10 @@ export default function App() {
           .filter((m) => m.restaurantId === target.restaurantId)
           .slice(0, 120)
           .map((m) =>
-            stripUndefined({ ...m, imageUrl: isBase64DataUrl(m.imageUrl) ? '' : m.imageUrl })
+            stripUndefined({
+              ...m,
+              imageUrl: m.imageUrl && m.imageUrl.length <= 115000 ? m.imageUrl : '',
+            })
           )
       : [];
 
@@ -4827,12 +4847,20 @@ export default function App() {
                   onOpenCheckout={() => setCheckoutOpen(true)}
                   onSubmitReview={handleSubmitReview}
                   onOpenRestaurantPortal={() => {
-                    if (effectiveRole === 'customer') {
-                      setRolePromptReason('Sign in with Business ID or Submit Store Registration');
-                      setRoleModalOpen(true);
-                    } else {
-                      setActiveTab('restaurant');
+                    if (!isOwner && appSettings.businessRegistrationEnabled === false) {
+                      pushNotification(
+                        'Business Registration Paused',
+                        'New business onboarding is currently paused by the administrator. Please contact support.',
+                        'status'
+                      );
+                      return;
                     }
+                    setOpenBusinessRegisterForm(true);
+                    if (effectiveRole === 'customer') {
+                      setSessionGrant({ role: 'business' });
+                    }
+                    setActiveTab('restaurant');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                   customerName={customerProfileName}
                   loyaltyTier={loyaltyTier}
@@ -5636,6 +5664,27 @@ export default function App() {
             }}
             onRequestGoogleSignIn={() => signInWithGoogle()}
             onClose={() => setRoleModalOpen(false)}
+          />
+
+          {/* Instant Android / iOS App Install Screen (auto-opens on QR scan ?download=1) */}
+          <InstantInstallModal
+            onContinueToApp={(afterInstall) => {
+              if (afterInstall) {
+                setRolePromptReason('App Installed · Select Your Account Role');
+                setRoleModalOpen(true);
+                return;
+              }
+              let hasSavedGrant = false;
+              try {
+                hasSavedGrant = Boolean(window.localStorage.getItem(GRANT_STORAGE_KEY));
+              } catch {
+                hasSavedGrant = false;
+              }
+              if (!hasSavedGrant) {
+                setRolePromptReason('Welcome to HSP delivery · Choose Your Role');
+                setRoleModalOpen(true);
+              }
+            }}
           />
 
           <OfflineIndicator />
