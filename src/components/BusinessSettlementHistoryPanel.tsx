@@ -10,8 +10,9 @@ import {
 } from 'lucide-react';
 import { SettlementHistoryRecord } from '../types';
 import { formatPkr } from '../data/pakistanData';
-import { downloadCsv, triggerPrintWithTitle } from '../utils/exportPrint';
+import { downloadCsv } from '../utils/exportPrint';
 import { getAdPlacementLabel } from '../utils/advertising';
+import { usePrintManager } from '../context/PrintManagerContext';
 
 interface BusinessSettlementHistoryPanelProps {
   records: SettlementHistoryRecord[];
@@ -24,9 +25,9 @@ export function BusinessSettlementHistoryPanel({
   storeName,
   isAdminView = false,
 }: BusinessSettlementHistoryPanelProps) {
+  const { openPrintJob } = usePrintManager();
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(records[0]?.id || null);
-  const [printRecordId, setPrintRecordId] = useState<string | null>(null);
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -138,16 +139,114 @@ export function BusinessSettlementHistoryPanel({
 
   const handlePrintSingleReport = (record: SettlementHistoryRecord) => {
     setExpandedId(record.id);
-    setPrintRecordId(record.id);
-    window.setTimeout(() => {
-      triggerPrintWithTitle(`HSP Daily Settlement - ${record.restaurantName} (${record.reportDate})`);
-      window.setTimeout(() => setPrintRecordId(null), 600);
-    }, 120);
-  };
+    openPrintJob({
+      title: `HSP-Daily-Settlement-${record.restaurantName.replace(/\s+/g, '-')}-${record.reportDate}`,
+      subtitle: `Daily Settlement · ${record.restaurantName} (${record.reportDate})`,
+      category: 'report',
+      defaultSize: 'a4',
+      content: (
+        <div className="space-y-4 text-slate-900">
+          <div className="flex items-start justify-between border-b-2 border-slate-900 pb-3 gap-3 hsp-print-header-row">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900">
+                HSP delivery — Daily Settlement Statement
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {record.restaurantName} ({record.city}) · Date: {record.reportDate}
+              </p>
+            </div>
+            <div className="text-right text-xs text-slate-700">
+              <p className="font-bold">Status: SETTLED ({record.payoutMethod})</p>
+              {record.paymentRef && <p className="font-mono-tabular">Ref: {record.paymentRef}</p>}
+              <p>Settled: {new Date(record.settledAt).toLocaleString('en-PK')}</p>
+            </div>
+          </div>
 
-  const activePrintRecord = printRecordId
-    ? filteredRecords.find((r) => r.id === printRecordId) || null
-    : null;
+          <div className="grid grid-cols-4 gap-3 text-xs border border-slate-300 rounded-lg p-3 hsp-print-grid">
+            <div>
+              <p className="text-slate-500">Gross Item Sales</p>
+              <p className="font-mono-tabular font-bold text-slate-900">
+                {formatPkr(record.grossSubtotalPkr)}
+              </p>
+            </div>
+            <div>
+              <p className="text-slate-500">Platform Fee ({record.commissionPercent}%)</p>
+              <p className="font-mono-tabular font-bold text-slate-900">
+                -{formatPkr(record.commissionPkr)}
+              </p>
+            </div>
+            <div>
+              <p className="text-slate-500">Ad Deductions</p>
+              <p className="font-mono-tabular font-bold text-slate-900">
+                -{formatPkr(record.adChargesDeductedPkr)}
+              </p>
+            </div>
+            <div>
+              <p className="text-slate-500">Net Settlement Paid</p>
+              <p className="font-mono-tabular font-extrabold text-slate-900">
+                {formatPkr(record.netPayablePkr)}
+              </p>
+            </div>
+          </div>
+
+          {record.orders.length > 0 && (
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b-2 border-slate-300">
+                  <th className="text-left py-1.5 font-bold">Order</th>
+                  <th className="text-left py-1.5 font-bold">Customer</th>
+                  <th className="text-right py-1.5 font-bold">Subtotal</th>
+                  <th className="text-right py-1.5 font-bold">Fee</th>
+                  <th className="text-right py-1.5 font-bold">Net</th>
+                </tr>
+              </thead>
+              <tbody>
+                {record.orders.map((o) => (
+                  <tr key={o.orderId} className="border-b border-slate-200">
+                    <td className="py-1 font-mono-tabular font-semibold">{o.orderCode}</td>
+                    <td className="py-1">{o.customerName}</td>
+                    <td className="py-1 text-right font-mono-tabular">
+                      {formatPkr(o.itemSubtotalPkr)}
+                    </td>
+                    <td className="py-1 text-right font-mono-tabular">-{formatPkr(o.feePkr)}</td>
+                    <td className="py-1 text-right font-mono-tabular font-semibold">
+                      {formatPkr(o.netPayoutPkr)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          {record.adDeductions.length > 0 && (
+            <div className="pt-2">
+              <p className="text-xs font-bold text-slate-800 mb-1">Advertising Deductions</p>
+              <table className="w-full text-xs border-collapse">
+                <tbody>
+                  {record.adDeductions.map((ad) => (
+                    <tr key={ad.adId} className="border-b border-slate-200">
+                      <td className="py-1">{ad.title}</td>
+                      <td className="py-1">
+                        {getAdPlacementLabel(ad.placement)} ({ad.durationDays}d)
+                      </td>
+                      <td className="py-1 text-right font-mono-tabular font-semibold">
+                        -{formatPkr(ad.chargePkr)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="pt-2 border-t-2 border-slate-900 flex justify-between text-xs font-extrabold">
+            <span>Final Net Paid ({record.payoutMethod})</span>
+            <span className="font-mono-tabular">{formatPkr(record.netPayablePkr)}</span>
+          </div>
+        </div>
+      ),
+    });
+  };
 
   return (
     <div className="space-y-5">
@@ -440,90 +539,6 @@ export function BusinessSettlementHistoryPanel({
         </div>
       )}
 
-      {/* Printable Official Daily Settlement Slip */}
-      {activePrintRecord && (
-        <div className="print-only print-card p-6 rounded-xl space-y-4">
-          <div className="flex items-start justify-between border-b border-slate-300 pb-3">
-            <div>
-              <h2 className="text-xl font-bold text-slate-900">
-                HSP delivery — Daily Settlement Statement
-              </h2>
-              <p className="text-xs text-slate-600 mt-0.5">
-                {activePrintRecord.restaurantName} ({activePrintRecord.city}) · Date:{' '}
-                {activePrintRecord.reportDate}
-              </p>
-            </div>
-            <div className="text-right text-xs text-slate-700">
-              <p className="font-bold">Status: SETTLED ({activePrintRecord.payoutMethod})</p>
-              {activePrintRecord.paymentRef && <p>Ref: {activePrintRecord.paymentRef}</p>}
-              <p>Settled: {new Date(activePrintRecord.settledAt).toLocaleString('en-PK')}</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-4 gap-3 text-xs border border-slate-300 rounded-lg p-3">
-            <div>
-              <p className="text-slate-500">Gross Item Sales</p>
-              <p className="font-bold text-slate-900">{formatPkr(activePrintRecord.grossSubtotalPkr)}</p>
-            </div>
-            <div>
-              <p className="text-slate-500">Platform Fee ({activePrintRecord.commissionPercent}%)</p>
-              <p className="font-bold text-slate-900">-{formatPkr(activePrintRecord.commissionPkr)}</p>
-            </div>
-            <div>
-              <p className="text-slate-500">Ad Deductions</p>
-              <p className="font-bold text-slate-900">
-                -{formatPkr(activePrintRecord.adChargesDeductedPkr)}
-              </p>
-            </div>
-            <div>
-              <p className="text-slate-500">Net Settlement Paid</p>
-              <p className="font-bold text-slate-900">{formatPkr(activePrintRecord.netPayablePkr)}</p>
-            </div>
-          </div>
-
-          {activePrintRecord.orders.length > 0 && (
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-slate-300">
-                  <th className="text-left py-1.5">Order</th>
-                  <th className="text-left py-1.5">Customer</th>
-                  <th className="text-right py-1.5">Subtotal</th>
-                  <th className="text-right py-1.5">Fee</th>
-                  <th className="text-right py-1.5">Net</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activePrintRecord.orders.map((o) => (
-                  <tr key={o.orderId} className="border-b border-slate-200">
-                    <td className="py-1">{o.orderCode}</td>
-                    <td className="py-1">{o.customerName}</td>
-                    <td className="py-1 text-right">{formatPkr(o.itemSubtotalPkr)}</td>
-                    <td className="py-1 text-right">-{formatPkr(o.feePkr)}</td>
-                    <td className="py-1 text-right font-semibold">{formatPkr(o.netPayoutPkr)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {activePrintRecord.adDeductions.length > 0 && (
-            <div className="pt-2">
-              <p className="text-xs font-bold text-slate-800 mb-1">Advertising Deductions</p>
-              <table className="w-full text-xs border-collapse">
-                <tbody>
-                  {activePrintRecord.adDeductions.map((ad) => (
-                    <tr key={ad.adId} className="border-b border-slate-200">
-                      <td className="py-1">{ad.title}</td>
-                      <td className="py-1">{getAdPlacementLabel(ad.placement)} ({ad.durationDays}d)</td>
-                      <td className="py-1 text-right font-semibold">-{formatPkr(ad.chargePkr)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

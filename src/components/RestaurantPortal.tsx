@@ -53,8 +53,11 @@ import {
   PRODUCT_CATEGORIES_BY_TYPE,
   formatPkr,
 } from '../data/pakistanData';
-import { compressFoodImage, playOrderReceivedSound } from '../utils/sound';
-import { downloadCsv, triggerPrintWithTitle } from '../utils/exportPrint';
+import { playOrderReceivedSound } from '../utils/sound';
+import { uploadMenuImage } from '../utils/storageUpload';
+import { downloadCsv } from '../utils/exportPrint';
+import { usePrintManager } from '../context/PrintManagerContext';
+import { PrintableKitchenSlip, PrintableStoreCatalog } from './PrintableDocuments';
 import {
   BUSINESS_EMERGENCY_CANCEL_REASONS,
   resolveCancellationPolicies,
@@ -199,14 +202,13 @@ export function RestaurantPortal({
     ? restaurants.filter((r) => r.id === lockedBusinessId)
     : restaurants;
 
+  const { openPrintJob } = usePrintManager();
   const [portalTab, setPortalTab] = useState<'operations' | 'settlements' | 'advertising'>('operations');
   const [selectedRestaurantId, setSelectedRestaurantId] = useState(
     lockedBusinessId || accessibleBusinesses[0]?.id || restaurants[0]?.id || ''
   );
   const [showNewRestaurantForm, setShowNewRestaurantForm] = useState(defaultOpenRegisterForm);
   const [agreedBusinessPolicy, setAgreedBusinessPolicy] = useState(true);
-  const [printSlipOrder, setPrintSlipOrder] = useState<Order | null>(null);
-  const [printDailyReport, setPrintDailyReport] = useState(false);
   const [proofPreviewOrder, setProofPreviewOrder] = useState<Order | null>(null);
   const [reportMode, setReportMode] = useState<'daily' | 'monthly' | 'all'>('monthly');
   const [reportDate, setReportDate] = useState<string>(new Date().toISOString().slice(0, 10));
@@ -500,33 +502,99 @@ export function RestaurantPortal({
   const selectedMenu = menuItems.filter((m) => m.restaurantId === selectedRestaurantId);
 
   const handlePrintSlip = (order: Order) => {
-    setPrintDailyReport(false);
-    setPrintSlipOrder(order);
-    const cleanup = () => {
-      setPrintSlipOrder(null);
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    window.setTimeout(() => {
-      triggerPrintWithTitle(`HSP-Order-Slip-${order.orderCode}`);
-    }, 60);
+    openPrintJob({
+      title: `HSP-Order-Slip-${order.orderCode}`,
+      subtitle: `Kitchen Order Slip · ${order.orderCode} (${order.restaurantName})`,
+      category: 'receipt',
+      defaultSize: '80mm',
+      content: <PrintableKitchenSlip order={order} />,
+    });
   };
 
   const handlePrintBusinessDailyReport = () => {
-    setPrintSlipOrder(null);
-    setPrintDailyReport(true);
-    const cleanup = () => {
-      setPrintDailyReport(false);
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    window.setTimeout(() => {
-      const periodKey =
-        reportMode === 'daily' ? reportDate : reportMode === 'monthly' ? reportMonth : 'All-Dates';
-      triggerPrintWithTitle(
-        `HSP-${reportMode}-Report-${(selectedBusiness?.name || 'Business').replace(/\s+/g, '-')}-${periodKey}`
-      );
-    }, 60);
+    const periodKey =
+      reportMode === 'daily' ? reportDate : reportMode === 'monthly' ? reportMonth : 'All-Dates';
+    openPrintJob({
+      title: `HSP-${reportMode}-Report-${(selectedBusiness?.name || 'Business').replace(/\s+/g, '-')}-${periodKey}`,
+      subtitle: `${selectedBusiness?.name || 'Store'} · ${reportPeriodLabel} Fee & Payout Report`,
+      category: 'report',
+      defaultSize: 'a4',
+      content: (
+        <div className="space-y-4 text-slate-900">
+          <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-start gap-3 hsp-print-header-row">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900">
+                HSP delivery — Business{' '}
+                {reportMode === 'daily'
+                  ? 'End-of-Day'
+                  : reportMode === 'monthly'
+                    ? 'Monthly'
+                    : 'Sale Orders'}{' '}
+                Fee &amp; Payout Report
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Business: {selectedBusiness?.name || 'Store'} ({selectedBusiness?.city || 'Hasilpur'}) ·{' '}
+                {reportPeriodLabel} · Platform Fee Rate: {activeFeePercent}% · Status:{' '}
+                {reportSummary.payoutStatus.toUpperCase()}
+              </p>
+            </div>
+            <div className="text-right text-xs font-mono-tabular">
+              <p>Delivered Orders: {reportSummary.count}</p>
+              <p>Gross Item Sales: {formatPkr(reportSummary.subtotalPkr)}</p>
+              <p>Platform Fee Deducted: -{formatPkr(reportSummary.commissionPkr)}</p>
+              <p className="font-bold">Net Business Payout: {formatPkr(reportSummary.netPayablePkr)}</p>
+              <p className="font-bold">Settled by Admin: {formatPkr(reportSummary.amountPaidPkr)}</p>
+            </div>
+          </div>
+
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="border-b-2 border-slate-300">
+                <th className="py-1.5 text-left font-bold">Order Code</th>
+                <th className="py-1.5 text-left font-bold">Customer</th>
+                <th className="py-1.5 text-left font-bold">Items Sold</th>
+                <th className="py-1.5 text-left font-bold">Method</th>
+                <th className="py-1.5 text-right font-bold">Subtotal</th>
+                <th className="py-1.5 text-right font-bold">Fee ({activeFeePercent}%)</th>
+                <th className="py-1.5 text-right font-bold">Net Payout</th>
+              </tr>
+            </thead>
+            <tbody>
+              {businessReportOrders.map((ord) => {
+                const feeInfo = calculateOrderFeeBreakdown(ord, activeFeePercent);
+                return (
+                  <tr key={ord.id} className="border-b border-slate-200">
+                    <td className="py-1.5 font-mono-tabular font-bold">{ord.orderCode}</td>
+                    <td className="py-1.5">{ord.customerName}</td>
+                    <td className="py-1.5">
+                      {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                    </td>
+                    <td className="py-1.5">{ord.paymentMethod}</td>
+                    <td className="py-1.5 text-right font-mono-tabular">
+                      {formatPkr(feeInfo.itemSubtotalPkr)}
+                    </td>
+                    <td className="py-1.5 text-right font-mono-tabular">
+                      {feeInfo.isEligible ? `-${formatPkr(feeInfo.feeDeductedPkr)}` : '—'}
+                    </td>
+                    <td className="py-1.5 text-right font-mono-tabular font-bold">
+                      {feeInfo.isEligible ? formatPkr(feeInfo.netBusinessPayoutPkr) : 'Pending'}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+          <div className="text-sm font-extrabold flex flex-wrap justify-between gap-2 pt-2 border-t-2 border-slate-900 font-mono-tabular">
+            <span>
+              Gross Sales: {formatPkr(reportSummary.subtotalPkr)} · Fee Deducted: -
+              {formatPkr(reportSummary.commissionPkr)}
+            </span>
+            <span>Net Payable Total: {formatPkr(reportSummary.netPayablePkr)}</span>
+          </div>
+        </div>
+      ),
+    });
   };
 
   const handleDownloadBusinessReportCsv = () => {
@@ -629,11 +697,16 @@ export function RestaurantPortal({
     if (!file) return;
     setUploadingImg(true);
     try {
-      const compressed = await compressFoodImage(file, 640);
-      setDishImage(compressed);
+      const downloadUrl = await uploadMenuImage(file, selectedRestaurantId || 'store-draft', 'item');
+      setDishImage(downloadUrl);
       onNotify?.(
-        'Product Photo Attached',
-        'WebP photo compressed and ready. Click Publish Product to save item.'
+        'Product Photo Uploaded',
+        'Compressed (800px WebP/JPEG) and uploaded to Firebase Storage. Click Publish Product to save.'
+      );
+    } catch (err) {
+      onNotify?.(
+        'Photo Upload Failed',
+        err instanceof Error ? err.message : 'Could not upload photo to Firebase Storage.'
       );
     } finally {
       setUploadingImg(false);
@@ -645,11 +718,16 @@ export function RestaurantPortal({
     if (!file) return;
     setUploadingCover(true);
     try {
-      const compressed = await compressFoodImage(file, 640);
-      setRestCoverImage(compressed);
+      const downloadUrl = await uploadMenuImage(file, 'new-store', 'cover');
+      setRestCoverImage(downloadUrl);
       onNotify?.(
-        'Store Photo Attached',
-        'Store cover photo compressed (WebP) and ready for registration.'
+        'Store Photo Uploaded',
+        'Store cover photo uploaded to Firebase Storage and ready for registration.'
+      );
+    } catch (err) {
+      onNotify?.(
+        'Store Photo Upload Failed',
+        err instanceof Error ? err.message : 'Could not upload cover photo to Firebase Storage.'
       );
     } finally {
       setUploadingCover(false);
@@ -662,10 +740,15 @@ export function RestaurantPortal({
     setUploadingStoreCover(true);
     setStoreCoverSaved(false);
     try {
-      const compressed = await compressFoodImage(file, 640);
-      await onUpdateBusinessDetails(selectedBusiness.id, { coverImage: compressed });
+      const downloadUrl = await uploadMenuImage(file, selectedBusiness.id, 'cover');
+      await onUpdateBusinessDetails(selectedBusiness.id, { coverImage: downloadUrl });
       setStoreCoverSaved(true);
       window.setTimeout(() => setStoreCoverSaved(false), 3200);
+    } catch (err) {
+      onNotify?.(
+        'Store Photo Upload Failed',
+        err instanceof Error ? err.message : 'Could not upload store cover photo.'
+      );
     } finally {
       setUploadingStoreCover(false);
     }
@@ -736,13 +819,22 @@ export function RestaurantPortal({
     setUploadingEditImg(true);
     setEditPhotoSaved(false);
     try {
-      const compressed = await compressFoodImage(file, 640);
-      setEditItemImage(compressed);
+      const downloadUrl = await uploadMenuImage(
+        file,
+        selectedBusiness?.id || selectedRestaurantId || 'store',
+        'item'
+      );
+      setEditItemImage(downloadUrl);
       if (editingItemId) {
-        await onUpdateMenuItem(editingItemId, { imageUrl: compressed });
+        await onUpdateMenuItem(editingItemId, { imageUrl: downloadUrl });
         setEditPhotoSaved(true);
         window.setTimeout(() => setEditPhotoSaved(false), 3200);
       }
+    } catch (err) {
+      onNotify?.(
+        'Photo Upload Failed',
+        err instanceof Error ? err.message : 'Could not upload item photo.'
+      );
     } finally {
       setUploadingEditImg(false);
     }
@@ -903,7 +995,7 @@ export function RestaurantPortal({
 
   return (
     <div className="space-y-8 pb-24">
-      <div className={printSlipOrder || printDailyReport ? 'no-print space-y-8' : 'space-y-8'}>
+      <div className="space-y-8">
         {/* Header Controls */}
         <div className="flex flex-wrap items-center justify-between gap-4 bg-[#0E0E14] border border-amber-500/30 rounded-2xl p-5 sm:p-6 shadow-xl no-print">
           <div>
@@ -2501,9 +2593,18 @@ export function RestaurantPortal({
                   <button
                     type="button"
                     onClick={() =>
-                      triggerPrintWithTitle(
-                        `HSP-Catalog-${selectedBusiness?.name.replace(/\s+/g, '-') || 'Store'}`
-                      )
+                      openPrintJob({
+                        title: `HSP-Catalog-${selectedBusiness?.name.replace(/\s+/g, '-') || 'Store'}`,
+                        subtitle: `${selectedBusiness?.name || 'Store'} · Product Price List (${selectedMenu.length} items)`,
+                        category: 'report',
+                        defaultSize: 'a4',
+                        content: (
+                          <PrintableStoreCatalog
+                            business={selectedBusiness}
+                            items={selectedMenu}
+                          />
+                        ),
+                      })
                     }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-200 hover:border-amber-400 hover:text-yellow-300 transition-colors"
                   >
@@ -3113,134 +3214,6 @@ export function RestaurantPortal({
         </>
         )}
       </div>
-
-      {/* Print-Only Business Daily / Monthly Report */}
-      {printDailyReport && (
-        <div className="print-only p-6 border border-slate-300 rounded-xl space-y-4">
-          <div className="border-b border-slate-300 pb-3 flex justify-between items-start">
-            <div>
-              <h2 className="text-xl font-extrabold">
-                HSP delivery — Business {reportMode === 'daily' ? 'End-of-Day' : reportMode === 'monthly' ? 'Monthly' : 'Sale Orders'} Fee &amp; Payout Report
-              </h2>
-              <p className="text-xs">
-                Business: {selectedBusiness?.name || 'Store'} ({selectedBusiness?.city || 'Hasilpur'}) ·{' '}
-                {reportPeriodLabel} · Platform Fee Rate: {activeFeePercent}% · Status:{' '}
-                {reportSummary.payoutStatus.toUpperCase()}
-              </p>
-            </div>
-            <div className="text-right text-xs font-mono-tabular">
-              <p>Delivered Orders: {reportSummary.count}</p>
-              <p>Gross Item Sales: {formatPkr(reportSummary.subtotalPkr)}</p>
-              <p>Platform Fee Deducted: -{formatPkr(reportSummary.commissionPkr)}</p>
-              <p className="font-bold">
-                Net Business Payout: {formatPkr(reportSummary.netPayablePkr)}
-              </p>
-              <p className="font-bold">
-                Settled by Admin: {formatPkr(reportSummary.amountPaidPkr)}
-              </p>
-            </div>
-          </div>
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-slate-300">
-                <th className="py-1.5 text-left">Order Code</th>
-                <th className="py-1.5 text-left">Customer</th>
-                <th className="py-1.5 text-left">Items Sold</th>
-                <th className="py-1.5 text-left">Method</th>
-                <th className="py-1.5 text-right">Item Subtotal</th>
-                <th className="py-1.5 text-right">Fee ({activeFeePercent}%)</th>
-                <th className="py-1.5 text-right">Net Payout</th>
-              </tr>
-            </thead>
-            <tbody>
-              {businessReportOrders.map((ord) => {
-                const feeInfo = calculateOrderFeeBreakdown(ord, activeFeePercent);
-                return (
-                  <tr key={ord.id} className="border-b border-slate-200">
-                    <td className="py-1.5 font-mono-tabular font-bold">{ord.orderCode}</td>
-                    <td className="py-1.5">{ord.customerName}</td>
-                    <td className="py-1.5">
-                      {ord.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                    </td>
-                    <td className="py-1.5">{ord.paymentMethod}</td>
-                    <td className="py-1.5 text-right font-mono-tabular">
-                      {formatPkr(feeInfo.itemSubtotalPkr)}
-                    </td>
-                    <td className="py-1.5 text-right font-mono-tabular">
-                      {feeInfo.isEligible ? `-${formatPkr(feeInfo.feeDeductedPkr)}` : '—'}
-                    </td>
-                    <td className="py-1.5 text-right font-mono-tabular font-bold">
-                      {feeInfo.isEligible ? formatPkr(feeInfo.netBusinessPayoutPkr) : 'Pending'}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <div className="text-sm font-extrabold flex flex-wrap justify-between gap-2 pt-2 border-t border-slate-300 font-mono-tabular">
-            <span>
-              Gross Sales: {formatPkr(reportSummary.subtotalPkr)} · Fee Deducted: -
-              {formatPkr(reportSummary.commissionPkr)}
-            </span>
-            <span>
-              Net Payable Total: {formatPkr(reportSummary.netPayablePkr)}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Print-Only Order Dispatch Slip */}
-      {printSlipOrder && (
-        <div className="print-only p-6 border border-slate-300 rounded-xl space-y-4">
-          <div className="border-b border-slate-300 pb-3">
-            <h2 className="text-xl font-extrabold">HSP delivery — Business Order Slip</h2>
-            <p className="text-xs">
-              Order {printSlipOrder.orderCode} · {printSlipOrder.restaurantName} ({printSlipOrder.city})
-            </p>
-          </div>
-          <div className="text-xs space-y-1">
-            <p>
-              <strong>Customer:</strong> {printSlipOrder.customerName}
-            </p>
-            <p>
-              <strong>Delivery Address:</strong> {printSlipOrder.deliveryAddress}
-            </p>
-            {printSlipOrder.deliveryNotes && (
-              <p>
-                <strong>Notes:</strong> {printSlipOrder.deliveryNotes}
-              </p>
-            )}
-            <p>
-              <strong>Payment:</strong> {printSlipOrder.paymentMethod} · Status:{' '}
-              {printSlipOrder.status.replace(/_/g, ' ').toUpperCase()}
-            </p>
-          </div>
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-slate-300">
-                <th className="py-1.5 text-left">Qty &amp; Product</th>
-                <th className="py-1.5 text-right">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {printSlipOrder.items.map((it, idx) => (
-                <tr key={idx} className="border-b border-slate-200">
-                  <td className="py-1.5">
-                    {it.quantity}× {it.name}
-                  </td>
-                  <td className="py-1.5 text-right font-mono-tabular">
-                    {formatPkr(it.pricePkr * it.quantity)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="text-sm font-extrabold flex justify-between pt-2 border-t border-slate-300">
-            <span>Order Total</span>
-            <span className="font-mono-tabular">{formatPkr(printSlipOrder.totalPkr)}</span>
-          </div>
-        </div>
-      )}
 
       {/* Customer Payment Proof Screenshot Verification Modal */}
       {proofPreviewOrder?.paymentProofImage && (

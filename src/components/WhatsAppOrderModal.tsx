@@ -26,7 +26,7 @@ import {
   formatCustomerRateSummary,
   resolveDeliveryRates,
 } from '../utils/pricing';
-import { compressFoodImage } from '../utils/sound';
+import { uploadOrderAssetImage } from '../utils/storageUpload';
 import { formatWhatsAppUrl } from '../utils/hash';
 import { PinPickerMap } from './DeliveryMap';
 
@@ -119,18 +119,18 @@ export function WhatsAppOrderModal({
     setErrorMsg('');
     setPhotoUploading(true);
     try {
-      let compressed = await compressFoodImage(file, 540);
-      // Enforce Firestore document field size limit (< 115,000 chars)
-      if (compressed.length > 110000) {
-        compressed = await compressFoodImage(file, 360);
-      }
-      if (compressed.length > 115000) {
-        setErrorMsg('Image is too large even after compression. Please pick a smaller photo.');
-        return;
-      }
-      setItemPhoto(compressed);
-    } catch {
-      setErrorMsg('Could not read the selected photo. Please try a JPG, PNG, or WebP image.');
+      const downloadUrl = await uploadOrderAssetImage(
+        file,
+        'whatsapp-items',
+        selectedCity.id || 'city'
+      );
+      setItemPhoto(downloadUrl);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not upload the selected photo. Please try a JPG, PNG, or WebP image.'
+      );
     } finally {
       setPhotoUploading(false);
       e.target.value = '';

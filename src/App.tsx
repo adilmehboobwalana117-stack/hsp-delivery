@@ -5,13 +5,16 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
-  deleteField,
   doc,
+  DocumentData,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
+  QueryDocumentSnapshot,
   setDoc,
+  startAfter,
   updateDoc,
   where,
 } from 'firebase/firestore';
@@ -29,6 +32,7 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  Menu,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -42,6 +46,7 @@ import {
   auth,
   db,
   handleFirestoreError,
+  isBase64DataUrl,
   isOwnerEmail,
   OperationType,
   signInWithGoogle,
@@ -71,10 +76,12 @@ import {
   RiderStatus,
   RiderVehicleType,
   SalaryPayment,
+  SavedAddress,
   SettlementHistoryRecord,
   StaffMember,
   StaffPermissions,
   SupportMessage,
+  UserProfileRecord,
   UserRoleMode,
 } from './types';
 import {
@@ -156,6 +163,34 @@ const WhatsAppOrderModal = lazyWithRetry(() =>
 import type { WhatsAppOrderSubmitPayload } from './components/WhatsAppOrderModal';
 
 const GRANT_STORAGE_KEY = 'hsp_role_grant';
+const RESTAURANTS_CACHE_KEY = 'hsp_restaurants_cache_v2';
+const RESTAURANTS_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const APP_SETTINGS_FETCHED_AT_KEY = 'hsp_app_settings_fetched_at_v1';
+const ADS_CACHE_KEY = 'hsp_active_ads_cache_v1';
+const ACTIVE_ORDER_STATUSES: OrderStatus[] = [
+  'placed',
+  'confirmed',
+  'preparing',
+  'picked_up',
+  'on_the_way',
+];
+const COMPLETED_ORDER_STATUSES: OrderStatus[] = ['delivered', 'cancelled'];
+const PAST_ORDERS_PAGE_SIZE = 15;
+
+function writeRestaurantsCache(restaurantsList: Restaurant[], menuItemsList: MenuItem[]) {
+  try {
+    window.localStorage.setItem(
+      RESTAURANTS_CACHE_KEY,
+      JSON.stringify({
+        fetchedAt: Date.now(),
+        restaurants: restaurantsList,
+        menuItems: menuItemsList,
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const ROLE_LABELS: Record<UserRoleMode, string> = {
   customer: 'Customer',
@@ -220,7 +255,12 @@ export default function App() {
     try {
       const saved = window.localStorage.getItem('hsp_app_settings');
       if (saved) {
-        return { ...DEFAULT_APP_SETTINGS, ...(JSON.parse(saved) as Partial<AppSettings>) };
+        const parsed = JSON.parse(saved) as Partial<AppSettings>;
+        const normalizedPkg =
+          !parsed.playAndroidPackageName || parsed.playAndroidPackageName === 'hspdeliverypk.com'
+            ? 'addeliverypk.com'
+            : parsed.playAndroidPackageName;
+        return { ...DEFAULT_APP_SETTINGS, ...parsed, playAndroidPackageName: normalizedPkg };
       }
     } catch {
       // ignore storage errors
@@ -240,6 +280,14 @@ export default function App() {
   const [adCampaigns, setAdCampaigns] = useState<AdCampaign[]>([]);
   const [settlementHistory, setSettlementHistory] = useState<SettlementHistoryRecord[]>([]);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [savedCustomerPhone, setSavedCustomerPhone] = useState<string>('');
+  const [hasMorePastOrders, setHasMorePastOrders] = useState(false);
+  const [loadingMorePastOrders, setLoadingMorePastOrders] = useState(false);
+  const pastOrdersCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const activeOrdersBucketRef = useRef<Record<string, Order[]>>({});
+  const pastOrdersMapRef = useRef<Map<string, Order>>(new Map());
+  const loadedReviewStoresRef = useRef<Set<string>>(new Set());
 
   // Cart & Drawers
   const [cartRestaurantId, setCartRestaurantId] = useState<string | null>(null);
@@ -680,134 +728,282 @@ export default function App() {
     }
   }, [appSettings.deletedBusinessIds]);
 
-  // Public Restaurants Firestore listener (100% live Firebase stores)
-  useEffect(() => {
-    const unsub = onSnapshot(
-      collection(db, 'restaurants'),
-      (snap) => {
-        const deletedSet = deletedBusinessIdsRef.current;
-        const remote = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<Restaurant, 'id'>) }))
-          .filter((r) => !deletedSet.has(r.id));
-        setRestaurants(remote);
-      },
-      (err) => {
-        console.warn('Restaurants listener info:', err.message);
+  // Low-Read Restaurants & Embedded MenuItems Fetch (getDocs limit(30) + 15-minute localStorage cache, NO onSnapshot)
+  const fetchRestaurantsOnce = useCallback(async (forceRefresh = false) => {
+    const deletedSet = deletedBusinessIdsRef.current;
+
+    if (!forceRefresh) {
+      try {
+        const cachedRaw = window.localStorage.getItem(RESTAURANTS_CACHE_KEY);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw) as {
+            fetchedAt?: number;
+            restaurants?: Restaurant[];
+            menuItems?: MenuItem[];
+          };
+          if (
+            typeof cached.fetchedAt === 'number' &&
+            Date.now() - cached.fetchedAt < RESTAURANTS_CACHE_TTL_MS &&
+            Array.isArray(cached.restaurants)
+          ) {
+            const validStores = cached.restaurants.filter((r) => !deletedSet.has(r.id));
+            const validItems = Array.isArray(cached.menuItems)
+              ? cached.menuItems.filter((m) => !deletedSet.has(m.restaurantId))
+              : validStores.flatMap((r) => r.menuItems || []);
+            setRestaurants(validStores);
+            setMenuItems(validItems);
+            return;
+          }
+        }
+      } catch {
+        // ignore corrupted cache
       }
-    );
-    return () => unsub();
+    }
+
+    try {
+      const snap = await getDocs(query(collection(db, 'restaurants'), limit(30)));
+      const remoteStores = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<Restaurant, 'id'>) }))
+        .filter((r) => !deletedSet.has(r.id));
+
+      const collectedMenuMap = new Map<string, MenuItem>();
+      const legacyStoreIds: string[] = [];
+
+      remoteStores.forEach((store) => {
+        if (Array.isArray(store.menuItems)) {
+          store.menuItems.forEach((item) => {
+            if (item && item.id) {
+              collectedMenuMap.set(item.id, { ...item, restaurantId: store.id });
+            }
+          });
+        } else {
+          legacyStoreIds.push(store.id);
+        }
+      });
+
+      // Backward compatibility: load subcollection once only for legacy stores lacking embedded menuItems
+      if (legacyStoreIds.length > 0) {
+        await Promise.all(
+          legacyStoreIds.map(async (restId) => {
+            try {
+              const menuSnap = await getDocs(
+                query(collection(db, 'restaurants', restId, 'menuItems'), limit(60))
+              );
+              menuSnap.docs.forEach((d) => {
+                collectedMenuMap.set(d.id, {
+                  id: d.id,
+                  ...(d.data() as Omit<MenuItem, 'id'>),
+                  restaurantId: restId,
+                });
+              });
+            } catch {
+              // Skip stores without subcollections or offline
+            }
+          })
+        );
+      }
+
+      const collectedItems = Array.from(collectedMenuMap.values()).filter(
+        (m) => !deletedSet.has(m.restaurantId)
+      );
+
+      setRestaurants(remoteStores);
+      setMenuItems(collectedItems);
+      writeRestaurantsCache(remoteStores, collectedItems);
+    } catch (err) {
+      console.warn('Restaurants one-time fetch info:', err instanceof Error ? err.message : err);
+    }
   }, []);
 
-  // Synchronize remote Menu Items & Reviews subcollections for all live Firestore restaurants
-  const remoteRestaurantIdsKey = useMemo(
-    () =>
-      restaurants
-        .map((r) => r.id)
-        .sort()
-        .join('|'),
-    [restaurants]
-  );
-
   useEffect(() => {
-    if (!remoteRestaurantIdsKey) {
-      setMenuItems([]);
-      setReviews([]);
-      return;
+    void fetchRestaurantsOnce(false);
+  }, [fetchRestaurantsOnce]);
+
+  // On-demand lazy review loader (fetches up to 15 reviews only when a customer opens a store)
+  const handleLoadStoreReviews = useCallback(async (restaurantId: string) => {
+    if (!restaurantId || loadedReviewStoresRef.current.has(restaurantId)) return;
+    loadedReviewStoresRef.current.add(restaurantId);
+    try {
+      const reviewSnap = await getDocs(
+        query(collection(db, 'restaurants', restaurantId, 'reviews'), limit(15))
+      );
+      const storeReviews = reviewSnap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<RestaurantReview, 'id'>),
+      }));
+      if (storeReviews.length > 0) {
+        setReviews((prev) => {
+          const map = new Map<string, RestaurantReview>();
+          prev.forEach((rev) => map.set(rev.id, rev));
+          storeReviews.forEach((rev) => map.set(rev.id, rev));
+          return Array.from(map.values()).sort((a, b) =>
+            (b.createdAt || '').localeCompare(a.createdAt || '')
+          );
+        });
+      }
+    } catch {
+      loadedReviewStoresRef.current.delete(restaurantId);
     }
-    let cancelled = false;
-    const ids = remoteRestaurantIdsKey.split('|').filter(Boolean);
+  }, []);
 
-    const loadSubcollections = async () => {
-      const remoteMenuMap = new Map<string, MenuItem>();
-      const remoteReviewMap = new Map<string, RestaurantReview>();
-
-      await Promise.all(
-        ids.map(async (restId) => {
-          try {
-            const [menuSnap, reviewSnap] = await Promise.all([
-              getDocs(collection(db, 'restaurants', restId, 'menuItems')),
-              getDocs(collection(db, 'restaurants', restId, 'reviews')),
-            ]);
-            menuSnap.docs.forEach((d) => {
-              remoteMenuMap.set(d.id, {
-                id: d.id,
-                ...(d.data() as Omit<MenuItem, 'id'>),
-              });
-            });
-            reviewSnap.docs.forEach((d) => {
-              remoteReviewMap.set(d.id, {
-                id: d.id,
-                ...(d.data() as Omit<RestaurantReview, 'id'>),
-              });
-            });
-          } catch {
-            // Skip stores without subcollections or offline
-          }
-        })
-      );
-
-      if (cancelled) return;
-      const deletedSet = deletedBusinessIdsRef.current;
-
-      setMenuItems(
-        Array.from(remoteMenuMap.values()).filter((m) => !deletedSet.has(m.restaurantId))
-      );
-
-      setReviews(
-        Array.from(remoteReviewMap.values()).sort((a, b) =>
-          (b.createdAt || '').localeCompare(a.createdAt || '')
-        )
-      );
-    };
-
-    void loadSubcollections();
-    return () => {
-      cancelled = true;
-    };
-  }, [remoteRestaurantIdsKey]);
-
-  // Public App Settings Firestore listener (WhatsApp number, Welcome Banner & Deleted Businesses)
+  // One-time cached Public App Settings fetch (15-min TTL, NO onSnapshot)
   useEffect(() => {
-    const unsub = onSnapshot(
-      doc(db, 'appSettings', 'public'),
-      (snap) => {
+    let shouldFetch = true;
+    try {
+      const lastFetched = Number(window.localStorage.getItem(APP_SETTINGS_FETCHED_AT_KEY) || '0');
+      if (lastFetched > 0 && Date.now() - lastFetched < RESTAURANTS_CACHE_TTL_MS) {
+        shouldFetch = false;
+      }
+    } catch {
+      shouldFetch = true;
+    }
+    if (!shouldFetch) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'appSettings', 'public'));
+        if (cancelled) return;
         if (snap.exists()) {
           const data = snap.data() as Partial<AppSettings>;
+          const normalizedPkg =
+            !data.playAndroidPackageName || data.playAndroidPackageName === 'hspdeliverypk.com'
+              ? 'addeliverypk.com'
+              : data.playAndroidPackageName;
           setAppSettings((prev) => {
-            const next = { ...prev, ...data };
+            const next = { ...prev, ...data, playAndroidPackageName: normalizedPkg };
             try {
               window.localStorage.setItem('hsp_app_settings', JSON.stringify(next));
+              window.localStorage.setItem(APP_SETTINGS_FETCHED_AT_KEY, String(Date.now()));
             } catch {
               // ignore storage errors
             }
             return next;
           });
         }
-      },
-      (err) => {
-        console.warn('App settings listener info:', err.message);
+      } catch (err) {
+        console.warn('App settings fetch info:', err instanceof Error ? err.message : err);
       }
-    );
-    return () => unsub();
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Authenticated Orders (Multi-Role Real-Time Firestore Listeners + Cross-Device Transition Notifications)
+  // One-time User Profile fetch from users/{userId} (NO onSnapshot; loads savedAddresses across devices)
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user) {
+      setSavedAddresses([]);
+      setSavedCustomerPhone('');
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'users', user.uid));
+        if (cancelled) return;
+        if (snap.exists()) {
+          const data = snap.data() as Partial<UserProfileRecord>;
+          if (Array.isArray(data.savedAddresses)) {
+            setSavedAddresses(data.savedAddresses.slice(0, 10));
+          }
+          if (data.phone) {
+            setSavedCustomerPhone(data.phone);
+          }
+        }
+      } catch (err) {
+        console.warn('User profile fetch info:', err instanceof Error ? err.message : err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
+
+  // Helper to merge Active real-time orders + Paginated Past order history cleanly
+  const publishMergedOrders = useCallback(() => {
+    const deduped = new Map<string, Order>();
+    pastOrdersMapRef.current.forEach((ord, id) => {
+      deduped.set(id, ord);
+    });
+    Object.values(activeOrdersBucketRef.current).forEach((list) => {
+      list.forEach((ord) => deduped.set(ord.id, ord));
+    });
+    const merged = Array.from(deduped.values()).sort((a, b) =>
+      (b.createdAt || '').localeCompare(a.createdAt || '')
+    );
+    setOrders(merged);
+    return merged;
+  }, []);
+
+  // Paginated Past Order History Loader (getDocs with limit(15) + cursor pagination)
+  const buildPastOrdersPrimaryQuery = useCallback(
+    (cursor?: QueryDocumentSnapshot<DocumentData> | null) => {
+      if (!user) return null;
+      const ordersRef = collection(db, 'orders');
+      const ownerSignedIn = isOwnerEmail(user.email) && user.emailVerified;
+      const constraints: Parameters<typeof query>[1][] = [
+        where('status', 'in', COMPLETED_ORDER_STATUSES),
+      ];
+      if (!ownerSignedIn) {
+        if (sessionGrant.role === 'business') {
+          constraints.push(where('restaurantOwnerId', '==', user.uid));
+        } else if (sessionGrant.role === 'rider') {
+          constraints.push(where('riderId', '==', user.uid));
+        } else {
+          constraints.push(where('customerId', '==', user.uid));
+        }
+      }
+      if (cursor) {
+        constraints.push(startAfter(cursor));
+      }
+      constraints.push(limit(PAST_ORDERS_PAGE_SIZE));
+      return query(ordersRef, ...constraints);
+    },
+    [user, sessionGrant.role]
+  );
+
+  const handleLoadMorePastOrders = useCallback(async () => {
+    if (!user || loadingMorePastOrders || !pastOrdersCursorRef.current) return;
+    const nextQ = buildPastOrdersPrimaryQuery(pastOrdersCursorRef.current);
+    if (!nextQ) return;
+    setLoadingMorePastOrders(true);
+    try {
+      const snap = await getDocs(nextQ);
+      snap.docs.forEach((d) => {
+        pastOrdersMapRef.current.set(d.id, {
+          id: d.id,
+          ...(d.data() as Omit<Order, 'id'>),
+        });
+      });
+      pastOrdersCursorRef.current =
+        snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+      setHasMorePastOrders(snap.docs.length === PAST_ORDERS_PAGE_SIZE);
+      publishMergedOrders();
+    } catch (err) {
+      console.warn('Load more past orders info:', err instanceof Error ? err.message : err);
+    } finally {
+      setLoadingMorePastOrders(false);
+    }
+  }, [user, loadingMorePastOrders, buildPastOrdersPrimaryQuery, publishMergedOrders]);
+
+  // Authenticated Orders: onSnapshot ONLY for Active Orders + One-time Paginated getDocs(limit(15)) for Past History
   useEffect(() => {
     if (!authReady || !user) return;
     const ownerSignedIn = isOwnerEmail(user.email) && user.emailVerified;
     const ordersRef = collection(db, 'orders');
 
-    const bucketMap: Record<string, Order[]> = {};
-    const mergeAndPublishOrders = () => {
-      const deduped = new Map<string, Order>();
-      Object.values(bucketMap).forEach((list) => {
-        list.forEach((ord) => deduped.set(ord.id, ord));
-      });
-      const remoteOrders = Array.from(deduped.values()).sort((a, b) =>
-        (b.createdAt || '').localeCompare(a.createdAt || '')
-      );
+    activeOrdersBucketRef.current = {};
+    pastOrdersMapRef.current = new Map();
+    pastOrdersCursorRef.current = null;
+    setHasMorePastOrders(false);
 
-      remoteOrders.forEach((ord) => {
+    const handleActiveOrderTransitions = () => {
+      const mergedOrders = publishMergedOrders();
+
+      mergedOrders.forEach((ord) => {
         const prev = prevOrderStateRef.current[ord.id];
         if (!seenOrderIdsRef.current[ord.id]) {
           seenOrderIdsRef.current[ord.id] = true;
@@ -842,7 +1038,6 @@ export default function App() {
         }
 
         if (prev) {
-          // Step 2: Business Rejected with Reason → notify customer device
           if (prev.status !== 'cancelled' && ord.status === 'cancelled' && ord.rejectionReason) {
             pushNotification(
               `Order Rejected · ${ord.orderCode}`,
@@ -853,7 +1048,6 @@ export default function App() {
             );
           }
 
-          // Step 2 → Step 3: Business Accepted → notify customer & riders
           if (prev.status === 'placed' && ord.status === 'confirmed') {
             if (ord.customerId === user.uid) {
               pushNotification(
@@ -866,7 +1060,6 @@ export default function App() {
             }
           }
 
-          // Step 4: Rider Accepted → notify Customer & Business Owner devices
           if (!prev.riderId && ord.riderId) {
             const isBizOwner =
               ord.restaurantOwnerId === user.uid ||
@@ -890,7 +1083,6 @@ export default function App() {
             }
           }
 
-          // Step 5 & Step 6: Order Picked Up → notify Customer & unlock Live Rider GPS
           const wasPrePickup =
             prev.status === 'placed' || prev.status === 'confirmed' || prev.status === 'preparing';
           const isNowPickedUp = ord.status === 'picked_up' || ord.status === 'on_the_way';
@@ -918,48 +1110,96 @@ export default function App() {
           rejectionReason: ord.rejectionReason,
         };
       });
-
-      setOrders(remoteOrders);
     };
 
     const unsubList: Array<() => void> = [];
-    const attachOrderQuery = (key: string, q: ReturnType<typeof query>) => {
+    const attachActiveOrderQuery = (key: string, q: ReturnType<typeof query>) => {
       const unsub = onSnapshot(
         q,
         (snap) => {
-          bucketMap[key] = snap.docs.map((d) => ({
+          const prevBucket = activeOrdersBucketRef.current[key] || [];
+          const nextBucket = snap.docs.map((d) => ({
             id: d.id,
             ...(d.data() as Omit<Order, 'id'>),
           }));
-          mergeAndPublishOrders();
+          const nextIds = new Set(nextBucket.map((o) => o.id));
+
+          // If an order left the active snapshot (reached delivered/cancelled), fetch its final state once into pastOrders
+          const exitedIds = prevBucket.filter((o) => !nextIds.has(o.id)).map((o) => o.id);
+          if (exitedIds.length > 0) {
+            void Promise.all(
+              exitedIds.map(async (exitedId) => {
+                try {
+                  const finalSnap = await getDoc(doc(db, 'orders', exitedId));
+                  if (finalSnap.exists()) {
+                    const finalOrd = {
+                      id: finalSnap.id,
+                      ...(finalSnap.data() as Omit<Order, 'id'>),
+                    };
+                    if (COMPLETED_ORDER_STATUSES.includes(finalOrd.status)) {
+                      pastOrdersMapRef.current.set(finalOrd.id, finalOrd);
+                      publishMergedOrders();
+                    }
+                  }
+                } catch {
+                  // ignore if deleted or offline
+                }
+              })
+            );
+          }
+
+          activeOrdersBucketRef.current[key] = nextBucket;
+          handleActiveOrderTransitions();
         },
         (err) => {
           if (key === 'primary') {
             handleFirestoreError(err, OperationType.LIST, 'orders');
           } else {
-            console.warn(`Orders sub-listener (${key}) info:`, err.message);
+            console.warn(`Active orders sub-listener (${key}) info:`, err.message);
           }
         }
       );
       unsubList.push(unsub);
     };
 
+    // Real-time onSnapshot ONLY for active orders (placed / confirmed / preparing / picked_up / on_the_way)
     if (ownerSignedIn) {
-      attachOrderQuery('primary', query(ordersRef));
+      attachActiveOrderQuery(
+        'primary',
+        query(ordersRef, where('status', 'in', ACTIVE_ORDER_STATUSES))
+      );
     } else {
-      attachOrderQuery('primary', query(ordersRef, where('customerId', '==', user.uid)));
+      attachActiveOrderQuery(
+        'primary',
+        query(
+          ordersRef,
+          where('customerId', '==', user.uid),
+          where('status', 'in', ACTIVE_ORDER_STATUSES)
+        )
+      );
       if (sessionGrant.role === 'business') {
-        attachOrderQuery('bizUid', query(ordersRef, where('restaurantOwnerId', '==', user.uid)));
+        attachActiveOrderQuery(
+          'bizUid',
+          query(
+            ordersRef,
+            where('restaurantOwnerId', '==', user.uid),
+            where('status', 'in', ACTIVE_ORDER_STATUSES)
+          )
+        );
         if (user.emailVerified && user.email) {
-          attachOrderQuery(
+          attachActiveOrderQuery(
             'bizEmail',
-            query(ordersRef, where('restaurantOwnerEmail', '==', user.email.toLowerCase()))
+            query(
+              ordersRef,
+              where('restaurantOwnerEmail', '==', user.email.toLowerCase()),
+              where('status', 'in', ACTIVE_ORDER_STATUSES)
+            )
           );
         }
       }
       if (sessionGrant.role === 'rider') {
         if (user.emailVerified) {
-          attachOrderQuery(
+          attachActiveOrderQuery(
             'riderBroadcast',
             query(
               ordersRef,
@@ -968,17 +1208,56 @@ export default function App() {
             )
           );
         }
-        attachOrderQuery('riderUid', query(ordersRef, where('riderId', '==', user.uid)));
+        attachActiveOrderQuery(
+          'riderUid',
+          query(
+            ordersRef,
+            where('riderId', '==', user.uid),
+            where('status', 'in', ACTIVE_ORDER_STATUSES)
+          )
+        );
         if (user.emailVerified && user.email) {
-          attachOrderQuery(
+          attachActiveOrderQuery(
             'riderEmail',
-            query(ordersRef, where('riderEmail', '==', user.email.toLowerCase()))
+            query(
+              ordersRef,
+              where('riderEmail', '==', user.email.toLowerCase()),
+              where('status', 'in', ACTIVE_ORDER_STATUSES)
+            )
           );
         }
       }
     }
 
+    // One-time paginated getDocs(limit(15)) for completed/cancelled order history
+    let cancelledHistory = false;
+    void (async () => {
+      const initialHistoryQ = buildPastOrdersPrimaryQuery(null);
+      if (!initialHistoryQ) return;
+      try {
+        const snap = await getDocs(initialHistoryQ);
+        if (cancelledHistory) return;
+        snap.docs.forEach((d) => {
+          const ord = { id: d.id, ...(d.data() as Omit<Order, 'id'>) };
+          pastOrdersMapRef.current.set(d.id, ord);
+          seenOrderIdsRef.current[d.id] = true;
+          prevOrderStateRef.current[d.id] = {
+            status: ord.status,
+            riderId: ord.riderId,
+            rejectionReason: ord.rejectionReason,
+          };
+        });
+        pastOrdersCursorRef.current =
+          snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+        setHasMorePastOrders(snap.docs.length === PAST_ORDERS_PAGE_SIZE);
+        publishMergedOrders();
+      } catch (err) {
+        console.warn('Past orders history fetch info:', err instanceof Error ? err.message : err);
+      }
+    })();
+
     const unsubOrders = () => {
+      cancelledHistory = true;
       unsubList.forEach((fn) => fn());
     };
 
@@ -1121,100 +1400,109 @@ export default function App() {
       if (unsubSalaries) unsubSalaries();
       if (unsubPayouts) unsubPayouts();
     };
-  }, [authReady, user, soundMuted, sessionGrant.role, pushNotification]);
+  }, [
+    authReady,
+    user,
+    soundMuted,
+    sessionGrant.role,
+    pushNotification,
+    publishMergedOrders,
+    buildPastOrdersPrimaryQuery,
+  ]);
 
-  // Real-time Firestore listener for In-App Advertising Campaigns
+  // Low-Read In-App Advertising Campaigns (15-min cached getDocs for customers; live management for Admin)
   useEffect(() => {
     if (!authReady) return;
     const isAdminUser = isOwnerEmail(user?.email);
-    const buckets: Record<string, AdCampaign[]> = {};
-    const mergeCampaigns = () => {
-      const map = new Map<string, AdCampaign>();
-      Object.values(buckets)
-        .flat()
-        .forEach((c) => map.set(c.id, c));
-      const merged = Array.from(map.values()).sort((a, b) =>
-        (b.createdAt || '').localeCompare(a.createdAt || '')
-      );
-      setAdCampaigns(merged);
-    };
 
-    const unsubs: Array<() => void> = [];
     if (isAdminUser) {
-      unsubs.push(
-        onSnapshot(
-          collection(db, 'adCampaigns'),
-          (snap) => {
-            buckets.all = snap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<AdCampaign, 'id'>),
-            }));
-            mergeCampaigns();
-          },
-          (err) => {
-            handleFirestoreError(err, OperationType.LIST, 'adCampaigns');
-          }
-        )
-      );
-    } else {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'adCampaigns'), where('status', '==', 'active')),
-          (snap) => {
-            buckets.active = snap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<AdCampaign, 'id'>),
-            }));
-            mergeCampaigns();
-          },
-          () => {
-            // Keep seed ads if offline
-          }
-        )
-      );
-      if (user) {
-        unsubs.push(
-          onSnapshot(
-            query(collection(db, 'adCampaigns'), where('ownerId', '==', user.uid)),
-            (snap) => {
-              buckets.byUid = snap.docs.map((d) => ({
-                id: d.id,
-                ...(d.data() as Omit<AdCampaign, 'id'>),
-              }));
-              mergeCampaigns();
-            },
-            () => {
-              // ignore for non-owner users
-            }
-          )
-        );
-        if (user.email) {
-          unsubs.push(
-            onSnapshot(
-              query(
-                collection(db, 'adCampaigns'),
-                where('ownerEmail', '==', user.email.toLowerCase())
-              ),
-              (snap) => {
-                buckets.byEmail = snap.docs.map((d) => ({
-                  id: d.id,
-                  ...(d.data() as Omit<AdCampaign, 'id'>),
-                }));
-                mergeCampaigns();
-              },
-              () => {
-                // ignore for non-verified email accounts
-              }
-            )
-          );
+      const unsub = onSnapshot(
+        collection(db, 'adCampaigns'),
+        (snap) => {
+          const allAds = snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<AdCampaign, 'id'>) }))
+            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          setAdCampaigns(allAds);
+        },
+        (err) => {
+          handleFirestoreError(err, OperationType.LIST, 'adCampaigns');
         }
-      }
+      );
+      return () => unsub();
     }
 
+    let cancelled = false;
+    void (async () => {
+      const mergedMap = new Map<string, AdCampaign>();
+
+      // Check 15-min cache for public active ads
+      let usedCache = false;
+      try {
+        const cachedRaw = window.localStorage.getItem(ADS_CACHE_KEY);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw) as { fetchedAt?: number; ads?: AdCampaign[] };
+          if (
+            typeof parsed.fetchedAt === 'number' &&
+            Date.now() - parsed.fetchedAt < RESTAURANTS_CACHE_TTL_MS &&
+            Array.isArray(parsed.ads)
+          ) {
+            parsed.ads.forEach((ad) => mergedMap.set(ad.id, ad));
+            usedCache = true;
+          }
+        }
+      } catch {
+        // ignore cache errors
+      }
+
+      if (!usedCache) {
+        try {
+          const activeSnap = await getDocs(
+            query(collection(db, 'adCampaigns'), where('status', '==', 'active'), limit(15))
+          );
+          const activeList = activeSnap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AdCampaign, 'id'>),
+          }));
+          activeList.forEach((ad) => mergedMap.set(ad.id, ad));
+          try {
+            window.localStorage.setItem(
+              ADS_CACHE_KEY,
+              JSON.stringify({ fetchedAt: Date.now(), ads: activeList })
+            );
+          } catch {
+            // ignore storage errors
+          }
+        } catch {
+          // ignore if offline
+        }
+      }
+
+      if (user && sessionGrant.role === 'business') {
+        try {
+          const ownSnap = await getDocs(
+            query(collection(db, 'adCampaigns'), where('ownerId', '==', user.uid), limit(20))
+          );
+          ownSnap.docs.forEach((d) => {
+            mergedMap.set(d.id, { id: d.id, ...(d.data() as Omit<AdCampaign, 'id'>) });
+          });
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!cancelled) {
+        setAdCampaigns(
+          Array.from(mergedMap.values()).sort((a, b) =>
+            (b.createdAt || '').localeCompare(a.createdAt || '')
+          )
+        );
+      }
+    })();
+
     return () => {
-      unsubs.forEach((fn) => fn());
+      cancelled = true;
     };
-  }, [authReady, user]);
+  }, [authReady, user, sessionGrant.role]);
 
   // Load Past Daily Settlement Reports from businessPayouts/{payoutId}/settlement_history subcollection
   const payoutIdsKey = useMemo(
@@ -1505,13 +1793,49 @@ export default function App() {
     seenOrderIdsRef.current[orderId] = true;
     prevOrderStateRef.current[orderId] = { status: 'placed' };
 
-    if (isVerifiedUser) {
+    if (isVerifiedUser && user) {
       const { id: _omitId, ...firestoreDoc } = newOrder;
       try {
         await setDoc(doc(db, 'orders', orderId), stripUndefined(firestoreDoc));
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `orders/${orderId}`);
       }
+
+      // Sync customer's saved delivery address & phone to users/{userId} across devices
+      const nextAddr: SavedAddress = {
+        id: `addr-${Date.now()}`,
+        label: cartRestaurant.city || selectedCity.name,
+        address: newOrder.deliveryAddress,
+        city: cartRestaurant.city || selectedCity.name,
+        lat: newOrder.deliveryLat,
+        lng: newOrder.deliveryLng,
+        updatedAt: nowIso,
+      };
+      const mergedAddresses = [
+        nextAddr,
+        ...savedAddresses.filter(
+          (a) => a.address.trim().toLowerCase() !== nextAddr.address.trim().toLowerCase()
+        ),
+      ].slice(0, 10);
+      setSavedAddresses(mergedAddresses);
+      if (newOrder.customerPhone) {
+        setSavedCustomerPhone(newOrder.customerPhone);
+      }
+      const userProfilePayload = stripUndefined({
+        uid: user.uid,
+        displayName: (user.displayName || newOrder.customerName || 'HSP Customer').slice(0, 100),
+        email: user.email ? user.email.toLowerCase().slice(0, 160) : undefined,
+        phone: newOrder.customerPhone || savedCustomerPhone || undefined,
+        city: (selectedCity.name || 'Hasilpur').slice(0, 60),
+        language,
+        role: isOwner ? 'admin' : 'customer',
+        savedAddresses: mergedAddresses,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      void setDoc(doc(db, 'users', user.uid), userProfilePayload, { merge: true }).catch(() => {
+        // Non-blocking profile sync
+      });
     } else {
       setOrders((prev) => [newOrder, ...prev]);
     }
@@ -2340,12 +2664,17 @@ export default function App() {
       businessLoginId: autoLoginId,
     });
 
-    setRestaurants((prev) => [created, ...prev]);
+    const nextRestaurants = [created, ...restaurants];
+    setRestaurants(nextRestaurants);
+    writeRestaurantsCache(nextRestaurants, menuItems);
 
     if (isVerifiedUser) {
       const { id: _id, ...payload } = created;
+      if (isBase64DataUrl(payload.coverImage)) {
+        delete (payload as Partial<Restaurant>).coverImage;
+      }
       try {
-        await setDoc(doc(db, 'restaurants', id), stripUndefined(payload));
+        await setDoc(doc(db, 'restaurants', id), stripUndefined({ ...payload, menuItems: [] }));
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `restaurants/${id}`);
       }
@@ -2407,17 +2736,17 @@ export default function App() {
       target?.businessLoginId ||
       `BIZ-${107 + restaurants.length}`;
 
-    setRestaurants((prev) =>
-      prev.map((r) =>
-        r.id === restaurantId
-          ? {
-              ...r,
-              approvalStatus: status,
-              ...(status === 'approved' ? { businessLoginId: assignedCode } : {}),
-            }
-          : r
-      )
+    const nextRestaurants = restaurants.map((r) =>
+      r.id === restaurantId
+        ? {
+            ...r,
+            approvalStatus: status,
+            ...(status === 'approved' ? { businessLoginId: assignedCode } : {}),
+          }
+        : r
     );
+    setRestaurants(nextRestaurants);
+    writeRestaurantsCache(nextRestaurants, menuItems);
 
     if (isOwner) {
       try {
@@ -2503,12 +2832,12 @@ export default function App() {
         });
       });
 
-      setRestaurants((prev) =>
-        prev.map((r) => {
-          const patch = updatesMap.get(r.id);
-          return patch ? { ...r, ...patch } : r;
-        })
-      );
+      const nextRestaurants = restaurants.map((r) => {
+        const patch = updatesMap.get(r.id);
+        return patch ? { ...r, ...patch } : r;
+      });
+      setRestaurants(nextRestaurants);
+      writeRestaurantsCache(nextRestaurants, menuItems);
 
       await Promise.all(
         toPublish.map(async (store) => {
@@ -2543,7 +2872,7 @@ export default function App() {
         'status'
       );
     },
-    [isOwner, restaurants, pushNotification]
+    [isOwner, restaurants, menuItems, pushNotification]
   );
 
   // Auto-publish any existing non-approved Firebase restaurants once when an authorized HSP Admin signs in
@@ -2639,9 +2968,11 @@ export default function App() {
         : {}),
       updatedAt: new Date().toISOString(),
     });
-    setRestaurants((prev) =>
-      prev.map((r) => (r.id === restaurantId ? { ...r, ...cleaned } : r))
+    const nextRestaurants = restaurants.map((r) =>
+      r.id === restaurantId ? { ...r, ...cleaned } : r
     );
+    setRestaurants(nextRestaurants);
+    writeRestaurantsCache(nextRestaurants, menuItems);
     const isStoreOwnerUser =
       isVerifiedUser &&
       (target?.ownerId === user?.uid ||
@@ -2649,12 +2980,16 @@ export default function App() {
           target?.ownerEmail?.toLowerCase() === user?.email?.toLowerCase()));
 
     if (isOwner || isStoreOwnerUser) {
+      const safeCoverImage =
+        cleaned.coverImage && !isBase64DataUrl(cleaned.coverImage)
+          ? cleaned.coverImage
+          : undefined;
       const firestorePayload = isOwner
-        ? cleaned
+        ? stripUndefined({ ...cleaned, coverImage: safeCoverImage })
         : stripUndefined({
             businessType: cleaned.businessType,
             cuisine: cleaned.cuisine,
-            coverImage: cleaned.coverImage,
+            coverImage: safeCoverImage,
             businessOpenTime: cleaned.businessOpenTime,
             businessCloseTime: cleaned.businessCloseTime,
             deliveryOpenTime: cleaned.deliveryOpenTime,
@@ -2749,8 +3084,11 @@ export default function App() {
     ).slice(0, 200);
     deletedBusinessIdsRef.current = new Set(nextDeletedIds);
 
-    setRestaurants((prev) => prev.filter((r) => r.id !== restaurantId));
-    setMenuItems((prev) => prev.filter((m) => m.restaurantId !== restaurantId));
+    const nextRestaurants = restaurants.filter((r) => r.id !== restaurantId);
+    const nextMenuItems = menuItems.filter((m) => m.restaurantId !== restaurantId);
+    setRestaurants(nextRestaurants);
+    setMenuItems(nextMenuItems);
+    writeRestaurantsCache(nextRestaurants, nextMenuItems);
     if (cartRestaurantId === restaurantId) {
       setCartItems([]);
       setCartRestaurantId(null);
@@ -2767,6 +3105,7 @@ export default function App() {
     setAppSettings(nextSettings);
     try {
       window.localStorage.setItem('hsp_app_settings', JSON.stringify(nextSettings));
+      window.localStorage.setItem(APP_SETTINGS_FETCHED_AT_KEY, String(Date.now()));
     } catch {
       // ignore storage errors
     }
@@ -2795,15 +3134,19 @@ export default function App() {
     );
   };
 
-  // Merchant: Add Product / Menu Item
+  // Merchant: Add Product / Menu Item (embedded directly inside restaurants/{restaurantId} for 1-read menu loading)
   const handleAddMenuItem = async (item: Omit<MenuItem, 'id' | 'ownerId'>) => {
     const id = `dish-${Date.now()}`;
+    const nowIso = new Date().toISOString();
     const parentRest = restaurants.find((r) => r.id === item.restaurantId);
+    const safeImageUrl =
+      item.imageUrl && !isBase64DataUrl(item.imageUrl) ? item.imageUrl.slice(0, 2048) : '';
     const created = stripUndefined<MenuItem>({
       ...item,
       name: (item.name || 'Item').trim().slice(0, 120),
       description: (item.description || '').trim().slice(0, 400),
       category: (item.category || 'Popular').trim().slice(0, 60),
+      imageUrl: safeImageUrl,
       pricePkr: Math.max(1, Math.min(100000, Math.round(item.pricePkr || 100))),
       compareAtPricePkr:
         item.compareAtPricePkr && item.compareAtPricePkr > item.pricePkr
@@ -2811,8 +3154,21 @@ export default function App() {
           : undefined,
       id,
       ownerId: user?.uid || 'merchant-local',
+      updatedAt: nowIso,
     });
-    setMenuItems((prev) => [created, ...prev]);
+
+    const nextAllItems = [created, ...menuItems];
+    const nextStoreItems = nextAllItems
+      .filter((m) => m.restaurantId === item.restaurantId)
+      .slice(0, 120)
+      .map((m) => stripUndefined({ ...m, imageUrl: isBase64DataUrl(m.imageUrl) ? '' : m.imageUrl }));
+    const nextRestaurants = restaurants.map((r) =>
+      r.id === item.restaurantId ? { ...r, menuItems: nextStoreItems } : r
+    );
+
+    setMenuItems(nextAllItems);
+    setRestaurants(nextRestaurants);
+    writeRestaurantsCache(nextRestaurants, nextAllItems);
 
     const canWriteToStore =
       isOwner ||
@@ -2822,31 +3178,27 @@ export default function App() {
             parentRest?.ownerEmail?.toLowerCase() === user?.email?.toLowerCase())));
 
     if (canWriteToStore) {
-      const { id: _id, ...payload } = created;
       try {
-        await setDoc(
-          doc(db, 'restaurants', item.restaurantId, 'menuItems', id),
-          stripUndefined(payload)
-        );
+        await updateDoc(doc(db, 'restaurants', item.restaurantId), {
+          menuItems: nextStoreItems,
+          updatedAt: nowIso,
+        });
       } catch (err) {
-        handleFirestoreError(
-          err,
-          OperationType.CREATE,
-          `restaurants/${item.restaurantId}/menuItems/${id}`
-        );
+        handleFirestoreError(err, OperationType.UPDATE, `restaurants/${item.restaurantId}`);
       }
     }
     pushNotification(
       'Product Published',
-      `${created.name} (${formatPkr(created.pricePkr)}) added to catalog.`,
+      `${created.name} (${formatPkr(created.pricePkr)}) saved inside store menu.`,
       'status'
     );
   };
 
-  // Business Owner / HSP Admin Office / Admin Manager: Edit Menu Item Price, Category, Compare-At Offer & Photo
+  // Business Owner / HSP Admin Office / Admin Manager: Edit Embedded Menu Item Price, Category, Offer & Storage Photo
   const handleUpdateMenuItem = async (itemId: string, updates: Partial<MenuItem>) => {
     const target = menuItems.find((m) => m.id === itemId);
     const parentRest = target ? restaurants.find((r) => r.id === target.restaurantId) : undefined;
+    const nowIso = new Date().toISOString();
     const clearCompareAt =
       'compareAtPricePkr' in updates && updates.compareAtPricePkr === undefined;
     const cleaned = stripUndefined({
@@ -2859,7 +3211,13 @@ export default function App() {
         ? { category: (updates.category.trim() || 'General Items').slice(0, 60) }
         : {}),
       ...(updates.imageUrl !== undefined
-        ? { imageUrl: updates.imageUrl.slice(0, 120000) }
+        ? {
+            imageUrl: isBase64DataUrl(updates.imageUrl)
+              ? target?.imageUrl && !isBase64DataUrl(target.imageUrl)
+                ? target.imageUrl
+                : ''
+              : updates.imageUrl.slice(0, 2048),
+          }
         : {}),
       ...(updates.pricePkr !== undefined
         ? { pricePkr: Math.max(1, Math.min(100000, Math.round(updates.pricePkr))) }
@@ -2872,18 +3230,37 @@ export default function App() {
             ),
           }
         : {}),
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     });
-    setMenuItems((prev) =>
-      prev.map((m) => {
-        if (m.id !== itemId) return m;
-        const next: MenuItem = { ...m, ...cleaned };
-        if (clearCompareAt) {
-          delete next.compareAtPricePkr;
-        }
-        return next;
-      })
-    );
+
+    const nextAllItems = menuItems.map((m) => {
+      if (m.id !== itemId) return m;
+      const next: MenuItem = { ...m, ...cleaned };
+      if (clearCompareAt) {
+        delete next.compareAtPricePkr;
+      }
+      return next;
+    });
+
+    const nextStoreItems = target
+      ? nextAllItems
+          .filter((m) => m.restaurantId === target.restaurantId)
+          .slice(0, 120)
+          .map((m) =>
+            stripUndefined({ ...m, imageUrl: isBase64DataUrl(m.imageUrl) ? '' : m.imageUrl })
+          )
+      : [];
+
+    const nextRestaurants = target
+      ? restaurants.map((r) =>
+          r.id === target.restaurantId ? { ...r, menuItems: nextStoreItems } : r
+        )
+      : restaurants;
+
+    setMenuItems(nextAllItems);
+    setRestaurants(nextRestaurants);
+    writeRestaurantsCache(nextRestaurants, nextAllItems);
+
     const canWriteItem =
       isOwner ||
       (isVerifiedUser &&
@@ -2893,21 +3270,13 @@ export default function App() {
             parentRest?.ownerEmail?.toLowerCase() === user?.email?.toLowerCase())));
 
     if (target && canWriteItem) {
-      const firestoreUpdate: Record<string, unknown> = {
-        ...cleaned,
-        ...(clearCompareAt ? { compareAtPricePkr: deleteField() } : {}),
-      };
       try {
-        await updateDoc(
-          doc(db, 'restaurants', target.restaurantId, 'menuItems', itemId),
-          firestoreUpdate
-        );
+        await updateDoc(doc(db, 'restaurants', target.restaurantId), {
+          menuItems: nextStoreItems,
+          updatedAt: nowIso,
+        });
       } catch (err) {
-        handleFirestoreError(
-          err,
-          OperationType.UPDATE,
-          `restaurants/${target.restaurantId}/menuItems/${itemId}`
-        );
+        handleFirestoreError(err, OperationType.UPDATE, `restaurants/${target.restaurantId}`);
       }
     }
     const itemName = cleaned.name || target?.name || 'Product';
@@ -2921,7 +3290,7 @@ export default function App() {
           ? 'Stock Status Updated'
           : 'Product Saved',
       photoOnly
-        ? `${itemName} photo compressed (WebP) and saved automatically.`
+        ? `${itemName} photo uploaded to Firebase Storage and saved.`
         : stockOnly
           ? `${itemName} marked ${updates.available ? 'In Stock' : 'Out of Stock'}.`
           : `${itemName} category, price & details saved.`,
@@ -3658,6 +4027,7 @@ export default function App() {
     setAppSettings(cleaned);
     try {
       window.localStorage.setItem('hsp_app_settings', JSON.stringify(cleaned));
+      window.localStorage.setItem(APP_SETTINGS_FETCHED_AT_KEY, String(Date.now()));
     } catch {
       // ignore storage errors
     }
@@ -4030,36 +4400,47 @@ export default function App() {
                   </span>
                 </button>
 
-                {/* Zone 2: Focused Role Navigation Menu */}
-                <nav className="hidden lg:flex items-center gap-1 bg-zinc-900/90 p-1 rounded-2xl border border-zinc-800">
-                  {visibleTabs.map(({ id, label, Icon }) => {
-                    const active = activeTab === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => handleSwitchTab(id)}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-display font-bold transition-all whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'btn-shimmer bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm shadow-amber-500/25'
-                            : 'text-zinc-300 hover:text-yellow-300 hover:bg-zinc-800/80'
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                        {label}
-                      </button>
-                    );
-                  })}
-                </nav>
+                {/* Zone 2: Focused Role Navigation Menu (Hidden at top for Customer — moved down to bottom menu) */}
+                {effectiveRole !== 'customer' && (
+                  <nav className="hidden lg:flex items-center gap-1 bg-zinc-900/90 p-1 rounded-2xl border border-zinc-800">
+                    {visibleTabs.map(({ id, label, Icon }) => {
+                      const active = activeTab === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => handleSwitchTab(id)}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-display font-bold transition-all whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'btn-shimmer bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm shadow-amber-500/25'
+                              : 'text-zinc-300 hover:text-yellow-300 hover:bg-zinc-800/80'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                )}
 
-                {/* Zone 3: Always-On-Top Download App + Sign In / Sign Out */}
+                {/* Zone 3: Slim Primary Action (Install App moved down for Customer) */}
                 <div className="flex items-center gap-2 shrink-0">
-                  <PWAInstallButton
-                    onInstalledRolePrompt={() => {
-                      setRolePromptReason('Select Your Account Role');
-                      setRoleModalOpen(true);
-                    }}
-                  />
+                  {effectiveRole === 'customer' && (
+                    <span className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold text-zinc-400 mr-1">
+                      <MapPin className="w-3.5 h-3.5 text-yellow-400" />
+                      {selectedCity.name}
+                    </span>
+                  )}
+
+                  {effectiveRole !== 'customer' && (
+                    <PWAInstallButton
+                      onInstalledRolePrompt={() => {
+                        setRolePromptReason('Select Your Account Role');
+                        setRoleModalOpen(true);
+                      }}
+                    />
+                  )}
 
                   {user ? (
                     <button
@@ -4102,8 +4483,8 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Row 2: Always-On-Top Global Search Bar (Customer & App Owner) */}
-              {(effectiveRole === 'customer' || effectiveRole === 'admin') && (
+              {/* Row 2: Global Search Bar in header only for Admin (Customer has single clean search right under Business Categories) */}
+              {effectiveRole === 'admin' && (
                 <div className="relative">
                   <Search className="w-4 h-4 text-yellow-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
@@ -4131,7 +4512,8 @@ export default function App() {
             </div>
           </header>
 
-          {/* Compact Workspace Utility Bar */}
+          {/* Compact Workspace Utility Bar (Top only for non-Customer roles; moved down for Customer) */}
+          {effectiveRole !== 'customer' && (
           <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 pb-2 flex flex-wrap items-center justify-between gap-3 no-print">
             <div className="text-xs font-semibold text-zinc-400 flex flex-wrap items-center gap-2">
               <span className="text-yellow-400 font-bold inline-flex items-center gap-1">
@@ -4145,7 +4527,7 @@ export default function App() {
                 <span className="text-white font-bold truncate max-w-[180px]">
                   {customerProfileName}
                 </span>
-                {(effectiveRole === 'customer' || effectiveRole === 'admin') && (
+                {effectiveRole === 'admin' && (
                   <LoyaltyBadge tier={loyaltyTier} completedOrders={completedOrdersCount} />
                 )}
               </span>
@@ -4282,6 +4664,7 @@ export default function App() {
               </button>
             </div>
           </div>
+          )}
 
           {/* Live Maintenance / Ordering Paused Notice */}
           {(appSettings.maintenanceMode || appSettings.acceptingOrders === false) && (
@@ -4337,8 +4720,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Background Notification & 15s Repeating Bell Permission Bar */}
-          {notifPermission === 'default' && !dismissedNotifBanner && (
+          {/* Background Notification & 15s Repeating Bell Permission Bar (Top only for Operations/Partner roles; moved down for Customer) */}
+          {effectiveRole !== 'customer' && notifPermission === 'default' && !dismissedNotifBanner && (
             <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-2 no-print">
               <div className="px-4 py-2.5 rounded-xl bg-amber-500/12 border border-amber-400/40 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2 text-amber-200 font-semibold">
@@ -4461,6 +4844,10 @@ export default function App() {
                     setSelectedOrderId(orderId);
                     setActiveTab('track');
                   }}
+                  onLoadStoreReviews={handleLoadStoreReviews}
+                  hasMorePastOrders={hasMorePastOrders}
+                  loadingMorePastOrders={loadingMorePastOrders}
+                  onLoadMorePastOrders={handleLoadMorePastOrders}
                 />
               )}
 
@@ -4596,6 +4983,180 @@ export default function App() {
             </motion.div>
           </main>
 
+          {/* Customer Menu & Account Controls (Cleanly Tucked Down Below Content) */}
+          {effectiveRole === 'customer' && (
+            <section
+              id="customer-bottom-menu"
+              aria-label="Customer menu and settings"
+              className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-6 no-print"
+            >
+              <div className="p-5 bg-[#0E0E14] border border-zinc-800 rounded-2xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs font-semibold text-zinc-400 flex flex-wrap items-center gap-2">
+                    <span className="text-yellow-400 font-bold inline-flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5" />
+                      {selectedCity.name}, Pakistan
+                    </span>
+                    <span aria-hidden="true" className="text-zinc-700">·</span>
+                    <span className="text-white font-bold truncate max-w-[180px]">
+                      {customerProfileName}
+                    </span>
+                    <LoyaltyBadge tier={loyaltyTier} completedOrders={completedOrdersCount} />
+                  </div>
+
+                  {isOwner && (
+                    <div
+                      role="group"
+                      aria-label="HSP Admin Office Quick Role Switcher"
+                      className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-zinc-900 border border-amber-500/40"
+                    >
+                      {(
+                        [
+                          { role: 'admin', label: 'Admin Office' },
+                          { role: 'customer', label: 'Customer' },
+                          { role: 'business', label: 'Business' },
+                          { role: 'rider', label: 'Rider' },
+                        ] as Array<{ role: UserRoleMode; label: string }>
+                      ).map(({ role, label }) => {
+                        const active = effectiveRole === role;
+                        return (
+                          <button
+                            key={role}
+                            type="button"
+                            onClick={() =>
+                              handleSelectRole({ role, customerEmail: user?.email || undefined })
+                            }
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-extrabold transition-all whitespace-nowrap ${
+                              active
+                                ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm'
+                                : 'text-zinc-300 hover:text-yellow-300 hover:bg-zinc-800/80'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <PWAInstallButton
+                    onInstalledRolePrompt={() => {
+                      setRolePromptReason('Select Your Account Role');
+                      setRoleModalOpen(true);
+                    }}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRolePromptReason('Switch Account Role & Login ID');
+                      setRoleModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 border border-amber-500/35 text-xs font-bold text-yellow-300 hover:border-yellow-400 transition-colors whitespace-nowrap"
+                  >
+                    <UserCheck className="w-3.5 h-3.5 text-yellow-400" />
+                    Role: {ROLE_LABELS[effectiveRole]}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLanguage((l) => (l === 'en' ? 'ur' : 'en'))}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-semibold text-zinc-200 hover:border-amber-400/50 hover:text-yellow-300 transition-colors whitespace-nowrap"
+                  >
+                    <Globe className="w-3.5 h-3.5 text-yellow-400" />
+                    {language === 'en' ? 'اردو' : 'English'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSoundMuted((m) => !m)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-semibold text-zinc-200 hover:border-amber-400/50 hover:text-yellow-300 transition-colors whitespace-nowrap"
+                  >
+                    {soundMuted ? (
+                      <VolumeX className="w-3.5 h-3.5 text-zinc-500" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                    )}
+                    <span>{soundMuted ? 'Muted' : 'Sound On'}</span>
+                  </button>
+
+                  <div ref={notificationsMenuRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotificationsOpen((v) => !v);
+                        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-semibold text-zinc-200 hover:border-amber-400/50 hover:text-yellow-300 transition-colors whitespace-nowrap"
+                    >
+                      <Bell className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Alerts</span>
+                      {unreadCount > 0 && (
+                        <span className="font-mono-tabular font-bold text-yellow-400">
+                          ({unreadCount})
+                        </span>
+                      )}
+                    </button>
+
+                    {notificationsOpen && (
+                      <div className="absolute left-0 sm:right-0 sm:left-auto bottom-full mb-2 w-80 bg-[#0E0E14] border border-amber-500/35 rounded-2xl shadow-2xl z-40 overflow-hidden">
+                        <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/90">
+                          <span className="text-xs font-bold text-white">Notifications</span>
+                          <button
+                            type="button"
+                            onClick={() => playOrderReceivedSound(false)}
+                            className="text-[11px] font-bold text-yellow-400 hover:underline"
+                          >
+                            Test Sound
+                          </button>
+                        </div>
+                        <div className="max-h-72 overflow-y-auto divide-y divide-zinc-800">
+                          {notifications.map((n) => (
+                            <div key={n.id} className="p-3.5 space-y-0.5 hover:bg-zinc-900/50">
+                              <p className="text-xs font-bold text-yellow-300">{n.title}</p>
+                              <p className="text-xs font-medium text-zinc-300">{n.body}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {notifPermission === 'default' && !dismissedNotifBanner && (
+                    <button
+                      type="button"
+                      onClick={handleEnableBackgroundAlerts}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 border border-amber-400/40 text-xs font-bold text-amber-200 hover:border-amber-400 whitespace-nowrap"
+                    >
+                      <BellRing className="w-3.5 h-3.5 text-yellow-400" />
+                      Enable Order Alerts
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => openPolicyModal('privacy')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-semibold text-emerald-300 hover:border-emerald-400/50 transition-colors whitespace-nowrap"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    Privacy Policy
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSupportOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-bold text-yellow-300 hover:bg-amber-500/25 transition-colors whitespace-nowrap"
+                  >
+                    <Headphones className="w-3.5 h-3.5 text-yellow-400" />
+                    {t.supportChat}
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Direct App Download QR Code Section at End of App */}
           <QRDownloadFooter
             onOpenRoleSetup={() => {
@@ -4605,17 +5166,23 @@ export default function App() {
             onOpenPolicy={openPolicyModal}
           />
 
-          {/* Clean Black & Gold Fixed Bottom Tab Navigation (Mobile / Tablet, Scoped by Role) */}
-          <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0B10]/95 backdrop-blur-xl border-t border-amber-500/25 shadow-[0_-8px_25px_rgba(0,0,0,0.45)] pb-safe no-print">
+          {/* Clean Black & Gold Fixed Bottom Tab Navigation (Always visible at bottom for Customer; Mobile/Tablet for other roles) */}
+          <nav
+            className={`${
+              effectiveRole === 'customer' ? '' : 'lg:hidden'
+            } fixed bottom-0 left-0 right-0 z-40 bg-[#0B0B10]/95 backdrop-blur-xl border-t border-amber-500/25 shadow-[0_-8px_25px_rgba(0,0,0,0.45)] pb-safe no-print`}
+          >
             <div
-              className={`grid h-16 items-center ${
-                visibleTabs.length === 2
-                  ? 'grid-cols-2'
-                  : visibleTabs.length === 3
-                    ? 'grid-cols-3'
-                    : visibleTabs.length === 4
-                      ? 'grid-cols-4'
-                      : 'grid-cols-5'
+              className={`max-w-3xl mx-auto grid h-16 items-center ${
+                effectiveRole === 'customer'
+                  ? 'grid-cols-3'
+                  : visibleTabs.length === 2
+                    ? 'grid-cols-2'
+                    : visibleTabs.length === 3
+                      ? 'grid-cols-3'
+                      : visibleTabs.length === 4
+                        ? 'grid-cols-4'
+                        : 'grid-cols-5'
               }`}
             >
               {visibleTabs.map(({ id, mobileLabel, Icon }) => {
@@ -4647,6 +5214,22 @@ export default function App() {
                   </button>
                 );
               })}
+
+              {effectiveRole === 'customer' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById('customer-bottom-menu');
+                    if (el) {
+                      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                  }}
+                  className="relative flex flex-col items-center justify-center min-h-[48px] text-zinc-400 hover:text-yellow-300 transition-colors"
+                >
+                  <Menu className="w-5 h-5" />
+                  <span className="text-[11px] font-display font-bold mt-1">Menu</span>
+                </button>
+              )}
             </div>
           </nav>
 
@@ -4972,6 +5555,8 @@ export default function App() {
                 deliveryRates={deliveryRates}
                 cancellationPolicies={cancellationPolicies}
                 appSettings={appSettings}
+                savedAddresses={savedAddresses}
+                defaultCustomerPhone={savedCustomerPhone}
                 onOpenPolicy={() => openPolicyModal('customer')}
                 onUpdateQty={handleUpdateCartQty}
                 onClearCart={handleClearCart}

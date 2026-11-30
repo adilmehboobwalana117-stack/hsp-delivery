@@ -28,6 +28,7 @@ import {
   OrderItem,
   PaymentMethod,
   Restaurant,
+  SavedAddress,
 } from '../types';
 import { formatPkr } from '../data/pakistanData';
 import { LoyaltyTierInfo } from '../utils/loyalty';
@@ -42,7 +43,7 @@ import { PinPickerMap } from './DeliveryMap';
 import { FoodImage } from './FoodImage';
 import { LoyaltyBadge } from './LoyaltyBadge';
 import { resolveAdvertisingConfig } from '../utils/advertising';
-import { compressImageFile } from '../utils/imageUpload';
+import { uploadOrderAssetImage } from '../utils/storageUpload';
 
 interface CheckoutDrawerProps {
   open: boolean;
@@ -57,6 +58,8 @@ interface CheckoutDrawerProps {
   deliveryRates?: DeliveryRates;
   cancellationPolicies?: CancellationPolicies;
   appSettings?: AppSettings;
+  savedAddresses?: SavedAddress[];
+  defaultCustomerPhone?: string;
   onOpenPolicy?: () => void;
   onUpdateQty: (menuItemId: string, delta: number) => void;
   onClearCart: () => void;
@@ -92,6 +95,8 @@ export function CheckoutDrawer({
   deliveryRates,
   cancellationPolicies,
   appSettings,
+  savedAddresses = [],
+  defaultCustomerPhone,
   onOpenPolicy,
   onUpdateQty,
   onClearCart,
@@ -106,17 +111,18 @@ export function CheckoutDrawer({
   const globalMinOrderPkr = Math.max(0, Math.round(appSettings?.globalMinOrderPkr ?? 0));
   const orderingPaused =
     appSettings?.acceptingOrders === false || Boolean(appSettings?.maintenanceMode);
+  const latestSavedAddress = savedAddresses[0];
   const [customerName, setCustomerName] = useState(defaultCustomerName || 'Ali Raza');
-  const [customerPhone, setCustomerPhone] = useState('+92 300 1234567');
+  const [customerPhone, setCustomerPhone] = useState(defaultCustomerPhone || '+92 300 1234567');
   const [deliveryAddress, setDeliveryAddress] = useState(
-    `House 18-A, ${cityConfig.popularAreas[0]}, ${cityConfig.name}`
+    latestSavedAddress?.address || `House 18-A, ${cityConfig.popularAreas[0]}, ${cityConfig.name}`
   );
   const [deliveryNotes, setDeliveryNotes] = useState('Call at main gate upon arrival');
   const [pinnedLocation, setPinnedLocation] = useState<LatLng>({
-    lat: cityConfig.center.lat + 0.008,
-    lng: cityConfig.center.lng + 0.007,
+    lat: latestSavedAddress?.lat ?? cityConfig.center.lat + 0.008,
+    lng: latestSavedAddress?.lng ?? cityConfig.center.lng + 0.007,
   });
-  const [locationPinned, setLocationPinned] = useState(false);
+  const [locationPinned, setLocationPinned] = useState(Boolean(latestSavedAddress));
   const [locatingGps, setLocatingGps] = useState(false);
   const [gpsStatusMsg, setGpsStatusMsg] = useState<string | null>(null);
 
@@ -149,10 +155,18 @@ export function CheckoutDrawer({
     if (!file) return;
     setError(null);
     try {
-      const compressed = await compressImageFile(file, 720, 0.72);
-      setPaymentProofImage(compressed);
-    } catch {
-      setError('Could not process screenshot. Please select a valid JPG/PNG image.');
+      const downloadUrl = await uploadOrderAssetImage(
+        file,
+        'payment-proofs',
+        restaurant?.id || 'checkout'
+      );
+      setPaymentProofImage(downloadUrl);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not upload payment screenshot. Please select a valid JPG/PNG image.'
+      );
     }
   };
 

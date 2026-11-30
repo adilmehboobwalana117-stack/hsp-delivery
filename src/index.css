@@ -248,17 +248,115 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Clean Print Mode for Receipts, Rider Statements, Business Slips & QR Posters */
+/* Strict Isolated Print Portal & Adaptive Paper Size Rules */
 .print-only {
   display: none;
 }
 
+#hsp-isolated-print-root {
+  display: none;
+}
+
+/* On-Screen Preview + Print Thermal Layout Adaptation (80mm / 58mm POS Rolls) */
+.hsp-print-doc {
+  color: #0f172a;
+  background: #ffffff;
+  font-family: var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.hsp-print-doc table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.hsp-print-thermal {
+  font-size: 11px !important;
+  line-height: 1.35 !important;
+}
+
+.hsp-print-thermal h1,
+.hsp-print-thermal h2 {
+  font-size: 13px !important;
+  line-height: 1.25 !important;
+}
+
+.hsp-print-thermal h3 {
+  font-size: 11.5px !important;
+}
+
+.hsp-print-thermal .hsp-print-header-row {
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 4px !important;
+}
+
+.hsp-print-thermal .hsp-print-header-row > div {
+  text-align: left !important;
+}
+
+.hsp-print-thermal .hsp-print-grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 6px !important;
+}
+
+.hsp-print-thermal table th,
+.hsp-print-thermal table td {
+  font-size: 10px !important;
+  padding-top: 3px !important;
+  padding-bottom: 3px !important;
+}
+
+.hsp-print-size-58mm {
+  font-size: 9.5px !important;
+}
+
+.hsp-print-size-58mm h1,
+.hsp-print-size-58mm h2 {
+  font-size: 11.5px !important;
+}
+
+.hsp-print-size-58mm table th,
+.hsp-print-size-58mm table td {
+  font-size: 9px !important;
+}
+
+.hsp-print-size-58mm svg {
+  max-width: 135px !important;
+  height: auto !important;
+}
+
+.hsp-print-size-80mm svg {
+  max-width: 175px !important;
+  height: auto !important;
+}
+
 @media print {
   @page {
-    margin: 12mm;
+    margin: 10mm;
   }
 
+  html,
   body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* BULLETPROOF ISOLATION: When PrintManager has an active print job, hide EVERY element except #hsp-isolated-print-root */
+  body.hsp-isolated-printing > *:not(#hsp-isolated-print-root) {
+    display: none !important;
+  }
+
+  body.hsp-isolated-printing > #hsp-isolated-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
     background: #ffffff !important;
     color: #0f172a !important;
   }

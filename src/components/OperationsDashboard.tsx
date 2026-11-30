@@ -100,8 +100,10 @@ import {
   resolveDeliveryRates,
   resolveGuaranteedRiderDeliveryPayPkr,
 } from '../utils/pricing';
-import { downloadCsv, triggerPrintWithTitle } from '../utils/exportPrint';
-import { compressFoodImage } from '../utils/sound';
+import { downloadCsv } from '../utils/exportPrint';
+import { usePrintManager } from '../context/PrintManagerContext';
+import { PrintableAdminOrderInvoice } from './PrintableDocuments';
+import { uploadMenuImage } from '../utils/storageUpload';
 import { formatTimeRange } from '../utils/storeHours';
 import { FoodImage } from './FoodImage';
 import { AdminPoliciesPanel } from './AdminPoliciesPanel';
@@ -420,9 +422,8 @@ export function OperationsDashboard({
   const [reportMonth, setReportMonth] = useState<string>(new Date().toISOString().slice(0, 7));
   const [bizReportSearch, setBizReportSearch] = useState<string>('');
   const [bizReportDeliveredOnly, setBizReportDeliveredOnly] = useState<boolean>(true);
+  const { openPrintJob } = usePrintManager();
   const [confirmDeleteBizId, setConfirmDeleteBizId] = useState<string | null>(null);
-  const [adminPrintOrder, setAdminPrintOrder] = useState<Order | null>(null);
-  const [adminPrintDailyReport, setAdminPrintDailyReport] = useState<boolean>(false);
 
   // Business Per-Order Platform Fee Deduction & End-of-Day Settlement Controls
   const activePlatformFeePercent = resolveBusinessFeePercent(appSettings);
@@ -472,17 +473,12 @@ export function OperationsDashboard({
   const [riderReportCity, setRiderReportCity] = useState<string>('ALL');
   const [riderReportRiderId, setRiderReportRiderId] = useState<string>('ALL');
   const [riderReportSearch, setRiderReportSearch] = useState<string>('');
-  const [adminPrintRiderReport, setAdminPrintRiderReport] = useState<boolean>(false);
 
   // Separate Salary Sections view + Individual Printable Reports (Staff / Rider / Business Owner)
   const [salarySectionView, setSalarySectionView] = useState<'all' | 'riders' | 'staff'>('all');
   const [quickReportType, setQuickReportType] = useState<'rider' | 'business' | 'staff'>('rider');
   const [quickReportTargetId, setQuickReportTargetId] = useState<string>('');
   const [individualReportPreview, setIndividualReportPreview] = useState<{
-    type: 'staff' | 'rider' | 'business';
-    targetId: string;
-  } | null>(null);
-  const [adminPrintIndividual, setAdminPrintIndividual] = useState<{
     type: 'staff' | 'rider' | 'business';
     targetId: string;
   } | null>(null);
@@ -1789,33 +1785,208 @@ export function OperationsDashboard({
   ]);
 
   const handlePrintAdminRiderReport = () => {
-    setAdminPrintOrder(null);
-    setAdminPrintDailyReport(false);
-    setAdminPrintIndividual(null);
-    setAdminPrintRiderReport(true);
-    const cleanup = () => {
-      setAdminPrintRiderReport(false);
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    window.setTimeout(() => {
-      triggerPrintWithTitle(`HSP-Rider-${riderReportMode}-Payout-Report-${riderPeriodKey}`);
-    }, 60);
+    openPrintJob({
+      title: `HSP-Rider-${riderReportMode}-Payout-Report-${riderPeriodKey}`,
+      subtitle: `Riders ${riderReportMode.toUpperCase()} Payout & Distance Report · ${riderPeriodLabel}`,
+      category: 'report',
+      defaultSize: 'a4',
+      content: (
+        <div className="space-y-4 text-slate-900">
+          <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-start gap-4 hsp-print-header-row">
+            <div>
+              <h2 className="text-lg font-extrabold">
+                HSP delivery — Riders {riderReportMode.toUpperCase()} Payout &amp; Distance Report
+              </h2>
+              <p className="text-xs text-slate-600">
+                Period: {riderPeriodLabel} ·{' '}
+                {riderReportRiderId === 'ALL'
+                  ? 'All Riders'
+                  : riders.find((r) => r.id === riderReportRiderId)?.name || 'Rider'}
+              </p>
+            </div>
+            <div className="text-right text-xs space-y-0.5">
+              <p>
+                Delivered Trips: <strong>{riderReportData.totalTrips}</strong>
+              </p>
+              <p className="font-mono-tabular">
+                Total Distance:{' '}
+                <strong>{riderReportData.totalDistanceKm.toFixed(1)} km</strong> (Avg{' '}
+                {riderReportData.avgDistancePerTripKm.toFixed(1)} km/order)
+              </p>
+              <p className="font-bold">
+                Total Payable to Riders: {formatPkr(riderReportData.totalPayableToRiders)}
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="text-xs font-extrabold uppercase mb-1.5 text-slate-700">
+              Rider Summary — Distance Traveled &amp; Payouts
+            </h3>
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b-2 border-slate-300">
+                  <th className="py-1.5 text-left">Rider &amp; ID</th>
+                  <th className="py-1.5 text-right">Trips</th>
+                  <th className="py-1.5 text-right">Total KM</th>
+                  <th className="py-1.5 text-right">Delivery Pay</th>
+                  <th className="py-1.5 text-right">Tips</th>
+                  {riderReportMode === 'monthly' && (
+                    <th className="py-1.5 text-right">Base+Bonus</th>
+                  )}
+                  <th className="py-1.5 text-right">COD Cash</th>
+                  <th className="py-1.5 text-right">Payable</th>
+                  <th className="py-1.5 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {riderReportData.rows.map((row) => (
+                  <tr key={row.rider.id} className="border-b border-slate-200">
+                    <td className="py-1.5 font-bold">
+                      {row.rider.name} ({row.rider.loginId})
+                    </td>
+                    <td className="py-1.5 text-right font-mono-tabular">{row.tripsCount}</td>
+                    <td className="py-1.5 text-right font-mono-tabular font-bold">
+                      {row.totalDistanceKm.toFixed(1)} km
+                    </td>
+                    <td className="py-1.5 text-right font-mono-tabular">
+                      {formatPkr(row.deliveryPayPkr)}
+                    </td>
+                    <td className="py-1.5 text-right font-mono-tabular">
+                      {formatPkr(row.tipsPkr)}
+                    </td>
+                    {riderReportMode === 'monthly' && (
+                      <td className="py-1.5 text-right font-mono-tabular">
+                        {formatPkr(row.monthlyBasePkr + row.walletBonusPkr)}
+                      </td>
+                    )}
+                    <td className="py-1.5 text-right font-mono-tabular">
+                      {formatPkr(row.codCashPkr)}
+                    </td>
+                    <td className="py-1.5 text-right font-mono-tabular font-bold">
+                      {formatPkr(row.netPayableToRiderPkr)}
+                    </td>
+                    <td className="py-1.5 text-right uppercase">{row.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-slate-900 font-extrabold">
+                  <td className="py-2">FLEET TOTAL</td>
+                  <td className="py-2 text-right font-mono-tabular">
+                    {riderReportData.totalTrips}
+                  </td>
+                  <td className="py-2 text-right font-mono-tabular">
+                    {riderReportData.totalDistanceKm.toFixed(1)} km
+                  </td>
+                  <td className="py-2 text-right font-mono-tabular">
+                    {formatPkr(riderReportData.rows.reduce((s, r) => s + r.deliveryPayPkr, 0))}
+                  </td>
+                  <td className="py-2 text-right font-mono-tabular">
+                    {formatPkr(riderReportData.rows.reduce((s, r) => s + r.tipsPkr, 0))}
+                  </td>
+                  {riderReportMode === 'monthly' && (
+                    <td className="py-2 text-right font-mono-tabular">
+                      {formatPkr(
+                        riderReportData.rows.reduce(
+                          (s, r) => s + r.monthlyBasePkr + r.walletBonusPkr,
+                          0
+                        )
+                      )}
+                    </td>
+                  )}
+                  <td className="py-2 text-right font-mono-tabular">
+                    {formatPkr(riderReportData.totalCodCash)}
+                  </td>
+                  <td className="py-2 text-right font-mono-tabular">
+                    {formatPkr(riderReportData.totalPayableToRiders)}
+                  </td>
+                  <td className="py-2 text-right">—</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          {riderReportData.filteredTrips.length > 0 && (
+            <div>
+              <h3 className="text-xs font-extrabold uppercase mb-1.5 text-slate-700">
+                Itemized Delivered Orders &amp; Per-Order Distance ({riderReportData.filteredTrips.length} orders)
+              </h3>
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b-2 border-slate-300">
+                    <th className="py-1.5 text-left">Order</th>
+                    <th className="py-1.5 text-left">Rider</th>
+                    <th className="py-1.5 text-left">Pickup → Drop-off</th>
+                    <th className="py-1.5 text-right">Distance (km)</th>
+                    <th className="py-1.5 text-right">Rider Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {riderReportData.filteredTrips.map((t) => {
+                    const rObj = riders.find((r) => r.id === t.riderId);
+                    return (
+                      <tr key={t.id} className="border-b border-slate-200">
+                        <td className="py-1 font-mono-tabular font-bold">{t.orderCode}</td>
+                        <td className="py-1">{rObj?.name || t.riderId}</td>
+                        <td className="py-1">
+                          {t.restaurantName} → {t.dropoffArea}
+                        </td>
+                        <td className="py-1 text-right font-mono-tabular font-bold">
+                          {t.distanceKm.toFixed(1)} km
+                        </td>
+                        <td className="py-1 text-right font-mono-tabular">
+                          {formatPkr(t.deliveryFeePkr + t.tipPkr)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-900 font-extrabold">
+                    <td colSpan={3} className="py-1.5">
+                      TOTAL DELIVERED DISTANCE &amp; TRIP EARNINGS
+                    </td>
+                    <td className="py-1.5 text-right font-mono-tabular">
+                      {riderReportData.filteredTripsTotalDistanceKm.toFixed(1)} km
+                    </td>
+                    <td className="py-1.5 text-right font-mono-tabular">
+                      {formatPkr(
+                        riderReportData.filteredTripsTotalDeliveryPay +
+                          riderReportData.filteredTripsTotalTips
+                      )}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+
+          <div className="text-xs font-extrabold flex flex-wrap justify-between gap-2 pt-2 border-t border-slate-300">
+            <span>COD Cash Held (Online Rs. 0): {formatPkr(riderReportData.totalCodCash)}</span>
+            <span className="font-mono-tabular">
+              Paid: {formatPkr(riderReportData.totalPaidToRiders)} / Total Payable:{' '}
+              {formatPkr(riderReportData.totalPayableToRiders)}
+            </span>
+          </div>
+        </div>
+      ),
+    });
   };
 
   const handlePrintAdminOrderSlip = (order: Order) => {
-    setAdminPrintDailyReport(false);
-    setAdminPrintRiderReport(false);
-    setAdminPrintIndividual(null);
-    setAdminPrintOrder(order);
-    const cleanup = () => {
-      setAdminPrintOrder(null);
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    window.setTimeout(() => {
-      triggerPrintWithTitle(`HSP-Invoice-${order.orderCode}`);
-    }, 60);
+    openPrintJob({
+      title: `HSP-Invoice-${order.orderCode}`,
+      subtitle: `Official Order Invoice · ${order.orderCode} (${order.restaurantName})`,
+      category: 'receipt',
+      defaultSize: 'a5',
+      content: (
+        <PrintableAdminOrderInvoice
+          order={order}
+          liveDeliveryRates={liveDeliveryRates}
+        />
+      ),
+    });
   };
 
   const handlePrintIndividualReport = (
@@ -1823,18 +1994,282 @@ export function OperationsDashboard({
     targetId: string,
     titleSlug: string
   ) => {
-    setAdminPrintOrder(null);
-    setAdminPrintDailyReport(false);
-    setAdminPrintRiderReport(false);
-    setAdminPrintIndividual({ type, targetId });
-    const cleanup = () => {
-      setAdminPrintIndividual(null);
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    window.setTimeout(() => {
-      triggerPrintWithTitle(`HSP-${type}-Report-${titleSlug.replace(/[^a-zA-Z0-9_-]+/g, '-')}`);
-    }, 60);
+    const staffObj = type === 'staff' ? staffMembers.find((s) => s.id === targetId) : null;
+    const staffSalary =
+      type === 'staff' ? staffPayrollRows.find((s) => s.targetId === targetId) : null;
+    const riderRow =
+      type === 'rider' ? riderReportData.rows.find((r) => r.rider.id === targetId) : null;
+    const riderFallback =
+      type === 'rider' ? riders.find((r) => r.id === targetId) : null;
+    const riderSalary =
+      type === 'rider' ? riderPayrollRows.find((r) => r.targetId === targetId) : null;
+    const bizObj = type === 'business' ? restaurants.find((b) => b.id === targetId) : null;
+    const bizPayoutRow =
+      type === 'business'
+        ? businessPayoutRows.find((r) => r.record.restaurantId === targetId)
+        : null;
+
+    openPrintJob({
+      title: `HSP-${type}-Report-${titleSlug.replace(/[^a-zA-Z0-9_-]+/g, '-')}`,
+      subtitle: `Individual ${type === 'staff' ? 'Staff' : type === 'rider' ? 'Rider' : 'Business'} Report · ${titleSlug}`,
+      category: 'report',
+      defaultSize: 'a4',
+      content: (
+        <div className="space-y-4 text-slate-900">
+          <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-start gap-4 hsp-print-header-row">
+            <div>
+              <h2 className="text-lg font-extrabold">
+                HSP delivery — Individual{' '}
+                {type === 'staff'
+                  ? 'Staff Employee Salary & Profile'
+                  : type === 'rider'
+                    ? 'Rider Distance & Payout'
+                    : 'Business Owner Sales & Payout'}{' '}
+                Report
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Generated:{' '}
+                {new Date().toLocaleString('en-PK', { dateStyle: 'medium', timeStyle: 'short' })}
+              </p>
+            </div>
+            <div className="text-right text-xs">
+              <p className="font-extrabold text-sm">
+                {type === 'staff'
+                  ? staffObj?.name
+                  : type === 'rider'
+                    ? riderRow?.rider.name || riderFallback?.name
+                    : bizObj?.name}
+              </p>
+              <p className="font-mono-tabular text-slate-600">
+                {type === 'staff'
+                  ? `ID: ${staffObj?.loginId || ''}`
+                  : type === 'rider'
+                    ? `ID: ${riderRow?.rider.loginId || riderFallback?.loginId || ''}`
+                    : `ID: ${bizObj?.businessLoginId || 'N/A'}`}
+              </p>
+            </div>
+          </div>
+
+          {type === 'staff' && staffObj && (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-4 border-b border-slate-200 pb-3 hsp-print-grid">
+                <div className="space-y-1">
+                  <p>
+                    <strong>Role:</strong> {staffObj.role.toUpperCase()}
+                  </p>
+                  <p>
+                    <strong>City:</strong> {staffObj.city}
+                  </p>
+                  <p>
+                    <strong>Phone:</strong> {staffObj.phone}
+                  </p>
+                  <p>
+                    <strong>Email:</strong> {staffObj.email || 'N/A'}
+                  </p>
+                </div>
+                <div className="space-y-1 text-right">
+                  <p>
+                    <strong>Payroll Month:</strong> {currentMonthLabel}
+                  </p>
+                  <p>
+                    <strong>Account Status:</strong> {staffObj.active ? 'ACTIVE' : 'SUSPENDED'}
+                  </p>
+                  <p>
+                    <strong>Salary Status:</strong> {(staffSalary?.status || 'pending').toUpperCase()}
+                  </p>
+                  {staffSalary?.paidAt && (
+                    <p>
+                      <strong>Paid On:</strong>{' '}
+                      {new Date(staffSalary.paidAt).toLocaleDateString('en-PK')}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <table className="w-full border-collapse text-xs">
+                <thead>
+                  <tr className="border-b-2 border-slate-300">
+                    <th className="py-2 text-left">Salary Component</th>
+                    <th className="py-2 text-right">Amount (PKR)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="border-b border-slate-200">
+                    <td className="py-2">Monthly Base Salary</td>
+                    <td className="py-2 text-right font-mono-tabular">
+                      {formatPkr(staffSalary?.baseSalaryPkr ?? staffObj.monthlySalaryPkr)}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-slate-200">
+                    <td className="py-2">Performance Bonus</td>
+                    <td className="py-2 text-right font-mono-tabular">
+                      +{formatPkr(staffSalary?.bonusPkr ?? 0)}
+                    </td>
+                  </tr>
+                  <tr className="border-b border-slate-200">
+                    <td className="py-2">Deductions</td>
+                    <td className="py-2 text-right font-mono-tabular">
+                      -{formatPkr(staffSalary?.deductionPkr ?? 0)}
+                    </td>
+                  </tr>
+                  <tr className="border-t-2 border-slate-900 font-extrabold text-sm">
+                    <td className="py-2.5">Net Payable Salary</td>
+                    <td className="py-2.5 text-right font-mono-tabular">
+                      {formatPkr(staffSalary?.netAmountPkr ?? staffObj.monthlySalaryPkr)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {type === 'rider' && (riderRow || riderFallback) && (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-4 border-b border-slate-200 pb-3 hsp-print-grid">
+                <div className="space-y-1">
+                  <p>
+                    <strong>Period:</strong> {riderPeriodLabel}
+                  </p>
+                  <p>
+                    <strong>City:</strong> {(riderRow?.rider || riderFallback)?.city}
+                  </p>
+                  <p>
+                    <strong>Phone:</strong> {(riderRow?.rider || riderFallback)?.phone}
+                  </p>
+                  <p>
+                    <strong>Vehicle:</strong> {(riderRow?.rider || riderFallback)?.vehicleType} (
+                    {(riderRow?.rider || riderFallback)?.vehiclePlate})
+                  </p>
+                </div>
+                <div className="space-y-1 text-right">
+                  <p>
+                    <strong>Delivered Trips:</strong> {riderRow?.tripsCount ?? 0}
+                  </p>
+                  <p className="font-mono-tabular">
+                    <strong>Total Distance:</strong> {(riderRow?.totalDistanceKm ?? 0).toFixed(1)} km
+                    (Avg {(riderRow?.avgDistanceKm ?? 0).toFixed(1)} km/order)
+                  </p>
+                  <p className="font-mono-tabular">
+                    <strong>Delivery Pay + Tips:</strong>{' '}
+                    {formatPkr((riderRow?.deliveryPayPkr ?? 0) + (riderRow?.tipsPkr ?? 0))}
+                  </p>
+                  <p className="font-mono-tabular font-bold text-sm">
+                    <strong>Total Payable:</strong>{' '}
+                    {formatPkr(riderRow?.netPayableToRiderPkr ?? riderSalary?.netAmountPkr ?? 0)}
+                  </p>
+                </div>
+              </div>
+              {riderRow && riderRow.trips.length > 0 && (
+                <table className="w-full border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b-2 border-slate-300">
+                      <th className="py-1.5 text-left">Order</th>
+                      <th className="py-1.5 text-left">Pickup → Drop-off</th>
+                      <th className="py-1.5 text-right">Distance (km)</th>
+                      <th className="py-1.5 text-right">Rider Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {riderRow.trips.map((t) => (
+                      <tr key={t.id} className="border-b border-slate-200">
+                        <td className="py-1.5 font-mono-tabular font-bold">{t.orderCode}</td>
+                        <td className="py-1.5">
+                          {t.restaurantName} → {t.dropoffArea}
+                        </td>
+                        <td className="py-1.5 text-right font-mono-tabular font-bold">
+                          {t.distanceKm.toFixed(1)} km
+                        </td>
+                        <td className="py-1.5 text-right font-mono-tabular">
+                          {formatPkr(t.deliveryFeePkr + t.tipPkr)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <div className="flex justify-between font-extrabold pt-2 border-t-2 border-slate-900">
+                <span>COD Cash Collected: {formatPkr(riderRow?.codCashPkr ?? 0)}</span>
+                <span>
+                  Status: {(riderRow?.status || riderSalary?.status || 'pending').toUpperCase()}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {type === 'business' && bizObj && bizPayoutRow && (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-4 border-b border-slate-200 pb-3 hsp-print-grid">
+                <div className="space-y-1">
+                  <p>
+                    <strong>Period:</strong> {activeBizPeriodLabel}
+                  </p>
+                  <p>
+                    <strong>City:</strong> {bizObj.city}
+                  </p>
+                  <p>
+                    <strong>Address:</strong> {bizObj.address}
+                  </p>
+                  <p className="font-mono-tabular">
+                    <strong>Store GPS:</strong> {bizObj.lat.toFixed(5)}, {bizObj.lng.toFixed(5)}
+                  </p>
+                </div>
+                <div className="space-y-1 text-right">
+                  <p>
+                    <strong>Delivered Orders:</strong> {bizPayoutRow.orderCount}
+                  </p>
+                  <p className="font-mono-tabular">
+                    <strong>Gross Sales:</strong> {formatPkr(bizPayoutRow.record.grossSubtotalPkr)}
+                  </p>
+                  <p className="font-mono-tabular">
+                    <strong>Fee / Deduction:</strong> {formatPkr(bizPayoutRow.record.commissionPkr)}
+                  </p>
+                  <p className="font-mono-tabular font-bold text-sm">
+                    <strong>Net Payable:</strong> {formatPkr(bizPayoutRow.record.netPayablePkr)}
+                  </p>
+                  <p className="font-mono-tabular font-bold">
+                    <strong>Amount Paid:</strong>{' '}
+                    {formatPkr(
+                      bizPayoutRow.record.status === 'paid'
+                        ? bizPayoutRow.record.netPayablePkr
+                        : 0
+                    )}{' '}
+                    ({bizPayoutRow.record.status.toUpperCase()} · {bizPayoutRow.record.payoutMethod}
+                    {bizPayoutRow.record.paymentRef ? ` · Ref ${bizPayoutRow.record.paymentRef}` : ''})
+                  </p>
+                </div>
+              </div>
+              {bizPayoutRow.deliveredOrders.length > 0 && (
+                <table className="w-full border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b-2 border-slate-300">
+                      <th className="py-1.5 text-left">Order</th>
+                      <th className="py-1.5 text-left">Customer</th>
+                      <th className="py-1.5 text-left">Method</th>
+                      <th className="py-1.5 text-right">Order Payable</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bizPayoutRow.deliveredOrders.map((ord) => (
+                      <tr key={ord.id} className="border-b border-slate-200">
+                        <td className="py-1.5 font-mono-tabular font-bold">{ord.orderCode}</td>
+                        <td className="py-1.5">{ord.customerName}</td>
+                        <td className="py-1.5">{ord.paymentMethod}</td>
+                        <td className="py-1.5 text-right font-mono-tabular">
+                          {formatPkr(ord.subtotalPkr || ord.totalPkr)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          <div className="border-t border-dashed border-slate-300 pt-2.5 text-center text-[11px] text-slate-500">
+            HSP delivery — Official Individual Report · Confidential
+          </div>
+        </div>
+      ),
+    });
   };
 
   const pendingWhatsAppOrders = useMemo(
@@ -1848,24 +2283,305 @@ export function OperationsDashboard({
   );
 
   const handlePrintAdminDailyReport = () => {
-    setAdminPrintOrder(null);
-    setAdminPrintRiderReport(false);
-    setAdminPrintIndividual(null);
-    setAdminPrintDailyReport(true);
-    const cleanup = () => {
-      setAdminPrintDailyReport(false);
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    window.setTimeout(() => {
-      const bizLabel =
-        reportBizId === 'ALL'
-          ? 'All-Businesses'
-          : (restaurants.find((r) => r.id === reportBizId)?.name || 'Business').replace(/\s+/g, '-');
-      triggerPrintWithTitle(
-        `HSP-Business-${bizReportMode}-Report-${bizLabel}-${activeBizPeriodKey}`
-      );
-    }, 60);
+    const bizLabel =
+      reportBizId === 'ALL'
+        ? 'All-Businesses'
+        : (restaurants.find((r) => r.id === reportBizId)?.name || 'Business').replace(/\s+/g, '-');
+    openPrintJob({
+      title: `HSP-Business-${bizReportMode}-Report-${bizLabel}-${activeBizPeriodKey}`,
+      subtitle: `End-of-Day (${bizReportMode.toUpperCase()}) Business Fee & Orders Report · ${activeBizPeriodLabel}`,
+      category: 'report',
+      defaultSize: 'a4',
+      content: (
+        <div className="space-y-4 text-slate-900">
+          <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-start gap-3 hsp-print-header-row">
+            <div>
+              <h2 className="text-lg font-extrabold">
+                HSP delivery — End-of-Day ({bizReportMode.toUpperCase()}) Orders &amp; Business Fee
+                Deduction Report
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Filter:{' '}
+                {reportBizId === 'ALL'
+                  ? 'All Businesses'
+                  : restaurants.find((r) => r.id === reportBizId)?.name || 'Store'}{' '}
+                · Period: {activeBizPeriodLabel} · Platform Fee Rate: {activePlatformFeePercent}%
+                (Delivered Only)
+              </p>
+            </div>
+            <div className="text-right text-xs font-mono-tabular">
+              <p>Delivered Orders: {adminDailyReportTotals.validCount}</p>
+              <p>Gross Item Sales: {formatPkr(adminDailyReportTotals.subtotalPkr)}</p>
+              <p className="font-bold">
+                Platform Fee Deducted: -{formatPkr(adminDailyReportTotals.feeDeductedPkr)}
+              </p>
+              <p className="font-bold">
+                Net Business Payable: {formatPkr(adminDailyReportTotals.netBusinessPayoutPkr)}
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="text-xs font-extrabold uppercase mb-1.5">
+              Business Owners End-of-Day Fee &amp; Payout Summary ({activeBizPeriodLabel})
+            </h3>
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b-2 border-slate-300">
+                  <th className="py-1.5 text-left">Business</th>
+                  <th className="py-1.5 text-right">Delivered</th>
+                  <th className="py-1.5 text-right">Gross Sales</th>
+                  <th className="py-1.5 text-right">Fee</th>
+                  <th className="py-1.5 text-right">Ads</th>
+                  <th className="py-1.5 text-right">Net Payable</th>
+                  <th className="py-1.5 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredBusinessPayouts
+                  .filter(({ record }) => reportBizId === 'ALL' || record.restaurantId === reportBizId)
+                  .map(({ record, orderCount, adChargesDeductedPkr }) => (
+                    <tr key={record.id} className="border-b border-slate-200">
+                      <td className="py-1.5 font-bold">{record.restaurantName}</td>
+                      <td className="py-1.5 text-right font-mono-tabular">{orderCount}</td>
+                      <td className="py-1.5 text-right font-mono-tabular">
+                        {formatPkr(record.grossSubtotalPkr)}
+                      </td>
+                      <td className="py-1.5 text-right font-mono-tabular">
+                        -{formatPkr(record.commissionPkr)}
+                      </td>
+                      <td className="py-1.5 text-right font-mono-tabular">
+                        -{formatPkr(adChargesDeductedPkr)}
+                      </td>
+                      <td className="py-1.5 text-right font-mono-tabular font-bold">
+                        {formatPkr(record.netPayablePkr)}
+                      </td>
+                      <td className="py-1.5 text-right uppercase">
+                        {record.status === 'paid' ? 'SETTLED' : 'PENDING'}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div>
+            <h3 className="text-xs font-extrabold uppercase mb-1.5">
+              Itemized End-of-Day Orders ({adminDailyReportOrders.length})
+            </h3>
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b-2 border-slate-300">
+                  <th className="py-1.5 text-left">Order</th>
+                  <th className="py-1.5 text-left">Business</th>
+                  <th className="py-1.5 text-left">Customer</th>
+                  <th className="py-1.5 text-left">Method</th>
+                  <th className="py-1.5 text-right">Subtotal</th>
+                  <th className="py-1.5 text-right">Fee ({activePlatformFeePercent}%)</th>
+                  <th className="py-1.5 text-right">Net Payout</th>
+                </tr>
+              </thead>
+              <tbody>
+                {adminDailyReportOrders.map((ord) => {
+                  const feeInfo = calculateOrderFeeBreakdown(ord, activePlatformFeePercent);
+                  return (
+                    <tr key={ord.id} className="border-b border-slate-200">
+                      <td className="py-1.5 font-mono-tabular font-bold">{ord.orderCode}</td>
+                      <td className="py-1.5">{ord.restaurantName}</td>
+                      <td className="py-1.5">{ord.customerName}</td>
+                      <td className="py-1.5">{ord.paymentMethod}</td>
+                      <td className="py-1.5 text-right font-mono-tabular">
+                        {formatPkr(feeInfo.itemSubtotalPkr)}
+                      </td>
+                      <td className="py-1.5 text-right font-mono-tabular">
+                        {feeInfo.isEligible ? `-${formatPkr(feeInfo.feeDeductedPkr)}` : '—'}
+                      </td>
+                      <td className="py-1.5 text-right font-mono-tabular font-bold">
+                        {feeInfo.isEligible ? formatPkr(feeInfo.netBusinessPayoutPkr) : 'Pending'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="text-sm font-extrabold flex flex-wrap justify-between gap-2 pt-2 border-t-2 border-slate-900 font-mono-tabular">
+            <span>
+              Gross Delivered: {formatPkr(adminDailyReportTotals.subtotalPkr)} · Fee Deducted: -
+              {formatPkr(adminDailyReportTotals.feeDeductedPkr)}
+            </span>
+            <span>Net Business Payable: {formatPkr(adminDailyReportTotals.netBusinessPayoutPkr)}</span>
+          </div>
+        </div>
+      ),
+    });
+  };
+
+  const handlePrintOperationsOverview = () => {
+    const deliveredOrders = filteredOrders.filter((o) => o.status === 'delivered');
+    const totalGmvPkr = deliveredOrders.reduce((s, o) => s + o.totalPkr, 0);
+    const activeOrdersCount = filteredOrders.filter(
+      (o) => o.status !== 'delivered' && o.status !== 'cancelled'
+    ).length;
+
+    openPrintJob({
+      title: `HSP-delivery-Operations-Report-${new Date().toISOString().slice(0, 10)}`,
+      subtitle: `HSP Operations Executive Summary · ${filteredOrders.length} Orders`,
+      category: 'report',
+      defaultSize: 'a4',
+      content: (
+        <div className="space-y-4 text-slate-900">
+          <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-start gap-3 hsp-print-header-row">
+            <div>
+              <h2 className="text-lg font-extrabold">
+                HSP delivery — Operations Control Center Report
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Generated:{' '}
+                {new Date().toLocaleString('en-PK', { dateStyle: 'medium', timeStyle: 'short' })}
+              </p>
+            </div>
+            <div className="text-right text-xs font-mono-tabular">
+              <p className="font-bold">Delivered GMV: {formatPkr(totalGmvPkr)}</p>
+              <p>
+                Businesses: {restaurants.length} · Riders: {riders.length}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-4 gap-3 text-xs border border-slate-300 rounded-lg p-3 hsp-print-grid">
+            <div>
+              <p className="text-slate-500">Total Filtered Orders</p>
+              <p className="font-mono-tabular font-bold">{filteredOrders.length}</p>
+            </div>
+            <div>
+              <p className="text-slate-500">Delivered Orders</p>
+              <p className="font-mono-tabular font-bold">{deliveredOrders.length}</p>
+            </div>
+            <div>
+              <p className="text-slate-500">Active / In-Progress</p>
+              <p className="font-mono-tabular font-bold">{activeOrdersCount}</p>
+            </div>
+            <div>
+              <p className="text-slate-500">Delivered GMV</p>
+              <p className="font-mono-tabular font-extrabold">{formatPkr(totalGmvPkr)}</p>
+            </div>
+          </div>
+
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="border-b-2 border-slate-300">
+                <th className="py-1.5 text-left">Order</th>
+                <th className="py-1.5 text-left">Business</th>
+                <th className="py-1.5 text-left">Customer</th>
+                <th className="py-1.5 text-left">Method</th>
+                <th className="py-1.5 text-left">Status</th>
+                <th className="py-1.5 text-right">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredOrders.slice(0, 60).map((ord) => (
+                <tr key={ord.id} className="border-b border-slate-200">
+                  <td className="py-1 font-mono-tabular font-bold">{ord.orderCode}</td>
+                  <td className="py-1">{ord.restaurantName}</td>
+                  <td className="py-1">{ord.customerName}</td>
+                  <td className="py-1">{ord.paymentMethod}</td>
+                  <td className="py-1 uppercase">{ord.status.replace(/_/g, ' ')}</td>
+                  <td className="py-1 text-right font-mono-tabular font-semibold">
+                    {formatPkr(ord.totalPkr)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <p className="text-[11px] text-slate-500 text-center pt-2 border-t border-dashed border-slate-300">
+            HSP delivery · Official Operations Summary Report
+          </p>
+        </div>
+      ),
+    });
+  };
+
+  const handlePrintFullPayroll = () => {
+    openPrintJob({
+      title: `HSP-delivery-Payroll-${currentMonthKey}`,
+      subtitle: `Monthly Riders & Staff Payroll Sheet · ${currentMonthLabel}`,
+      category: 'report',
+      defaultSize: 'a4',
+      content: (
+        <div className="space-y-4 text-slate-900">
+          <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-start gap-3 hsp-print-header-row">
+            <div>
+              <h2 className="text-lg font-extrabold">
+                HSP delivery — Monthly Payroll Statement ({currentMonthLabel})
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Riders ({riderPayrollRows.length}) &amp; Staff Employees ({staffPayrollRows.length})
+              </p>
+            </div>
+            <div className="text-right text-xs font-mono-tabular">
+              <p className="font-extrabold">Total Payroll: {formatPkr(payrollSummary.totalNet)}</p>
+              <p>Paid: {formatPkr(payrollSummary.totalPaid)}</p>
+              <p>Pending: {formatPkr(payrollSummary.totalPending)}</p>
+            </div>
+          </div>
+
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="border-b-2 border-slate-300">
+                <th className="py-1.5 text-left">Name</th>
+                <th className="py-1.5 text-left">Role / ID</th>
+                <th className="py-1.5 text-right">Base</th>
+                <th className="py-1.5 text-right">Bonus</th>
+                <th className="py-1.5 text-right">Deduction</th>
+                <th className="py-1.5 text-right">Net Payable</th>
+                <th className="py-1.5 text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payrollRows.map((row) => (
+                <tr key={row.id} className="border-b border-slate-200">
+                  <td className="py-1.5 font-bold">{row.targetName}</td>
+                  <td className="py-1.5">{row.roleLabel}</td>
+                  <td className="py-1.5 text-right font-mono-tabular">
+                    {formatPkr(row.baseSalaryPkr)}
+                  </td>
+                  <td className="py-1.5 text-right font-mono-tabular">
+                    +{formatPkr(row.bonusPkr)}
+                  </td>
+                  <td className="py-1.5 text-right font-mono-tabular">
+                    -{formatPkr(row.deductionPkr)}
+                  </td>
+                  <td className="py-1.5 text-right font-mono-tabular font-bold">
+                    {formatPkr(row.netAmountPkr)}
+                  </td>
+                  <td className="py-1.5 text-right uppercase">{row.status}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-slate-900 font-extrabold">
+                <td colSpan={5} className="py-2">
+                  TOTAL MONTHLY PAYROLL ({payrollRows.length} Personnel)
+                </td>
+                <td className="py-2 text-right font-mono-tabular">
+                  {formatPkr(payrollSummary.totalNet)}
+                </td>
+                <td className="py-2 text-right font-mono-tabular">
+                  {payrollSummary.paidCount}/{payrollRows.length} Paid
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+
+          <p className="text-[11px] text-slate-500 text-center pt-2 border-t border-dashed border-slate-300">
+            HSP delivery · Confidential Monthly Payroll Ledger · {currentMonthLabel}
+          </p>
+        </div>
+      ),
+    });
   };
 
   const pendingBusinesses = useMemo(() => {
@@ -2003,15 +2719,9 @@ export function OperationsDashboard({
 
   return (
     <div className="space-y-6 pb-24">
-      <div
-        className={
-          adminPrintOrder || adminPrintDailyReport || adminPrintRiderReport || adminPrintIndividual
-            ? 'no-print space-y-6'
-            : 'space-y-6'
-        }
-      >
+      <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 bg-[#0E0E14] border border-amber-500/30 rounded-2xl p-5 sm:p-6 shadow-xl print-card">
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-[#0E0E14] border border-amber-500/30 rounded-2xl p-5 sm:p-6 shadow-xl">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-yellow-400">
@@ -2034,7 +2744,7 @@ export function OperationsDashboard({
         <div className="flex flex-wrap items-center gap-2.5 no-print">
           <button
             type="button"
-            onClick={() => triggerPrintWithTitle('HSP-delivery-Operations-Report')}
+            onClick={handlePrintOperationsOverview}
             className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-extrabold hover:border-amber-400 hover:text-yellow-300 transition-colors"
           >
             <Printer className="w-4 h-4 text-yellow-400" />
@@ -3031,11 +3741,13 @@ export function OperationsDashboard({
                                 setUploadingBizCover(true);
                                 setBizCoverSaved(false);
                                 try {
-                                  const compressed = await compressFoodImage(file, 640);
-                                  setBizDraft((p) => ({ ...p, coverImage: compressed }));
-                                  await onUpdateBusinessDetails(biz.id, { coverImage: compressed });
+                                  const downloadUrl = await uploadMenuImage(file, biz.id, 'cover');
+                                  setBizDraft((p) => ({ ...p, coverImage: downloadUrl }));
+                                  await onUpdateBusinessDetails(biz.id, { coverImage: downloadUrl });
                                   setBizCoverSaved(true);
                                   window.setTimeout(() => setBizCoverSaved(false), 3200);
+                                } catch (err) {
+                                  console.error('Store photo upload error:', err);
                                 } finally {
                                   setUploadingBizCover(false);
                                 }
@@ -4171,7 +4883,7 @@ export function OperationsDashboard({
                 <span className="text-zinc-700">·</span>
                 <button
                   type="button"
-                  onClick={() => triggerPrintWithTitle(`HSP-delivery-Payroll-${currentMonthKey}`)}
+                  onClick={handlePrintFullPayroll}
                   className="text-xs font-extrabold text-amber-300 hover:underline inline-flex items-center gap-1"
                 >
                   <Printer className="w-3.5 h-3.5" />
@@ -5303,11 +6015,13 @@ export function OperationsDashboard({
                                   setUploadingProdImg(true);
                                   setAdminProdPhotoSaved(false);
                                   try {
-                                    const compressed = await compressFoodImage(f, 640);
-                                    setProdDraftImage(compressed);
-                                    await onUpdateMenuItem(item.id, { imageUrl: compressed });
+                                    const downloadUrl = await uploadMenuImage(f, item.restaurantId, 'item');
+                                    setProdDraftImage(downloadUrl);
+                                    await onUpdateMenuItem(item.id, { imageUrl: downloadUrl });
                                     setAdminProdPhotoSaved(true);
                                     window.setTimeout(() => setAdminProdPhotoSaved(false), 3200);
+                                  } catch (err) {
+                                    console.error('Product photo upload error:', err);
                                   } finally {
                                     setUploadingProdImg(false);
                                   }
@@ -7326,503 +8040,6 @@ export function OperationsDashboard({
       )}
       </div>
 
-      {/* Print-Only End-of-Day Business Fee Deduction & Orders Report */}
-      {adminPrintDailyReport && (
-        <div className="print-only p-6 border border-slate-300 rounded-xl space-y-5">
-          <div className="border-b border-slate-300 pb-3 flex justify-between items-start">
-            <div>
-              <h2 className="text-xl font-extrabold">
-                HSP delivery — End-of-Day ({bizReportMode.toUpperCase()}) Orders &amp; Business Fee Deduction Report
-              </h2>
-              <p className="text-xs">
-                Filter:{' '}
-                {reportBizId === 'ALL'
-                  ? 'All Businesses'
-                  : restaurants.find((r) => r.id === reportBizId)?.name || 'Store'}{' '}
-                · Period: {activeBizPeriodLabel} · Platform Fee Rate: {activePlatformFeePercent}% (Delivered Only)
-              </p>
-            </div>
-            <div className="text-right text-xs font-mono-tabular">
-              <p>Delivered Orders: {adminDailyReportTotals.validCount}</p>
-              <p>Gross Item Sales: {formatPkr(adminDailyReportTotals.subtotalPkr)}</p>
-              <p className="font-bold">
-                Platform Fee Deducted: -{formatPkr(adminDailyReportTotals.feeDeductedPkr)}
-              </p>
-              <p className="font-bold">
-                Net Business Payable: {formatPkr(adminDailyReportTotals.netBusinessPayoutPkr)}
-              </p>
-            </div>
-          </div>
-
-          <div>
-            <h3 className="text-xs font-extrabold uppercase mb-1.5">
-              Business Owners End-of-Day Fee &amp; Payout Summary ({activeBizPeriodLabel})
-            </h3>
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-slate-300">
-                  <th className="py-1.5 text-left">Business</th>
-                  <th className="py-1.5 text-right">Delivered</th>
-                  <th className="py-1.5 text-right">Gross Sales (PKR)</th>
-                  <th className="py-1.5 text-right">Fee Deducted</th>
-                  <th className="py-1.5 text-right">Ad Charges</th>
-                  <th className="py-1.5 text-right">Net Payable</th>
-                  <th className="py-1.5 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredBusinessPayouts
-                  .filter(({ record }) => reportBizId === 'ALL' || record.restaurantId === reportBizId)
-                  .map(({ record, orderCount, adChargesDeductedPkr }) => (
-                    <tr key={record.id} className="border-b border-slate-200">
-                      <td className="py-1.5 font-bold">{record.restaurantName}</td>
-                      <td className="py-1.5 text-right font-mono-tabular">{orderCount}</td>
-                      <td className="py-1.5 text-right font-mono-tabular">
-                        {formatPkr(record.grossSubtotalPkr)}
-                      </td>
-                      <td className="py-1.5 text-right font-mono-tabular">
-                        -{formatPkr(record.commissionPkr)}
-                      </td>
-                      <td className="py-1.5 text-right font-mono-tabular">
-                        -{formatPkr(adChargesDeductedPkr)}
-                      </td>
-                      <td className="py-1.5 text-right font-mono-tabular font-bold">
-                        {formatPkr(record.netPayablePkr)}
-                      </td>
-                      <td className="py-1.5 text-right uppercase">
-                        {record.status === 'paid' ? 'SETTLED' : 'PENDING'}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div>
-            <h3 className="text-xs font-extrabold uppercase mb-1.5">
-              Itemized End-of-Day Orders ({adminDailyReportOrders.length})
-            </h3>
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-slate-300">
-                  <th className="py-1.5 text-left">Order</th>
-                  <th className="py-1.5 text-left">Business</th>
-                  <th className="py-1.5 text-left">Customer</th>
-                  <th className="py-1.5 text-left">Method</th>
-                  <th className="py-1.5 text-right">Item Subtotal</th>
-                  <th className="py-1.5 text-right">Fee ({activePlatformFeePercent}%)</th>
-                  <th className="py-1.5 text-right">Net Payout</th>
-                </tr>
-              </thead>
-              <tbody>
-                {adminDailyReportOrders.map((ord) => {
-                  const feeInfo = calculateOrderFeeBreakdown(ord, activePlatformFeePercent);
-                  return (
-                    <tr key={ord.id} className="border-b border-slate-200">
-                      <td className="py-1.5 font-mono-tabular font-bold">{ord.orderCode}</td>
-                      <td className="py-1.5">{ord.restaurantName}</td>
-                      <td className="py-1.5">{ord.customerName}</td>
-                      <td className="py-1.5">{ord.paymentMethod}</td>
-                      <td className="py-1.5 text-right font-mono-tabular">
-                        {formatPkr(feeInfo.itemSubtotalPkr)}
-                      </td>
-                      <td className="py-1.5 text-right font-mono-tabular">
-                        {feeInfo.isEligible ? `-${formatPkr(feeInfo.feeDeductedPkr)}` : '—'}
-                      </td>
-                      <td className="py-1.5 text-right font-mono-tabular font-bold">
-                        {feeInfo.isEligible ? formatPkr(feeInfo.netBusinessPayoutPkr) : 'Pending'}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="text-sm font-extrabold flex flex-wrap justify-between gap-2 pt-2 border-t border-slate-300 font-mono-tabular">
-            <span>
-              Gross Delivered: {formatPkr(adminDailyReportTotals.subtotalPkr)} · Platform Fee Deducted: -
-              {formatPkr(adminDailyReportTotals.feeDeductedPkr)}
-            </span>
-            <span>
-              Net Business Payable: {formatPkr(adminDailyReportTotals.netBusinessPayoutPkr)}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Print-Only Riders Daily/Monthly Payout & Distance (KM) Report */}
-      {adminPrintRiderReport && (
-        <div className="print-only p-6 border border-slate-300 rounded-xl space-y-5 bg-white text-slate-900">
-          <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-start gap-4">
-            <div>
-              <h2 className="text-xl font-extrabold">
-                HSP delivery — Riders {riderReportMode.toUpperCase()} Payout &amp; Distance Report
-              </h2>
-              <p className="text-xs text-slate-600">
-                Period: {riderPeriodLabel} ·{' '}
-                {riderReportRiderId === 'ALL'
-                  ? 'All Riders'
-                  : riders.find((r) => r.id === riderReportRiderId)?.name || 'Rider'}
-              </p>
-            </div>
-            <div className="text-right text-xs space-y-0.5">
-              <p>Delivered Trips: <strong>{riderReportData.totalTrips}</strong></p>
-              <p className="font-mono-tabular">
-                Total Distance Traveled:{' '}
-                <strong>{riderReportData.totalDistanceKm.toFixed(1)} km</strong> (Avg{' '}
-                {riderReportData.avgDistancePerTripKm.toFixed(1)} km/order)
-              </p>
-              <p className="font-bold">
-                Total Payable to Riders: {formatPkr(riderReportData.totalPayableToRiders)}
-              </p>
-            </div>
-          </div>
-
-          <div>
-            <h3 className="text-xs font-extrabold uppercase mb-1.5 text-slate-700">
-              Rider Summary — Distance Traveled &amp; Payouts
-            </h3>
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-slate-300">
-                  <th className="py-1.5 text-left">Rider &amp; ID</th>
-                  <th className="py-1.5 text-right">Trips</th>
-                  <th className="py-1.5 text-right">Total KM</th>
-                  <th className="py-1.5 text-right">Delivery Pay</th>
-                  <th className="py-1.5 text-right">Tips</th>
-                  {riderReportMode === 'monthly' && (
-                    <th className="py-1.5 text-right">Base+Bonus</th>
-                  )}
-                  <th className="py-1.5 text-right">COD Cash</th>
-                  <th className="py-1.5 text-right">Payable Total</th>
-                  <th className="py-1.5 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {riderReportData.rows.map((row) => (
-                  <tr key={row.rider.id} className="border-b border-slate-200">
-                    <td className="py-1.5 font-bold">
-                      {row.rider.name} ({row.rider.loginId})
-                    </td>
-                    <td className="py-1.5 text-right font-mono-tabular">{row.tripsCount}</td>
-                    <td className="py-1.5 text-right font-mono-tabular font-bold">
-                      {row.totalDistanceKm.toFixed(1)} km
-                    </td>
-                    <td className="py-1.5 text-right font-mono-tabular">
-                      {formatPkr(row.deliveryPayPkr)}
-                    </td>
-                    <td className="py-1.5 text-right font-mono-tabular">
-                      {formatPkr(row.tipsPkr)}
-                    </td>
-                    {riderReportMode === 'monthly' && (
-                      <td className="py-1.5 text-right font-mono-tabular">
-                        {formatPkr(row.monthlyBasePkr + row.walletBonusPkr)}
-                      </td>
-                    )}
-                    <td className="py-1.5 text-right font-mono-tabular">
-                      {formatPkr(row.codCashPkr)}
-                    </td>
-                    <td className="py-1.5 text-right font-mono-tabular font-bold">
-                      {formatPkr(row.netPayableToRiderPkr)}
-                    </td>
-                    <td className="py-1.5 text-right uppercase">{row.status}</td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="border-t-2 border-slate-400 font-extrabold">
-                  <td className="py-2">FLEET TOTAL</td>
-                  <td className="py-2 text-right font-mono-tabular">
-                    {riderReportData.totalTrips}
-                  </td>
-                  <td className="py-2 text-right font-mono-tabular">
-                    {riderReportData.totalDistanceKm.toFixed(1)} km
-                  </td>
-                  <td className="py-2 text-right font-mono-tabular">
-                    {formatPkr(riderReportData.rows.reduce((s, r) => s + r.deliveryPayPkr, 0))}
-                  </td>
-                  <td className="py-2 text-right font-mono-tabular">
-                    {formatPkr(riderReportData.rows.reduce((s, r) => s + r.tipsPkr, 0))}
-                  </td>
-                  {riderReportMode === 'monthly' && (
-                    <td className="py-2 text-right font-mono-tabular">
-                      {formatPkr(
-                        riderReportData.rows.reduce(
-                          (s, r) => s + r.monthlyBasePkr + r.walletBonusPkr,
-                          0
-                        )
-                      )}
-                    </td>
-                  )}
-                  <td className="py-2 text-right font-mono-tabular">
-                    {formatPkr(riderReportData.totalCodCash)}
-                  </td>
-                  <td className="py-2 text-right font-mono-tabular">
-                    {formatPkr(riderReportData.totalPayableToRiders)}
-                  </td>
-                  <td className="py-2 text-right">—</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-
-          {riderReportData.filteredTrips.length > 0 && (
-            <div>
-              <h3 className="text-xs font-extrabold uppercase mb-1.5 text-slate-700">
-                Itemized Delivered Orders &amp; Per-Order Distance ({riderReportData.filteredTrips.length} orders)
-              </h3>
-              <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-300">
-                    <th className="py-1.5 text-left">Order</th>
-                    <th className="py-1.5 text-left">Rider</th>
-                    <th className="py-1.5 text-left">Pickup → Drop-off</th>
-                    <th className="py-1.5 text-right">Distance (km)</th>
-                    <th className="py-1.5 text-right">Rider Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {riderReportData.filteredTrips.map((t) => {
-                    const rObj = riders.find((r) => r.id === t.riderId);
-                    return (
-                      <tr key={t.id} className="border-b border-slate-200">
-                        <td className="py-1 font-mono-tabular font-bold">{t.orderCode}</td>
-                        <td className="py-1">{rObj?.name || t.riderId}</td>
-                        <td className="py-1">
-                          {t.restaurantName} → {t.dropoffArea}
-                        </td>
-                        <td className="py-1 text-right font-mono-tabular font-bold">
-                          {t.distanceKm.toFixed(1)} km
-                        </td>
-                        <td className="py-1 text-right font-mono-tabular">
-                          {formatPkr(t.deliveryFeePkr + t.tipPkr)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-                <tfoot>
-                  <tr className="border-t-2 border-slate-400 font-extrabold">
-                    <td colSpan={3} className="py-1.5">
-                      TOTAL DELIVERED DISTANCE &amp; TRIP EARNINGS
-                    </td>
-                    <td className="py-1.5 text-right font-mono-tabular">
-                      {riderReportData.filteredTripsTotalDistanceKm.toFixed(1)} km
-                    </td>
-                    <td className="py-1.5 text-right font-mono-tabular">
-                      {formatPkr(
-                        riderReportData.filteredTripsTotalDeliveryPay +
-                          riderReportData.filteredTripsTotalTips
-                      )}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          )}
-
-          <div className="text-sm font-extrabold flex justify-between pt-2 border-t border-slate-300">
-            <span>
-              COD Cash Held (Online Rs. 0): {formatPkr(riderReportData.totalCodCash)}
-            </span>
-            <span className="font-mono-tabular">
-              Paid: {formatPkr(riderReportData.totalPaidToRiders)} / Total Payable:{' '}
-              {formatPkr(riderReportData.totalPayableToRiders)}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Print-Only Individual Order Invoice Receipt (Step 1: Clean Receipt Layout) */}
-      {adminPrintOrder && (
-        <div className="print-only max-w-[680px] mx-auto p-6 border border-slate-300 rounded-xl bg-white text-slate-900 space-y-5">
-          {/* Receipt Brand & Invoice Header */}
-          <div className="border-b-2 border-slate-900 pb-4 flex items-start justify-between gap-4">
-            <div className="space-y-1">
-              <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">
-                HSP delivery
-              </h2>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                Official Order Invoice &amp; Delivery Receipt
-              </p>
-              <p className="text-xs text-slate-600">
-                Channel:{' '}
-                <strong>
-                  {adminPrintOrder.orderSource === 'whatsapp'
-                    ? 'WhatsApp Custom Order'
-                    : 'App Store Order'}
-                </strong>{' '}
-                · City: <strong>{adminPrintOrder.city}</strong>
-              </p>
-            </div>
-            <div className="text-right text-xs space-y-1">
-              <p className="text-base font-mono-tabular font-extrabold text-slate-900">
-                {adminPrintOrder.orderCode}
-              </p>
-              <p className="text-slate-600">
-                {new Date(adminPrintOrder.createdAt).toLocaleString('en-PK', {
-                  dateStyle: 'medium',
-                  timeStyle: 'short',
-                })}
-              </p>
-              <p className="font-bold uppercase text-slate-800">
-                Status: {adminPrintOrder.status.replace(/_/g, ' ')}
-              </p>
-            </div>
-          </div>
-
-          {/* Customer Info & Store / Dispatch Details */}
-          <div className="grid grid-cols-2 gap-4 text-xs border-b border-slate-200 pb-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                Customer Information
-              </p>
-              <p className="font-bold text-slate-900 text-sm">{adminPrintOrder.customerName}</p>
-              <p className="font-mono-tabular text-slate-700">
-                Mobile: {adminPrintOrder.customerPhone || 'N/A'}
-              </p>
-              <p className="text-slate-700 leading-relaxed">
-                Address: {adminPrintOrder.deliveryAddress}
-              </p>
-              <p className="font-mono-tabular text-[11px] text-slate-500">
-                GPS Pin: {adminPrintOrder.deliveryLat.toFixed(5)},{' '}
-                {adminPrintOrder.deliveryLng.toFixed(5)}
-                {adminPrintOrder.distanceKm ? ` (${adminPrintOrder.distanceKm.toFixed(1)} km)` : ''}
-              </p>
-            </div>
-
-            <div className="space-y-1">
-              <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                Store &amp; Dispatch Details
-              </p>
-              <p className="font-bold text-slate-900 text-sm">{adminPrintOrder.restaurantName}</p>
-              <p className="text-slate-700">
-                Payment:{' '}
-                <strong>
-                  {adminPrintOrder.whatsappAmountAlreadyPaid
-                    ? 'WhatsApp — Amount Already Paid'
-                    : `${adminPrintOrder.paymentMethod} (${adminPrintOrder.paymentStatus.replace(/_/g, ' ')})`}
-                </strong>
-              </p>
-              {adminPrintOrder.paymentRef && (
-                <p className="font-mono-tabular text-slate-600">
-                  Ref: {adminPrintOrder.paymentRef}
-                </p>
-              )}
-              {adminPrintOrder.riderName && (
-                <p className="text-slate-700">
-                  Rider: <strong>{adminPrintOrder.riderName}</strong>
-                  {adminPrintOrder.riderPhone ? ` (${adminPrintOrder.riderPhone})` : ''}
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* WhatsApp Note / Delivery Notes / Photo */}
-          {(adminPrintOrder.whatsappItemNote ||
-            adminPrintOrder.deliveryNotes ||
-            adminPrintOrder.whatsappItemPhoto) && (
-            <div className="flex items-start gap-4 border-b border-slate-200 pb-4 text-xs">
-              {adminPrintOrder.whatsappItemPhoto && (
-                <img
-                  src={adminPrintOrder.whatsappItemPhoto}
-                  alt="Order item attachment"
-                  className="w-20 h-20 object-cover rounded-lg border border-slate-300 shrink-0"
-                />
-              )}
-              <div className="space-y-1">
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                  Order Note / Instructions
-                </p>
-                <p className="text-slate-800 leading-relaxed">
-                  {adminPrintOrder.whatsappItemNote || adminPrintOrder.deliveryNotes}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Itemized Order Table */}
-          <div>
-            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-2">
-              Order Items
-            </p>
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="border-b-2 border-slate-300 text-slate-700">
-                  <th className="py-2 text-left font-extrabold">Qty</th>
-                  <th className="py-2 text-left font-extrabold">Item Description</th>
-                  <th className="py-2 text-right font-extrabold">Unit Price</th>
-                  <th className="py-2 text-right font-extrabold">Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {adminPrintOrder.items.map((it, idx) => (
-                  <tr key={idx} className="border-b border-slate-200">
-                    <td className="py-2 font-mono-tabular font-bold">{it.quantity}×</td>
-                    <td className="py-2 font-semibold text-slate-900">
-                      {it.name}
-                      {it.varietyLabel ? ` (${it.varietyLabel})` : ''}
-                    </td>
-                    <td className="py-2 text-right font-mono-tabular text-slate-700">
-                      {formatPkr(it.pricePkr)}
-                    </td>
-                    <td className="py-2 text-right font-mono-tabular font-bold text-slate-900">
-                      {formatPkr(it.pricePkr * it.quantity)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Financial Breakdown */}
-          <div className="space-y-1.5 text-xs pt-2">
-            <div className="flex justify-between text-slate-700">
-              <span>Items Subtotal</span>
-              <span className="font-mono-tabular font-semibold">
-                {formatPkr(adminPrintOrder.subtotalPkr)}
-              </span>
-            </div>
-            <div className="flex justify-between text-slate-700">
-              <span>
-                Delivery Charges
-                {adminPrintOrder.distanceKm ? ` (${adminPrintOrder.distanceKm.toFixed(1)} km)` : ''}
-              </span>
-              <span className="font-mono-tabular font-semibold">
-                {formatPkr(adminPrintOrder.deliveryFeePkr)}
-              </span>
-            </div>
-            {(adminPrintOrder.tipPkr ?? 0) > 0 && (
-              <div className="flex justify-between text-slate-700">
-                <span>Rider Tip</span>
-                <span className="font-mono-tabular font-semibold">
-                  {formatPkr(adminPrintOrder.tipPkr || 0)}
-                </span>
-              </div>
-            )}
-            <div className="flex justify-between items-center text-base font-extrabold text-slate-900 pt-2.5 mt-2 border-t-2 border-slate-900">
-              <span>Grand Total (PKR)</span>
-              <span className="font-mono-tabular">{formatPkr(adminPrintOrder.totalPkr)}</span>
-            </div>
-            <div className="flex justify-between text-[11px] text-slate-500 pt-1">
-              <span>
-                Rider Wallet Delivery Pay
-                {isFreeDeliveryOrder(adminPrintOrder) ? ' (Covered by HSP Free Delivery)' : ''}
-              </span>
-              <span className="font-mono-tabular">
-                {formatPkr(resolveGuaranteedRiderDeliveryPayPkr(adminPrintOrder, liveDeliveryRates))}
-              </span>
-            </div>
-          </div>
-
-          {/* Receipt Footer */}
-          <div className="border-t border-dashed border-slate-300 pt-3 text-center text-[11px] text-slate-500">
-            Thank you for choosing HSP delivery · Official Computer-Generated Invoice
-          </div>
-        </div>
-      )}
-
       {/* Interactive Individual Report Preview Modal (Check & Print Staff, Rider, or Business Owner) */}
       {individualReportPreview &&
         (() => {
@@ -8099,231 +8316,6 @@ export function OperationsDashboard({
                     )}
                   </div>
                 )}
-              </div>
-            </div>
-          );
-        })()}
-
-      {/* Print-Only Individual Report Sheet (Staff Employee / Rider / Business Owner) */}
-      {adminPrintIndividual &&
-        (() => {
-          const { type, targetId } = adminPrintIndividual;
-          const staffObj = type === 'staff' ? staffMembers.find((s) => s.id === targetId) : null;
-          const staffSalary =
-            type === 'staff' ? staffPayrollRows.find((s) => s.targetId === targetId) : null;
-          const riderRow =
-            type === 'rider' ? riderReportData.rows.find((r) => r.rider.id === targetId) : null;
-          const riderFallback =
-            type === 'rider' ? riders.find((r) => r.id === targetId) : null;
-          const riderSalary =
-            type === 'rider' ? riderPayrollRows.find((r) => r.targetId === targetId) : null;
-          const bizObj = type === 'business' ? restaurants.find((b) => b.id === targetId) : null;
-          const bizPayoutRow =
-            type === 'business'
-              ? businessPayoutRows.find((r) => r.record.restaurantId === targetId)
-              : null;
-
-          return (
-            <div className="print-only max-w-[720px] mx-auto p-6 border border-slate-300 rounded-xl bg-white text-slate-900 space-y-5">
-              <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-start gap-4">
-                <div>
-                  <h2 className="text-xl font-extrabold">
-                    HSP delivery — Individual{' '}
-                    {type === 'staff'
-                      ? 'Staff Employee Salary & Profile'
-                      : type === 'rider'
-                        ? 'Rider Distance & Payout'
-                        : 'Business Owner Sales & Payout'}{' '}
-                    Report
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    Generated: {new Date().toLocaleString('en-PK', { dateStyle: 'medium', timeStyle: 'short' })}
-                  </p>
-                </div>
-                <div className="text-right text-xs">
-                  <p className="font-extrabold text-sm">
-                    {type === 'staff'
-                      ? staffObj?.name
-                      : type === 'rider'
-                        ? riderRow?.rider.name || riderFallback?.name
-                        : bizObj?.name}
-                  </p>
-                  <p className="font-mono-tabular text-slate-600">
-                    {type === 'staff'
-                      ? `ID: ${staffObj?.loginId || ''}`
-                      : type === 'rider'
-                        ? `ID: ${riderRow?.rider.loginId || riderFallback?.loginId || ''}`
-                        : `ID: ${bizObj?.businessLoginId || 'N/A'}`}
-                  </p>
-                </div>
-              </div>
-
-              {type === 'staff' && staffObj && (
-                <div className="space-y-4 text-xs">
-                  <div className="grid grid-cols-2 gap-4 border-b border-slate-200 pb-3">
-                    <div className="space-y-1">
-                      <p><strong>Role:</strong> {staffObj.role.toUpperCase()}</p>
-                      <p><strong>City:</strong> {staffObj.city}</p>
-                      <p><strong>Phone:</strong> {staffObj.phone}</p>
-                      <p><strong>Email:</strong> {staffObj.email || 'N/A'}</p>
-                    </div>
-                    <div className="space-y-1 text-right">
-                      <p><strong>Payroll Month:</strong> {currentMonthLabel}</p>
-                      <p><strong>Account Status:</strong> {staffObj.active ? 'ACTIVE' : 'SUSPENDED'}</p>
-                      <p><strong>Salary Status:</strong> {(staffSalary?.status || 'pending').toUpperCase()}</p>
-                      {staffSalary?.paidAt && (
-                        <p>
-                          <strong>Paid On:</strong>{' '}
-                          {new Date(staffSalary.paidAt).toLocaleDateString('en-PK')}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <table className="w-full border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b-2 border-slate-300">
-                        <th className="py-2 text-left">Salary Component</th>
-                        <th className="py-2 text-right">Amount (PKR)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr className="border-b border-slate-200">
-                        <td className="py-2">Monthly Base Salary</td>
-                        <td className="py-2 text-right font-mono-tabular">
-                          {formatPkr(staffSalary?.baseSalaryPkr ?? staffObj.monthlySalaryPkr)}
-                        </td>
-                      </tr>
-                      <tr className="border-b border-slate-200">
-                        <td className="py-2">Performance Bonus</td>
-                        <td className="py-2 text-right font-mono-tabular">
-                          +{formatPkr(staffSalary?.bonusPkr ?? 0)}
-                        </td>
-                      </tr>
-                      <tr className="border-b border-slate-200">
-                        <td className="py-2">Deductions</td>
-                        <td className="py-2 text-right font-mono-tabular">
-                          -{formatPkr(staffSalary?.deductionPkr ?? 0)}
-                        </td>
-                      </tr>
-                      <tr className="border-t-2 border-slate-900 font-extrabold text-sm">
-                        <td className="py-2.5">Net Payable Salary</td>
-                        <td className="py-2.5 text-right font-mono-tabular">
-                          {formatPkr(staffSalary?.netAmountPkr ?? staffObj.monthlySalaryPkr)}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {type === 'rider' && (riderRow || riderFallback) && (
-                <div className="space-y-4 text-xs">
-                  <div className="grid grid-cols-2 gap-4 border-b border-slate-200 pb-3">
-                    <div className="space-y-1">
-                      <p><strong>Period:</strong> {riderPeriodLabel}</p>
-                      <p><strong>City:</strong> {(riderRow?.rider || riderFallback)?.city}</p>
-                      <p><strong>Phone:</strong> {(riderRow?.rider || riderFallback)?.phone}</p>
-                      <p><strong>Vehicle:</strong> {(riderRow?.rider || riderFallback)?.vehicleType} ({(riderRow?.rider || riderFallback)?.vehiclePlate})</p>
-                    </div>
-                    <div className="space-y-1 text-right">
-                      <p><strong>Delivered Trips:</strong> {riderRow?.tripsCount ?? 0}</p>
-                      <p className="font-mono-tabular">
-                        <strong>Total Distance:</strong> {(riderRow?.totalDistanceKm ?? 0).toFixed(1)} km (Avg {(riderRow?.avgDistanceKm ?? 0).toFixed(1)} km/order)
-                      </p>
-                      <p className="font-mono-tabular">
-                        <strong>Delivery Pay + Tips:</strong> {formatPkr((riderRow?.deliveryPayPkr ?? 0) + (riderRow?.tipsPkr ?? 0))}
-                      </p>
-                      <p className="font-mono-tabular font-bold text-sm">
-                        <strong>Total Payable:</strong> {formatPkr(riderRow?.netPayableToRiderPkr ?? riderSalary?.netAmountPkr ?? 0)}
-                      </p>
-                    </div>
-                  </div>
-                  {riderRow && riderRow.trips.length > 0 && (
-                    <table className="w-full border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b-2 border-slate-300">
-                          <th className="py-1.5 text-left">Order</th>
-                          <th className="py-1.5 text-left">Pickup → Drop-off</th>
-                          <th className="py-1.5 text-right">Distance (km)</th>
-                          <th className="py-1.5 text-right">Rider Total</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {riderRow.trips.map((t) => (
-                          <tr key={t.id} className="border-b border-slate-200">
-                            <td className="py-1.5 font-mono-tabular font-bold">{t.orderCode}</td>
-                            <td className="py-1.5">{t.restaurantName} → {t.dropoffArea}</td>
-                            <td className="py-1.5 text-right font-mono-tabular font-bold">{t.distanceKm.toFixed(1)} km</td>
-                            <td className="py-1.5 text-right font-mono-tabular">{formatPkr(t.deliveryFeePkr + t.tipPkr)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                  <div className="flex justify-between font-extrabold pt-2 border-t-2 border-slate-900">
-                    <span>COD Cash Collected: {formatPkr(riderRow?.codCashPkr ?? 0)}</span>
-                    <span>Status: {(riderRow?.status || riderSalary?.status || 'pending').toUpperCase()}</span>
-                  </div>
-                </div>
-              )}
-
-              {type === 'business' && bizObj && bizPayoutRow && (
-                <div className="space-y-4 text-xs">
-                  <div className="grid grid-cols-2 gap-4 border-b border-slate-200 pb-3">
-                    <div className="space-y-1">
-                      <p><strong>Period:</strong> {activeBizPeriodLabel}</p>
-                      <p><strong>City:</strong> {bizObj.city}</p>
-                      <p><strong>Address:</strong> {bizObj.address}</p>
-                      <p className="font-mono-tabular"><strong>Store GPS:</strong> {bizObj.lat.toFixed(5)}, {bizObj.lng.toFixed(5)}</p>
-                    </div>
-                    <div className="space-y-1 text-right">
-                      <p><strong>Delivered Orders:</strong> {bizPayoutRow.orderCount}</p>
-                      <p className="font-mono-tabular"><strong>Gross Sales:</strong> {formatPkr(bizPayoutRow.record.grossSubtotalPkr)}</p>
-                      <p className="font-mono-tabular"><strong>Fee / Deduction:</strong> {formatPkr(bizPayoutRow.record.commissionPkr)}</p>
-                      <p className="font-mono-tabular font-bold text-sm">
-                        <strong>Net Payable:</strong> {formatPkr(bizPayoutRow.record.netPayablePkr)}
-                      </p>
-                      <p className="font-mono-tabular font-bold">
-                        <strong>Amount Paid:</strong>{' '}
-                        {formatPkr(
-                          bizPayoutRow.record.status === 'paid'
-                            ? bizPayoutRow.record.netPayablePkr
-                            : 0
-                        )}{' '}
-                        ({bizPayoutRow.record.status.toUpperCase()} · {bizPayoutRow.record.payoutMethod}
-                        {bizPayoutRow.record.paymentRef ? ` · Ref ${bizPayoutRow.record.paymentRef}` : ''})
-                      </p>
-                    </div>
-                  </div>
-                  {bizPayoutRow.deliveredOrders.length > 0 && (
-                    <table className="w-full border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b-2 border-slate-300">
-                          <th className="py-1.5 text-left">Order</th>
-                          <th className="py-1.5 text-left">Customer</th>
-                          <th className="py-1.5 text-left">Method</th>
-                          <th className="py-1.5 text-right">Order Payable</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {bizPayoutRow.deliveredOrders.map((ord) => (
-                          <tr key={ord.id} className="border-b border-slate-200">
-                            <td className="py-1.5 font-mono-tabular font-bold">{ord.orderCode}</td>
-                            <td className="py-1.5">{ord.customerName}</td>
-                            <td className="py-1.5">{ord.paymentMethod}</td>
-                            <td className="py-1.5 text-right font-mono-tabular">
-                              {formatPkr(ord.subtotalPkr || ord.totalPkr)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              )}
-
-              <div className="border-t border-dashed border-slate-300 pt-3 text-center text-[11px] text-slate-500">
-                HSP delivery — Official Individual Report · Confidential
               </div>
             </div>
           );

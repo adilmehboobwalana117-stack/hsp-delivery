@@ -11,7 +11,13 @@
         "phone": { "type": "string", "maxLength": 30 },
         "city": { "type": "string", "maxLength": 60 },
         "language": { "type": "string", "enum": ["en", "ur"] },
-        "role": { "type": "string", "enum": ["customer", "restaurant", "rider", "staff", "admin"] }
+        "role": { "type": "string", "enum": ["customer", "restaurant", "rider", "staff", "admin"] },
+        "savedAddresses": {
+          "type": "array",
+          "description": "Up to 10 saved customer delivery addresses synced across devices"
+        },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 40 }
       },
       "required": ["uid", "displayName", "city", "language", "role"]
     },
@@ -53,7 +59,11 @@
         "useCustomDeliveryRates": { "type": "boolean", "description": "Admin-controlled toggle enabling custom per-business customer delivery rates" },
         "customBaseKm": { "type": "number", "description": "Custom base distance in km for this business" },
         "customBaseFeePkr": { "type": "number", "description": "Custom base delivery fee in PKR for this business" },
-        "customExtraPerKmPkr": { "type": "number", "description": "Custom extra charge per additional km in PKR for this business" }
+        "customExtraPerKmPkr": { "type": "number", "description": "Custom extra charge per additional km in PKR for this business" },
+        "menuItems": {
+          "type": "array",
+          "description": "Embedded array of up to 120 store products/menu items stored directly on the restaurant document for single-read menu loading"
+        }
       },
       "required": ["name", "cuisine", "city", "address", "lat", "lng", "ownerId"]
     },

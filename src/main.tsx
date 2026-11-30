@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import { PrintManagerProvider } from './context/PrintManagerContext';
 import './index.css';
 
 // Automatic PWA Update Listener for Production Builds (and clean up any stale dev SW)
@@ -87,6 +88,8 @@ console.error = (...args: unknown[]) => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <PrintManagerProvider>
+      <App />
+    </PrintManagerProvider>
   </StrictMode>
 );

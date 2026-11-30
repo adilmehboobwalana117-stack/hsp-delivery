@@ -1,0 +1,43 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null &&
+        request.resource.size < 2 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+    }
+
+    // Store covers, embedded menu item photos, and advertising banners
+    match /menu-images/{restaurantId}/{fileName} {
+      allow read: if true;
+      allow write: if isVerified() &&
+        restaurantId.matches('^[a-zA-Z0-9_-]{1,128}$') &&
+        fileName.matches('^[a-zA-Z0-9._-]{1,160}$') &&
+        isValidImageUpload();
+    }
+
+    // Payment screenshots, WhatsApp custom item photos, and rider delivery proofs
+    match /order-assets/{category}/{scopeId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() &&
+        category in ['payment-proofs', 'whatsapp-items', 'delivery-proofs'] &&
+        scopeId.matches('^[a-zA-Z0-9_-]{1,128}$') &&
+        fileName.matches('^[a-zA-Z0-9._-]{1,160}$') &&
+        isValidImageUpload();
+    }
+  }
+}

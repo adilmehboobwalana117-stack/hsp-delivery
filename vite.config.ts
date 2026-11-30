@@ -73,8 +73,8 @@ export default defineConfig(() => {
           related_applications: [
             {
               platform: 'play',
-              url: 'https://play.google.com/store/apps/details?id=hspdeliverypk.com',
-              id: 'hspdeliverypk.com',
+              url: 'https://play.google.com/store/apps/details?id=addeliverypk.com',
+              id: 'addeliverypk.com',
             },
           ],
           scope_extensions: [

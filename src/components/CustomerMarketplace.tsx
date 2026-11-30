@@ -2,26 +2,21 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Download,
-  Flame,
   History,
   MapPin,
   MessageCircle,
   MessageSquare,
-  Percent,
   Plus,
   Printer,
   RotateCcw,
   Search,
   ShoppingBag,
-  Sparkles,
   Star,
   Store,
   Truck,
-  Zap,
+  X,
 } from 'lucide-react';
 import {
   AdCampaign,
@@ -39,19 +34,20 @@ import {
 } from '../types';
 import {
   BUSINESS_TYPES,
-  HeroPromoDeal,
   PAKISTAN_CITIES,
   TRANSLATIONS,
   formatPkr,
 } from '../data/pakistanData';
 import { LoyaltyTierInfo } from '../utils/loyalty';
-import { downloadOrderReceipt, triggerPrintWithTitle } from '../utils/exportPrint';
+import { downloadOrderReceipt } from '../utils/exportPrint';
 import { resolveDeliveryRates, resolveRestaurantDeliveryPricing } from '../utils/pricing';
 import { getStoreScheduleStatus } from '../utils/storeHours';
 import { isAdCampaignCurrentlyLive } from '../utils/advertising';
 import { FoodImage } from './FoodImage';
 import { LoyaltyBadge } from './LoyaltyBadge';
 import { MarketplaceAdBanner } from './MarketplaceAdBanner';
+import { usePrintManager } from '../context/PrintManagerContext';
+import { PrintableOrderReceipt } from './PrintableDocuments';
 
 interface CustomerMarketplaceProps {
   language: Language;
@@ -86,6 +82,10 @@ interface CustomerMarketplaceProps {
   onReorder: (order: Order) => void;
   onTrackOrder: (orderId: string) => void;
   onOpenWhatsAppOrder?: () => void;
+  onLoadStoreReviews?: (restaurantId: string) => void;
+  hasMorePastOrders?: boolean;
+  loadingMorePastOrders?: boolean;
+  onLoadMorePastOrders?: () => void;
 }
 
 export function CustomerMarketplace({
@@ -121,6 +121,10 @@ export function CustomerMarketplace({
   onReorder,
   onTrackOrder,
   onOpenWhatsAppOrder,
+  onLoadStoreReviews,
+  hasMorePastOrders = false,
+  loadingMorePastOrders = false,
+  onLoadMorePastOrders,
 }: CustomerMarketplaceProps) {
   const t = TRANSLATIONS[language];
   const rates = resolveDeliveryRates(deliveryRates);
@@ -130,11 +134,12 @@ export function CustomerMarketplace({
   const [activeRestaurantId, setActiveRestaurantId] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'delivered' | 'active'>('all');
 
+  const { openPrintJob } = usePrintManager();
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
-  const [printOrder, setPrintOrder] = useState<Order | null>(null);
   const [selectedVarieties, setSelectedVarieties] = useState<Record<string, string>>({});
+  const [showAllProducts, setShowAllProducts] = useState(false);
 
   const approvedRestaurants = useMemo(
     () => restaurants.filter((r) => !r.approvalStatus || r.approvalStatus === 'approved'),
@@ -142,86 +147,25 @@ export function CustomerMarketplace({
   );
 
   const handlePrintHistoryOrder = (order: Order) => {
-    setPrintOrder(order);
-    const cleanup = () => {
-      setPrintOrder(null);
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    window.setTimeout(() => {
-      triggerPrintWithTitle(`HSP-delivery-Receipt-${order.orderCode}`);
-    }, 60);
+    openPrintJob({
+      title: `HSP-delivery-Receipt-${order.orderCode}`,
+      subtitle: `Order Receipt · ${order.orderCode} (${order.restaurantName})`,
+      category: 'receipt',
+      defaultSize: '80mm',
+      content: <PrintableOrderReceipt order={order} />,
+    });
   };
 
-  // City-Scoped Hero Spotlight built exclusively from live Firebase stores & available products
-  const cityHeroDeals = useMemo<HeroPromoDeal[]>(() => {
-    const cityStores = approvedRestaurants.filter((r) => r.city === selectedCity.name);
-    const slides: HeroPromoDeal[] = [];
-    for (const store of cityStores) {
-      const storeItems = menuItems.filter((m) => m.restaurantId === store.id && m.available);
-      const featured =
-        storeItems.find((m) => typeof m.compareAtPricePkr === 'number' && m.compareAtPricePkr > m.pricePkr) ||
-        storeItems[0];
-      if (!featured) continue;
-      const originalPrice =
-        typeof featured.compareAtPricePkr === 'number' && featured.compareAtPricePkr > featured.pricePkr
-          ? featured.compareAtPricePkr
-          : featured.pricePkr;
-      const savings = Math.max(0, originalPrice - featured.pricePkr);
-      slides.push({
-        id: `live-hero-${store.id}-${featured.id}`,
-        city: store.city,
-        eyebrow:
-          savings > 0
-            ? `${store.city} Live Deal · Save ${formatPkr(savings)}`
-            : `${store.city} Featured · ${store.businessType || 'Local Store'}`,
-        title: featured.name,
-        subtitle:
-          featured.description?.trim() ||
-          `Order fresh from ${store.name} with live GPS tracking & Cash on Delivery.`,
-        restaurantId: store.id,
-        restaurantName: store.name,
-        menuItemId: featured.id,
-        area: store.address,
-        dealPricePkr: featured.pricePkr,
-        originalPricePkr: originalPrice,
-        imageUrl: featured.imageUrl || store.coverImage || '',
-      });
-      if (slides.length >= 6) break;
-    }
-    return slides;
-  }, [approvedRestaurants, menuItems, selectedCity.name]);
-  const [carouselIndex, setCarouselIndex] = useState(0);
-  const [carouselPaused, setCarouselPaused] = useState(false);
-
   useEffect(() => {
-    setCarouselIndex(0);
     setActiveRestaurantId(null);
+    setShowAllProducts(false);
   }, [selectedCity.name]);
 
   useEffect(() => {
-    if (carouselPaused || activeRestaurantId || cityHeroDeals.length <= 1) return;
-    const timer = window.setInterval(() => {
-      setCarouselIndex((prev) => (prev + 1) % cityHeroDeals.length);
-    }, 4500);
-    return () => window.clearInterval(timer);
-  }, [carouselPaused, activeRestaurantId, cityHeroDeals.length]);
-
-  const activeSlide = cityHeroDeals[carouselIndex] || cityHeroDeals[0] || null;
-
-  const handleOrderCarouselDeal = () => {
-    if (!activeSlide) return;
-    const rest = approvedRestaurants.find(
-      (r) => r.id === activeSlide.restaurantId && r.city === selectedCity.name
-    );
-    const dish = menuItems.find((m) => m.id === activeSlide.menuItemId);
-    if (rest && dish) {
-      onAddToCart(rest, dish);
-      onOpenCheckout();
-    } else if (rest) {
-      setActiveRestaurantId(rest.id);
+    if (activeRestaurantId && onLoadStoreReviews) {
+      onLoadStoreReviews(activeRestaurantId);
     }
-  };
+  }, [activeRestaurantId, onLoadStoreReviews]);
 
   const activeRestaurant = useMemo(
     () => approvedRestaurants.find((r) => r.id === activeRestaurantId) || null,
@@ -258,16 +202,10 @@ export function CustomerMarketplace({
     return ids;
   }, [liveCityAds]);
 
-  const featuredBoostedProducts = useMemo(() => {
-    return liveCityAds
-      .filter((c) => c.placement === 'product_boost' && c.targetMenuItemId)
-      .map((ad) => {
-        const item = menuItems.find((m) => m.id === ad.targetMenuItemId && m.available);
-        const rest = approvedRestaurants.find((r) => r.id === ad.restaurantId);
-        return item && rest ? { ad, item, rest } : null;
-      })
-      .filter((entry): entry is { ad: AdCampaign; item: MenuItem; rest: Restaurant } => Boolean(entry));
-  }, [liveCityAds, menuItems, approvedRestaurants]);
+  const hasLiveBannerAds = useMemo(
+    () => advertisingEnabled && liveCityAds.some((c) => c.placement === 'banner'),
+    [advertisingEnabled, liveCityAds]
+  );
 
   const filteredRestaurants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -304,6 +242,41 @@ export function CustomerMarketplace({
     searchQuery,
     sponsoredTopStoreIds,
   ]);
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const storeMap = new Map(filteredRestaurants.map((r) => [r.id, r]));
+    return menuItems
+      .filter((m) => {
+        if (!m.available) return false;
+        const parent = storeMap.get(m.restaurantId);
+        if (!parent) return false;
+        if (!q) return true;
+        return (
+          m.name.toLowerCase().includes(q) ||
+          m.category.toLowerCase().includes(q) ||
+          (m.description || '').toLowerCase().includes(q) ||
+          parent.name.toLowerCase().includes(q) ||
+          (parent.businessType || '').toLowerCase().includes(q)
+        );
+      })
+      .map((item) => ({ item, rest: storeMap.get(item.restaurantId)! }))
+      .sort((a, b) => {
+        const aBoost = boostedProductIds.has(a.item.id) ? 1 : 0;
+        const bBoost = boostedProductIds.has(b.item.id) ? 1 : 0;
+        if (aBoost !== bBoost) return bBoost - aBoost;
+        const aOffer =
+          typeof a.item.compareAtPricePkr === 'number' && a.item.compareAtPricePkr > a.item.pricePkr
+            ? 1
+            : 0;
+        const bOffer =
+          typeof b.item.compareAtPricePkr === 'number' && b.item.compareAtPricePkr > b.item.pricePkr
+            ? 1
+            : 0;
+        if (aOffer !== bOffer) return bOffer - aOffer;
+        return b.rest.rating - a.rest.rating;
+      });
+  }, [menuItems, filteredRestaurants, searchQuery, boostedProductIds]);
 
   const activeMenu = useMemo(
     () =>
@@ -796,7 +769,7 @@ export function CustomerMarketplace({
 
         {/* Floating Gold Cart Bar */}
         {cartCount > 0 && (
-          <div className="fixed bottom-20 lg:bottom-6 left-4 right-4 lg:left-auto lg:right-8 lg:w-96 z-40">
+          <div className="fixed bottom-20 left-4 right-4 sm:left-auto sm:right-8 sm:w-96 z-40">
             <button
               type="button"
               onClick={onOpenCheckout}
@@ -816,517 +789,43 @@ export function CustomerMarketplace({
     );
   }
 
-  // Main Black & Gold Marketplace View (Strictly Selected City Advertising & Businesses)
+  // Clean Customer Front Layout: Business Categories -> Search Bar -> Advertising Banner -> Stores & Products -> Secondary Menu Down Below
   const isCityComingSoon = Boolean(selectedCity.comingSoon);
-  const activeSavings = activeSlide
-    ? Math.max(0, activeSlide.originalPricePkr - activeSlide.dealPricePkr)
-    : 0;
   const hasilpurCity = PAKISTAN_CITIES.find((c) => c.id === 'Hasilpur') || PAKISTAN_CITIES[0];
+  const hasFreeDeliveryPromo =
+    !isCityComingSoon &&
+    Boolean(
+      (appSettings?.firstOrderFreeDeliveryEnabled && isFirstOrder) ||
+        appSettings?.globalFreeDeliveryEnabled
+    );
+  const freeDeliveryPromoHeadline =
+    appSettings?.deliveryOfferBannerText?.trim() ||
+    (appSettings?.firstOrderFreeDeliveryEnabled && isFirstOrder
+      ? `FREE delivery on your 1st order${
+          (appSettings.firstOrderFreeDeliveryMinOrderPkr ?? 0) > 0
+            ? ` (min. Rs. ${appSettings.firstOrderFreeDeliveryMinOrderPkr})`
+            : ''
+        }`
+      : `FREE delivery on all orders${
+          (appSettings?.globalFreeDeliveryMinOrderPkr ?? 0) > 0
+            ? ` of Rs. ${appSettings?.globalFreeDeliveryMinOrderPkr}+`
+            : ''
+        }`);
+  const displayedProducts = showAllProducts ? filteredProducts : filteredProducts.slice(0, 12);
 
   return (
-    <div className="space-y-8 pb-28">
-      <div className={printOrder ? 'no-print space-y-8' : 'space-y-8'}>
-        {/* Crisp Black & Gold Welcome Banner */}
-        <section className="rounded-2xl bg-gradient-to-r from-[#141004] via-[#1C1606] to-[#0E0E14] border border-amber-400/45 px-5 sm:px-7 py-5 shadow-[0_14px_40px_rgba(245,158,11,0.14)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-500 to-yellow-400 text-zinc-950 flex items-center justify-center shrink-0 shadow-md">
-              <Sparkles className="w-5 h-5 stroke-[2.3]" />
-            </div>
-            <div className="space-y-1">
-              <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-yellow-400">
-                Assalam-o-Alaikum, {customerName}
-              </p>
-              <h2 className="text-lg sm:text-2xl font-display font-extrabold text-white tracking-tight">
-                {welcomeTitle}
-              </h2>
-              <p className="text-xs sm:text-sm font-medium text-amber-100/80">
-                {welcomeSubtitle}
-              </p>
-            </div>
-          </div>
-          <div className="text-xs font-mono-tabular font-extrabold text-yellow-300 bg-black/50 border border-amber-500/35 rounded-xl px-4 py-2.5 shrink-0">
-            {isCityComingSoon
-              ? `${selectedCity.name} · Coming Soon`
-              : (appSettings?.firstOrderFreeDeliveryEnabled && isFirstOrder) ||
-                  appSettings?.globalFreeDeliveryEnabled
-                ? `${selectedCity.name} · FREE Delivery Active`
-                : `${selectedCity.name} · Delivery from Rs. ${rates.customerBaseFeePkr}`}
-          </div>
-        </section>
-
-        {/* Active App-Wide Delivery Promotion Strip (Admin-Managed in Delivery Rates & Offers) */}
-        {!isCityComingSoon &&
-          ((appSettings?.firstOrderFreeDeliveryEnabled && isFirstOrder) ||
-            appSettings?.globalFreeDeliveryEnabled) && (
-            <section className="rounded-2xl bg-gradient-to-r from-emerald-950/90 via-[#0E1F19] to-amber-950/70 border border-emerald-400/45 px-5 py-3.5 shadow-lg flex flex-wrap items-center justify-between gap-3 no-print">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center shrink-0">
-                  <Truck className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
-                    {appSettings?.firstOrderFreeDeliveryEnabled && isFirstOrder
-                      ? 'Welcome Offer · 1st Order Free Delivery'
-                      : 'Limited-Time Promotion · Free Delivery'}
-                  </p>
-                  <p className="text-xs sm:text-sm font-bold text-white">
-                    {appSettings?.deliveryOfferBannerText?.trim() ||
-                      (appSettings?.firstOrderFreeDeliveryEnabled && isFirstOrder
-                        ? `Enjoy FREE delivery on your very first order${
-                            (appSettings.firstOrderFreeDeliveryMinOrderPkr ?? 0) > 0
-                              ? ` (min. order Rs. ${appSettings.firstOrderFreeDeliveryMinOrderPkr})`
-                              : ' — no minimum spend'
-                          }!`
-                        : `Enjoy FREE delivery on all orders${
-                            (appSettings?.globalFreeDeliveryMinOrderPkr ?? 0) > 0
-                              ? ` of Rs. ${appSettings?.globalFreeDeliveryMinOrderPkr}+`
-                              : ' across HSP delivery'
-                          }!`)}
-                  </p>
-                </div>
-              </div>
-              <span className="px-3 py-1 rounded-lg bg-emerald-500 text-zinc-950 text-[11px] font-extrabold uppercase tracking-wider">
-                Applied Automatically at Checkout
-              </span>
-            </section>
-          )}
-
-        {/* Live Admin-Approved In-App Advertising Banner Carousel */}
-        {!isCityComingSoon && advertisingEnabled && (
-          <MarketplaceAdBanner
-            campaigns={adCampaigns}
-            restaurants={approvedRestaurants}
-            menuItems={menuItems}
-            cityName={selectedCity.name}
-            maxSlides={maxActiveBannerAds}
-            onOpenStore={(restId) => {
-              setActiveRestaurantId(restId);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onQuickAddItem={(rest, item) => {
-              onAddToCart(rest, item);
-              onOpenCheckout();
-            }}
-          />
-        )}
-
-        {/* Featured Sponsored Boosted Products Strip */}
-        {!isCityComingSoon && advertisingEnabled && featuredBoostedProducts.length > 0 && (
-          <section className="space-y-3 no-print">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-xs font-bold text-amber-400">Sponsored Products · {selectedCity.name}</p>
-                <h2 className="text-lg font-display font-extrabold text-white">
-                  Featured Promoted Items
-                </h2>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {featuredBoostedProducts.slice(0, 6).map(({ ad, item, rest }) => (
-                <div
-                  key={ad.id}
-                  className="p-4 rounded-2xl bg-[#0E0E14] border border-amber-400/50 flex items-center gap-4 shadow-lg"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setActiveRestaurantId(rest.id)}
-                    className="w-20 h-20 rounded-xl overflow-hidden bg-zinc-900 border border-zinc-800 shrink-0"
-                  >
-                    <FoodImage src={ad.bannerImageUrl || item.imageUrl} alt={item.name} />
-                  </button>
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <p className="text-[11px] font-semibold text-amber-300 truncate">
-                      Sponsored · {rest.name}
-                    </p>
-                    <h3 className="text-sm font-extrabold text-white truncate">{item.name}</h3>
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <div className="flex items-baseline gap-1.5 flex-wrap">
-                        <span className="text-xs font-mono-tabular font-extrabold text-yellow-300">
-                          {formatPkr(item.pricePkr)}
-                        </span>
-                        {typeof item.compareAtPricePkr === 'number' &&
-                          item.compareAtPricePkr > item.pricePkr && (
-                            <>
-                              <span className="text-[10px] font-mono-tabular text-zinc-500 line-through">
-                                {formatPkr(item.compareAtPricePkr)}
-                              </span>
-                              <span className="text-[10px] font-extrabold font-mono-tabular text-emerald-400">
-                                -{Math.round(((item.compareAtPricePkr - item.pricePkr) / item.compareAtPricePkr) * 100)}%
-                              </span>
-                            </>
-                          )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onAddToCart(rest, item);
-                          onOpenCheckout();
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-amber-400 text-zinc-950 text-[11px] font-extrabold hover:brightness-105 whitespace-nowrap"
-                      >
-                        {ad.ctaLabel || 'Order'}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Coming Soon Notice when a non-active city is selected */}
-        {isCityComingSoon && (
-          <section className="rounded-2xl bg-[#0E0E14] border border-amber-500/40 p-6 sm:p-8 text-center space-y-4 shadow-xl no-print">
-            <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-yellow-400">
-              HSP delivery Expansion
-            </p>
-            <h2 className="text-2xl sm:text-3xl font-display font-extrabold text-white">
-              {selectedCity.name} — Coming Soon
-            </h2>
-            <p className="text-sm font-medium text-zinc-300 max-w-xl mx-auto">
-              HSP delivery is currently live in <strong className="text-yellow-300">Hasilpur</strong>{' '}
-              and launching soon in {selectedCity.name}. Switch to Hasilpur to explore live deals,
-              local shops, and instant doorstep delivery.
-            </p>
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={() => onSelectCity(hasilpurCity)}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-sm font-extrabold hover:brightness-105 shadow-lg shadow-amber-500/20"
-              >
-                Switch to Hasilpur (Live Now)
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </section>
-        )}
-
-        {/* City-Wide Custom Order Advertising Banner (Shown only for live selected city) */}
-        {!isCityComingSoon && (
-        <section
-          aria-label="Order anything in your city"
-          className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#161105] via-[#12100B] to-[#0B0B10] border border-amber-400/50 p-5 sm:p-7 shadow-[0_18px_48px_rgba(245,158,11,0.16)] no-print"
-        >
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            <div className="space-y-2.5 max-w-2xl">
-              <p className="text-xs font-extrabold tracking-wide text-yellow-400">
-                HSP Delivery · City-Wide Custom Order Service · {selectedCity.name}
-              </p>
-              <h2 className="text-xl sm:text-2xl font-display font-extrabold text-white tracking-tight leading-snug text-balance">
-                Order Anything from Your City — Delivered to Your Desired Destination
-              </h2>
-              <p className="text-xs sm:text-sm font-medium text-zinc-300 leading-relaxed">
-                Want to order anything from any shop, market, pharmacy, or store in{' '}
-                <strong className="text-yellow-300">{selectedCity.name}</strong>? Simply pay for the{' '}
-                <strong className="text-white">item price + delivery fee</strong> (Rs. {rates.customerBaseFeePkr} within {rates.customerBaseKm} km,
-                +Rs. {rates.customerExtraPerKmPkr}/km) and get your order delivered straight to your desired destination.
-              </p>
-            </div>
-
-            {showWhatsAppButton && (
-              <div className="flex flex-col sm:items-end gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onOpenWhatsAppOrder?.()}
-                  className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 text-sm font-extrabold shadow-[0_10px_28px_rgba(16,185,129,0.32)] transition-all whitespace-nowrap"
-                >
-                  <MessageCircle className="w-5 h-5 stroke-[2.5]" />
-                  Order on WhatsApp
-                </button>
-                <span className="text-[11px] font-mono-tabular font-bold text-emerald-300/90">
-                  Attach Photo · Pin Location · {whatsappNumber}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="mt-5 pt-4 border-t border-amber-500/20 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6 text-xs">
-            <div className="space-y-0.5">
-              <p className="font-extrabold text-yellow-300">01. Anything in Your City</p>
-              <p className="text-zinc-400 font-medium">
-                Food, groceries, medicines, market items, gifts, or local parcels from any shop.
-              </p>
-            </div>
-            <div className="space-y-0.5 sm:border-l sm:border-zinc-800 sm:pl-6">
-              <p className="font-extrabold text-yellow-300">02. Pay Item Price + Delivery Fee</p>
-              <p className="text-zinc-400 font-medium">
-                Pay only the actual shop receipt price plus fair distance delivery fee (from Rs. {rates.customerBaseFeePkr}).
-              </p>
-            </div>
-            <div className="space-y-0.5 sm:border-l sm:border-zinc-800 sm:pl-6">
-              <p className="font-extrabold text-yellow-300">03. Delivered to Your Destination</p>
-              <p className="text-zinc-400 font-medium">
-                Trusted HSP rider picks up and delivers directly to your home, office, or pinned spot.
-              </p>
-            </div>
-          </div>
-        </section>
-        )}
-
-        {/* Selected City Promotional Deals & Popular Dishes Hero Carousel */}
-        {!isCityComingSoon && activeSlide && (
-        <section
-          onMouseEnter={() => setCarouselPaused(true)}
-          onMouseLeave={() => setCarouselPaused(false)}
-          className="grid grid-cols-1 lg:grid-cols-12 gap-0 items-stretch bg-[#0E0E14] border border-amber-500/30 rounded-3xl overflow-hidden shadow-2xl no-print"
-        >
-          <div className="lg:col-span-6 p-7 sm:p-10 flex flex-col justify-between gap-6">
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-xs font-extrabold text-yellow-400 uppercase tracking-[0.14em] inline-flex items-center gap-1.5">
-                  <Percent className="w-3.5 h-3.5 text-amber-400" />
-                  {activeSlide.eyebrow}
-                </p>
-                <span className="text-xs font-mono-tabular font-bold text-zinc-400 shrink-0">
-                  0{carouselIndex + 1} / 0{cityHeroDeals.length}
-                </span>
-              </div>
-
-              <h1
-                className={`text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.06] ${
-                  language === 'ur' ? 'font-urdu leading-loose' : ''
-                }`}
-              >
-                {activeSlide.title}
-              </h1>
-
-              <p className="text-sm sm:text-base font-medium text-zinc-300 leading-relaxed">
-                {activeSlide.subtitle}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-emerald-400 pt-1">
-                <span>{activeSlide.restaurantName}</span>
-                <span aria-hidden="true" className="text-zinc-600">
-                  ·
-                </span>
-                <span className="text-amber-300">{activeSlide.area}</span>
-              </div>
-            </div>
-
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-baseline gap-3">
-                <span className="text-3xl sm:text-4xl font-extrabold font-mono-tabular bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-300 bg-clip-text text-transparent">
-                  {formatPkr(activeSlide.dealPricePkr)}
-                </span>
-                <span className="text-sm font-mono-tabular font-bold text-zinc-500 line-through">
-                  {formatPkr(activeSlide.originalPricePkr)}
-                </span>
-                <span className="text-xs font-bold text-emerald-400">
-                  · Cash on Delivery Available
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleOrderCarouselDeal}
-                  className="inline-flex items-center gap-2 px-6 py-3.5 min-h-[48px] rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-400 text-zinc-950 text-sm font-extrabold hover:brightness-105 active:scale-[0.98] transition-all shadow-lg shadow-amber-500/25"
-                >
-                  <ShoppingBag className="w-4 h-4 stroke-[2.5]" />
-                  Order Deal Now
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveRestaurantId(activeSlide.restaurantId)}
-                  className="inline-flex items-center gap-1.5 px-4 py-3.5 min-h-[48px] rounded-xl bg-zinc-900 border border-amber-500/30 text-amber-200 text-xs font-bold hover:border-yellow-400 hover:text-yellow-300 transition-colors"
-                >
-                  View Store Menu
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {/* Carousel Controls & Slide Indicators */}
-              <div className="pt-4 border-t border-zinc-800 flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2 flex-1">
-                  {cityHeroDeals.map((slide, idx) => (
-                    <button
-                      key={slide.id}
-                      type="button"
-                      onClick={() => setCarouselIndex(idx)}
-                      aria-label={`Show deal ${idx + 1}: ${slide.title}`}
-                      className={`h-1.5 rounded-full transition-all duration-300 ${
-                        idx === carouselIndex
-                          ? 'w-10 bg-gradient-to-r from-amber-500 to-yellow-400'
-                          : 'w-4 bg-zinc-700 hover:bg-zinc-600'
-                      }`}
-                    />
-                  ))}
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCarouselIndex(
-                        (prev) => (prev - 1 + cityHeroDeals.length) % cityHeroDeals.length
-                      )
-                    }
-                    className="w-9 h-9 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-300 hover:border-amber-400 hover:text-yellow-300 flex items-center justify-center transition-colors"
-                    aria-label="Previous city deal"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCarouselIndex((prev) => (prev + 1) % cityHeroDeals.length)
-                    }
-                    className="w-9 h-9 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-300 hover:border-amber-400 hover:text-yellow-300 flex items-center justify-center transition-colors"
-                    aria-label="Next city deal"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="lg:col-span-6 relative min-h-[280px] lg:min-h-[430px] bg-zinc-900 overflow-hidden">
-            <FoodImage
-              key={activeSlide.id}
-              src={activeSlide.imageUrl}
-              alt={activeSlide.title}
-              priority
-              className="w-full h-full object-cover transition-opacity duration-500"
-            />
-            {activeSavings > 0 && (
-              <div className="absolute top-5 right-5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold font-mono-tabular shadow-xl border border-yellow-200/60">
-                SAVE {formatPkr(activeSavings)}
-              </div>
-            )}
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-7 text-white">
-              <p className="text-xs text-yellow-400 font-bold uppercase tracking-wider">
-                Hasilpur Featured Stores · {selectedCity.popularAreas.slice(0, 3).join(' · ')}
-              </p>
-              <p className="text-sm font-semibold text-zinc-200 mt-1">
-                Pin your current location on Google Maps for exact distance pricing — available riders in {selectedCity.name} receive instant dispatch alerts.
-              </p>
-            </div>
-          </div>
-        </section>
-        )}
-
-        {/* Selected City Black & Gold Campaign Cards */}
-        {!isCityComingSoon && (
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <button
-            type="button"
-            onClick={() => {
-              onSearchQueryChange('BBQ');
-            }}
-            className="text-left p-5 rounded-2xl bg-[#0E0E14] border border-amber-500/30 hover:border-yellow-400 transition-all group shadow-lg"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-yellow-400">
-                Smoky Grill Offer
-              </span>
-              <Flame className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
-            </div>
-            <h3 className="text-lg font-extrabold text-white mt-1.5">
-              {selectedCity.name} BBQ Nights
-            </h3>
-            <p className="text-xs font-medium text-zinc-400 mt-1">
-              Hot charcoal seekh kebabs &amp; malai boti platters with up to Rs. 250 off.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onSearchQueryChange('');
-              onSelectCity(hasilpurCity);
-            }}
-            className="text-left p-5 rounded-2xl bg-[#0E0E14] border border-amber-500/30 hover:border-yellow-400 transition-all group shadow-lg"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">
-                Distance-Based Fair Rate
-              </span>
-              <Zap className="w-4 h-4 text-yellow-400 group-hover:scale-110 transition-transform" />
-            </div>
-            <h3 className="text-lg font-extrabold text-white mt-1.5">
-              Rs. {rates.customerBaseFeePkr} Delivery (≤ {rates.customerBaseKm} km)
-            </h3>
-            <p className="text-xs font-medium text-zinc-400 mt-1">
-              Pin your GPS drop-off: Rs. {rates.customerBaseFeePkr} within {rates.customerBaseKm} km and just Rs. {rates.customerExtraPerKmPkr} per extra km.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleOrderCarouselDeal}
-            className="text-left p-5 rounded-2xl bg-[#0E0E14] border border-amber-500/30 hover:border-yellow-400 transition-all group shadow-lg"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
-                Digital Pay &amp; Tips
-              </span>
-              <Percent className="w-4 h-4 text-yellow-400 group-hover:scale-110 transition-transform" />
-            </div>
-            <h3 className="text-lg font-extrabold text-white mt-1.5">
-              JazzCash, EasyPaisa &amp; COD
-            </h3>
-            <p className="text-xs font-medium text-zinc-400 mt-1">
-              Pay digitally or cash at your gate and add optional rider tips directly in checkout.
-            </p>
-          </button>
-        </section>
-        )}
-
-        {/* City Selector, Dish Search & Store Partner Bar */}
-        <section className="p-5 sm:p-6 bg-[#0E0E14] border border-amber-500/25 rounded-2xl space-y-4 shadow-xl">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {PAKISTAN_CITIES.map((city) => {
-                const isActive = selectedCity.id === city.id;
-                const cityLabel = language === 'ur' ? city.urduName : city.name;
-                return (
-                  <button
-                    key={city.id}
-                    type="button"
-                    onClick={() => onSelectCity(city)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
-                      isActive
-                        ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-[0_4px_18px_rgba(250,204,21,0.28)]'
-                        : city.comingSoon
-                          ? 'bg-zinc-950 text-zinc-400 border border-zinc-800 hover:border-zinc-600 hover:text-zinc-200'
-                          : 'bg-zinc-900 text-zinc-200 border border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
-                    }`}
-                  >
-                    <span>{cityLabel}</span>
-                    {city.comingSoon && (
-                      <span
-                        className={`text-[10px] font-bold ${
-                          isActive ? 'text-zinc-900' : 'text-amber-400/80'
-                        }`}
-                      >
-                        · Coming Soon
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={onOpenRestaurantPortal}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/45 text-yellow-300 text-xs font-extrabold hover:bg-amber-500 hover:text-zinc-950 transition-all whitespace-nowrap"
-            >
-              <Store className="w-4 h-4" />
-              Add Business &amp; Products
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Business Type Category Filter Chips */}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
+    <div className="space-y-6 pb-24">
+      <div className="space-y-6">
+        {/* 1. Business Categories Up Top + Search Bar */}
+        <section aria-label="Business categories and search" className="space-y-3 no-print">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1">
             <button
               type="button"
               onClick={() => setBusinessFilter('ALL')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
+              className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-all whitespace-nowrap shrink-0 ${
                 businessFilter === 'ALL'
-                  ? 'bg-yellow-400 text-zinc-950 shadow-sm'
-                  : 'bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
+                  ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm shadow-amber-500/20'
+                  : 'bg-[#0E0E14] text-zinc-300 border border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
               }`}
             >
               All Businesses
@@ -1338,10 +837,10 @@ export function CustomerMarketplace({
                   key={bType}
                   type="button"
                   onClick={() => setBusinessFilter(bType)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
+                  className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-all whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm'
-                      : 'bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
+                      ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm shadow-amber-500/20'
+                      : 'bg-[#0E0E14] text-zinc-300 border border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
                   }`}
                 >
                   {bType}
@@ -1351,33 +850,122 @@ export function CustomerMarketplace({
           </div>
 
           <div className="relative">
-            <Search className="w-4 h-4 text-yellow-400 absolute left-4 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-yellow-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className="w-full pl-11 pr-4 py-3.5 text-sm font-bold rounded-xl border border-zinc-700 bg-zinc-950 text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400 transition-colors"
+              className="w-full pl-11 pr-10 py-3 text-sm font-semibold rounded-2xl border border-zinc-800 bg-[#0E0E14] text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400 transition-colors"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchQueryChange('')}
+                aria-label="Clear search"
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-yellow-300 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </section>
 
-        {/* Featured Local Businesses, Stores & Restaurants Grid (Selected City Only) */}
-        <section className="space-y-6">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                Top Shops &amp; Restaurants in {selectedCity.name}
-                {isCityComingSoon ? ' (Coming Soon)' : ''}
-              </h2>
-              <p className="text-sm font-semibold text-zinc-400 mt-1">
-                {isCityComingSoon
-                  ? `HSP delivery is launching soon in ${selectedCity.name}. Currently live in Hasilpur.`
-                  : `Showing verified restaurants, grocery superstores, pharmacies, bakeries & local shops in ${selectedCity.name}.`}
-              </p>
-            </div>
-            <span className="text-xs font-mono-tabular font-bold text-yellow-400">
-              {filteredRestaurants.length} {filteredRestaurants.length === 1 ? 'store' : 'stores'} in {selectedCity.name}
+        {/* 2. Single Clean Advertising Banner */}
+        {isCityComingSoon ? (
+          <section className="rounded-2xl bg-[#0E0E14] border border-amber-500/35 p-6 text-center space-y-3 shadow-lg no-print">
+            <h2 className="text-xl sm:text-2xl font-display font-extrabold text-white">
+              {selectedCity.name} — Coming Soon
+            </h2>
+            <p className="text-xs sm:text-sm font-medium text-zinc-300 max-w-xl mx-auto">
+              HSP delivery is live now in <strong className="text-yellow-300">Hasilpur</strong> and launching soon in {selectedCity.name}.
+            </p>
+            <button
+              type="button"
+              onClick={() => onSelectCity(hasilpurCity)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[42px] rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105"
+            >
+              Switch to Hasilpur
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </section>
+        ) : (
+          <div className="space-y-2.5 no-print">
+            {hasLiveBannerAds ? (
+              <MarketplaceAdBanner
+                campaigns={adCampaigns}
+                restaurants={approvedRestaurants}
+                menuItems={menuItems}
+                cityName={selectedCity.name}
+                maxSlides={maxActiveBannerAds}
+                onOpenStore={(restId) => {
+                  setActiveRestaurantId(restId);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onQuickAddItem={(rest, item) => {
+                  onAddToCart(rest, item);
+                  onOpenCheckout();
+                }}
+              />
+            ) : (
+              <section
+                aria-label="Featured delivery banner"
+                className="rounded-2xl bg-gradient-to-r from-[#161105] via-[#12100B] to-[#0E0E14] border border-amber-500/35 px-5 py-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg"
+              >
+                <div className="space-y-1 max-w-2xl">
+                  <p className="text-xs font-bold text-amber-400">
+                    {selectedCity.name} ·{' '}
+                    {hasFreeDeliveryPromo
+                      ? 'Free Delivery Offer Active'
+                      : `Delivery from Rs. ${rates.customerBaseFeePkr}`}
+                  </p>
+                  <h1 className="text-lg sm:text-2xl font-display font-extrabold text-white tracking-tight text-balance">
+                    {hasFreeDeliveryPromo ? freeDeliveryPromoHeadline : welcomeTitle}
+                  </h1>
+                  <p className="text-xs sm:text-sm font-medium text-zinc-300">
+                    {hasFreeDeliveryPromo
+                      ? 'Applied automatically at checkout across participating local shops.'
+                      : welcomeSubtitle}
+                  </p>
+                </div>
+                {showWhatsAppButton && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenWhatsAppOrder?.()}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs sm:text-sm font-extrabold transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <MessageCircle className="w-4 h-4 stroke-[2.5]" />
+                    Order Anything on WhatsApp
+                  </button>
+                )}
+              </section>
+            )}
+
+            {hasLiveBannerAds && hasFreeDeliveryPromo && (
+              <div className="rounded-xl bg-emerald-950/75 border border-emerald-500/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-emerald-200 inline-flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-emerald-400 shrink-0" />
+                  {freeDeliveryPromoHeadline}
+                </span>
+                <span className="text-[11px] font-extrabold text-emerald-400">
+                  Auto-applied at checkout
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 3. Stores Section (Starts Immediately Below Banner) */}
+        <section className="space-y-4">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-xl sm:text-2xl font-display font-extrabold text-white tracking-tight">
+              {businessFilter === 'ALL'
+                ? `Stores in ${selectedCity.name}`
+                : `${businessFilter} in ${selectedCity.name}`}
+              {isCityComingSoon ? ' (Coming Soon)' : ''}
+            </h2>
+            <span className="text-xs font-mono-tabular font-bold text-zinc-400 shrink-0">
+              {filteredRestaurants.length} {filteredRestaurants.length === 1 ? 'store' : 'stores'}
             </span>
           </div>
 
@@ -1544,6 +1132,173 @@ export function CustomerMarketplace({
             </div>
           )}
         </section>
+
+        {/* 4. Products Section (Directly After Stores) */}
+        {!isCityComingSoon && filteredProducts.length > 0 && (
+          <section className="space-y-4 pt-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 className="text-xl sm:text-2xl font-display font-extrabold text-white tracking-tight">
+                Products in {selectedCity.name}
+              </h2>
+              <span className="text-xs font-mono-tabular font-bold text-zinc-400 shrink-0">
+                {filteredProducts.length} {filteredProducts.length === 1 ? 'item' : 'items'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {displayedProducts.map(({ item, rest }) => {
+                const varieties = (item.varieties || []).filter(
+                  (v) => v.label.trim() && v.pricePkr > 0
+                );
+                const hasVarieties = varieties.length > 0;
+                const isBoosted = boostedProductIds.has(item.id);
+                const compareAtPrice =
+                  !hasVarieties &&
+                  typeof item.compareAtPricePkr === 'number' &&
+                  item.compareAtPricePkr > item.pricePkr
+                    ? item.compareAtPricePkr
+                    : null;
+                const discountPercent = compareAtPrice
+                  ? Math.round(((compareAtPrice - item.pricePkr) / compareAtPrice) * 100)
+                  : 0;
+                const itemQtyInCart =
+                  cartRestaurantId === rest.id
+                    ? cartItems
+                        .filter(
+                          (c) => c.menuItemId === item.id || c.menuItemId.startsWith(`${item.id}::`)
+                        )
+                        .reduce((s, c) => s + c.quantity, 0)
+                    : 0;
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`bg-[#0E0E14] border rounded-2xl overflow-hidden flex flex-col transition-transform duration-200 hover:-translate-y-0.5 ${
+                      isBoosted
+                        ? 'border-amber-400/65'
+                        : 'border-zinc-800 hover:border-amber-400/50'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveRestaurantId(rest.id);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="aspect-[4/3] w-full bg-zinc-900 overflow-hidden relative block text-left"
+                    >
+                      <FoodImage src={item.imageUrl} alt={item.name} />
+                      {discountPercent > 0 && (
+                        <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-emerald-500 text-zinc-950 text-[10px] font-extrabold font-mono-tabular">
+                          {discountPercent}% OFF
+                        </span>
+                      )}
+                    </button>
+                    <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-400">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveRestaurantId(rest.id);
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            className="text-amber-400 hover:text-yellow-300 truncate"
+                          >
+                            {rest.name}
+                          </button>
+                          <span aria-hidden="true" className="text-zinc-600">·</span>
+                          <span className="truncate">{item.category}</span>
+                          {isBoosted && (
+                            <>
+                              <span aria-hidden="true" className="text-zinc-600">·</span>
+                              <span className="text-yellow-300 shrink-0">Sponsored</span>
+                            </>
+                          )}
+                        </div>
+                        <h3 className="text-base font-extrabold text-white truncate">{item.name}</h3>
+                        {item.description && (
+                          <p className="text-xs text-zinc-400 line-clamp-1">{item.description}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-zinc-800/90">
+                        <div className="flex items-baseline gap-1.5 flex-wrap">
+                          <span className="text-base font-extrabold font-mono-tabular text-yellow-400">
+                            {formatPkr(hasVarieties ? varieties[0].pricePkr : item.pricePkr)}
+                          </span>
+                          {compareAtPrice && (
+                            <span className="text-xs font-mono-tabular text-zinc-500 line-through">
+                              {formatPkr(compareAtPrice)}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (hasVarieties) {
+                              setActiveRestaurantId(rest.id);
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            } else {
+                              onAddToCart(rest, item);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-3.5 py-2 min-h-[40px] rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                          {hasVarieties
+                            ? 'Options'
+                            : itemQtyInCart > 0
+                              ? `Added (${itemQtyInCart})`
+                              : 'Add'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {filteredProducts.length > 12 && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAllProducts((v) => !v)}
+                  className="px-5 py-2.5 min-h-[42px] rounded-xl bg-[#0E0E14] border border-zinc-700 hover:border-amber-400 text-xs font-extrabold text-zinc-200 hover:text-yellow-300 transition-colors"
+                >
+                  {showAllProducts
+                    ? 'Show Fewer Products'
+                    : `Show All ${filteredProducts.length} Products`}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 5. Secondary Customer Extras Moved Down Below Stores & Products */}
+        {!isCityComingSoon && showWhatsAppButton && hasLiveBannerAds && (
+          <section className="rounded-2xl bg-[#0E0E14] border border-zinc-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
+            <div className="space-y-1">
+              <p className="text-xs font-bold text-emerald-400">
+                Custom City Delivery · {selectedCity.name} · {whatsappNumber}
+              </p>
+              <h3 className="text-base font-extrabold text-white">
+                Need something from any other local shop?
+              </h3>
+              <p className="text-xs text-zinc-400">
+                Attach a photo or item list, pin your location, and pay item price + delivery from Rs. {rates.customerBaseFeePkr}.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenWhatsAppOrder?.()}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-extrabold whitespace-nowrap shrink-0"
+            >
+              <MessageCircle className="w-4 h-4 stroke-[2.5]" />
+              Order on WhatsApp
+            </button>
+          </section>
+        )}
 
         {/* Customer Order History & Loyalty Tier Section */}
         <section className="space-y-6 pt-6 border-t border-zinc-800">
@@ -1777,73 +1532,69 @@ export function CustomerMarketplace({
               </div>
             );
           })()}
+
+          {hasMorePastOrders && onLoadMorePastOrders && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={loadingMorePastOrders}
+                onClick={onLoadMorePastOrders}
+                className="min-h-[42px] px-5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-amber-400 text-zinc-200 hover:text-yellow-300 text-xs font-extrabold transition-colors disabled:opacity-50"
+              >
+                {loadingMorePastOrders ? 'Loading older orders...' : 'Load Older Orders (15)'}
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Cities & Register Business Bar (Moved Cleanly Down) */}
+        <section className="p-5 bg-[#0E0E14] border border-zinc-800 rounded-2xl space-y-4 no-print">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-amber-400">Service Areas &amp; Store Partners</p>
+              <h3 className="text-sm font-extrabold text-white">Switch City or List Your Business</h3>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenRestaurantPortal}
+              className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-amber-500/15 border border-amber-400/45 text-yellow-300 text-xs font-extrabold hover:bg-amber-500 hover:text-zinc-950 transition-all whitespace-nowrap"
+            >
+              <Store className="w-4 h-4" />
+              Add Business &amp; Products
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {PAKISTAN_CITIES.map((city) => {
+              const isActive = selectedCity.id === city.id;
+              const cityLabel = language === 'ur' ? city.urduName : city.name;
+              return (
+                <button
+                  key={city.id}
+                  type="button"
+                  onClick={() => onSelectCity(city)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+                    isActive
+                      ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950'
+                      : 'bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
+                  }`}
+                >
+                  <span>{cityLabel}</span>
+                  {city.comingSoon && (
+                    <span className={`text-[10px] font-bold ${isActive ? 'text-zinc-900' : 'text-zinc-500'}`}>
+                      · Soon
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </section>
       </div>
 
-      {/* Print-Only Single Order Receipt */}
-      {printOrder && (
-        <div className="print-only p-6 border border-slate-300 rounded-xl space-y-4">
-          <div className="border-b border-slate-300 pb-3">
-            <h2 className="text-xl font-extrabold">HSP delivery — Order Receipt</h2>
-            <p className="text-xs">
-              Order {printOrder.orderCode} · {printOrder.restaurantName} ({printOrder.city}) ·{' '}
-              {new Date(printOrder.createdAt).toLocaleString('en-PK')}
-            </p>
-          </div>
-          <div className="text-xs space-y-1">
-            <p>
-              <strong>Customer:</strong> {printOrder.customerName} ({printOrder.customerPhone})
-            </p>
-            <p>
-              <strong>Address:</strong> {printOrder.deliveryAddress}
-            </p>
-            <p>
-              <strong>Payment:</strong> {printOrder.paymentMethod} ·{' '}
-              {printOrder.status.replace(/_/g, ' ').toUpperCase()}
-            </p>
-          </div>
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-slate-300">
-                <th className="py-1.5 text-left">Item</th>
-                <th className="py-1.5 text-right">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {printOrder.items.map((it, idx) => (
-                <tr key={idx} className="border-b border-slate-200">
-                  <td className="py-1.5">
-                    {it.quantity}× {it.name}
-                  </td>
-                  <td className="py-1.5 text-right font-mono-tabular">
-                    {formatPkr(it.pricePkr * it.quantity)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="text-xs space-y-1 pt-2 border-t border-slate-300">
-            <div className="flex justify-between">
-              <span>Delivery Fee</span>
-              <span className="font-mono-tabular">{formatPkr(printOrder.deliveryFeePkr)}</span>
-            </div>
-            {(printOrder.tipPkr ?? 0) > 0 && (
-              <div className="flex justify-between">
-                <span>Rider Tip</span>
-                <span className="font-mono-tabular">{formatPkr(printOrder.tipPkr || 0)}</span>
-              </div>
-            )}
-          </div>
-          <div className="text-sm font-extrabold flex justify-between pt-2 border-t border-slate-300">
-            <span>Total Paid / COD</span>
-            <span className="font-mono-tabular">{formatPkr(printOrder.totalPkr)}</span>
-          </div>
-        </div>
-      )}
-
       {/* Floating Gold Cart Bar */}
       {cartCount > 0 && (
-        <div className="fixed bottom-20 lg:bottom-6 left-4 right-4 lg:left-auto lg:right-8 lg:w-96 z-40 no-print">
+        <div className="fixed bottom-20 left-4 right-4 sm:left-auto sm:right-8 sm:w-96 z-40 no-print">
           <button
             type="button"
             onClick={onOpenCheckout}

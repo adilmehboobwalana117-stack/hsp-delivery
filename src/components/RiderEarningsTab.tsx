@@ -34,7 +34,9 @@ import {
   resolveDeliveryRates,
   resolveGuaranteedRiderDeliveryPayPkr,
 } from '../utils/pricing';
-import { downloadCsv, triggerPrintWithTitle } from '../utils/exportPrint';
+import { downloadCsv } from '../utils/exportPrint';
+import { usePrintManager } from '../context/PrintManagerContext';
+import { PrintableRiderEarningsReport } from './PrintableDocuments';
 
 interface RiderEarningsTabProps {
   rider: Rider;
@@ -53,6 +55,7 @@ export function RiderEarningsTab({
   onMarkPaidToOffice,
   onMarkWhatsAppAmountAlreadyPaid,
 }: RiderEarningsTabProps) {
+  const { openPrintJob } = usePrintManager();
   const rates = useMemo(() => resolveDeliveryRates(deliveryRates), [deliveryRates]);
   const [filter, setFilter] = useState<EarningsFilter>('all');
   const [reportMode, setReportMode] = useState<'monthly' | 'daily'>('monthly');
@@ -351,7 +354,24 @@ export function RiderEarningsTab({
               <button
                 type="button"
                 onClick={() =>
-                  triggerPrintWithTitle(`HSP-Rider-${reportMode}-Report-${rider.name}-${periodLabel}`)
+                  openPrintJob({
+                    title: `HSP-Rider-${reportMode}-Report-${rider.name.replace(/\s+/g, '-')}-${periodLabel}`,
+                    subtitle: `Rider ${reportMode === 'daily' ? 'Daily' : 'Monthly'} Payout Statement · ${rider.name} (${periodLabel})`,
+                    category: 'report',
+                    defaultSize: 'a4',
+                    content: (
+                      <PrintableRiderEarningsReport
+                        rider={rider}
+                        rates={rates}
+                        reportMode={reportMode}
+                        periodLabel={periodLabel}
+                        summary={summary}
+                        ownerAdjustmentPkr={ownerAdjustmentPkr}
+                        entries={filteredEntries}
+                        filteredTotals={filteredTotals}
+                      />
+                    ),
+                  })
                 }
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-200 hover:border-amber-400 hover:text-yellow-300 transition-colors"
               >

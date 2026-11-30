@@ -47,14 +47,34 @@ service cloud.firestore {
     // Validation Blueprints
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'city', 'language', 'role']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'city', 'language', 'role', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'phone', 'city', 'language', 'role',
+          'savedAddresses', 'createdAt', 'updatedAt'
+        ]) &&
         data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
         data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
         data.language in ['en', 'ur'] &&
-        data.role in ['customer', 'restaurant', 'rider', 'staff'] &&
+        data.role in ['customer', 'restaurant', 'rider', 'staff', 'admin'] &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('savedAddresses' in data) || (
+          data.savedAddresses is list &&
+          data.savedAddresses.size() <= 10 &&
+          (
+            data.savedAddresses.size() == 0 ||
+            (
+              data.savedAddresses[0] is map &&
+              data.savedAddresses[0].id is string &&
+              data.savedAddresses[0].address is string &&
+              data.savedAddresses[0].address.size() >= 3 &&
+              data.savedAddresses[0].address.size() <= 300 &&
+              data.savedAddresses[0].lat is number &&
+              data.savedAddresses[0].lng is number
+            )
+          )
+        )) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
@@ -74,6 +94,7 @@ service cloud.firestore {
           'payoutAccountMethod', 'payoutBankName', 'payoutAccountTitle', 'payoutAccountNumber',
           'freeDelivery', 'freeDeliveryMinOrderPkr',
           'useCustomDeliveryRates', 'customBaseKm', 'customBaseFeePkr', 'customExtraPerKmPkr',
+          'menuItems',
           'createdAt', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
@@ -112,6 +133,24 @@ service cloud.firestore {
         (!('businessCloseTime' in data) || isValidTimeHHMM(data.businessCloseTime)) &&
         (!('deliveryOpenTime' in data) || isValidTimeHHMM(data.deliveryOpenTime)) &&
         (!('deliveryCloseTime' in data) || isValidTimeHHMM(data.deliveryCloseTime)) &&
+        (!('menuItems' in data) || (
+          data.menuItems is list &&
+          data.menuItems.size() <= 120 &&
+          (
+            data.menuItems.size() == 0 ||
+            (
+              data.menuItems[0] is map &&
+              data.menuItems[0].id is string &&
+              data.menuItems[0].name is string &&
+              data.menuItems[0].name.size() >= 1 &&
+              data.menuItems[0].name.size() <= 120 &&
+              data.menuItems[0].pricePkr is number &&
+              data.menuItems[0].pricePkr > 0 &&
+              data.menuItems[0].pricePkr <= 100000 &&
+              data.menuItems[0].available is bool
+            )
+          )
+        )) &&
         (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
@@ -522,13 +561,16 @@ service cloud.firestore {
         data.updatedAt is string && data.updatedAt.size() <= 40;
     }
 
-    // 1. Users (PII isolated to owner or HSP Admin Office)
+    // 1. Users (PII isolated to owner or HSP Admin Office; self-registration cannot assign admin role)
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin()) && isValidUserProfile(incoming());
-      allow update: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin()) && isValidUserProfile(incoming()) &&
-        incoming().uid == existing().uid;
+      allow create: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin()) &&
+        isValidUserProfile(incoming()) && (isAdmin() || incoming().role != 'admin');
+      allow update: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin()) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        (isAdmin() || incoming().role == existing().role);
       allow delete: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
     }
 

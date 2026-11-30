@@ -290,8 +290,8 @@ export function AdminAppControlPanel({
       passed: true,
     },
     {
-      label: 'Android Package Name configured (hspdeliverypk.com · v1.1.1)',
-      passed: Boolean(appSettings.playAndroidPackageName || 'hspdeliverypk.com'),
+      label: `Android Package Name configured (${appSettings.playAndroidPackageName || 'addeliverypk.com'} · v1.1.1)`,
+      passed: Boolean(appSettings.playAndroidPackageName || 'addeliverypk.com'),
     },
     {
       label: 'Support Contact Email & WhatsApp configured for Google Play Listing',

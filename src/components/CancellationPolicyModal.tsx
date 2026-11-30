@@ -406,7 +406,7 @@ export function CancellationPolicyModal({
                 </ul>
                 <p className="text-[11px] font-semibold text-zinc-400 pt-2 border-t border-zinc-800">
                   Operating Address: <span className="text-zinc-200">{legalBusinessAddress}</span> ·
-                  Package ID: <span className="font-mono-tabular text-yellow-300">hspdeliverypk.com</span>
+                  Package ID: <span className="font-mono-tabular text-yellow-300">addeliverypk.com</span>
                 </p>
               </div>
             </div>

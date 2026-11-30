@@ -6,24 +6,52 @@ import {
   getDocFromServer,
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
 } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
+
 let dbInstance: Firestore;
 try {
   dbInstance = initializeFirestore(
     app,
-    { experimentalForceLongPolling: true },
+    {
+      experimentalForceLongPolling: true,
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    },
     firebaseConfig.firestoreDatabaseId
   );
 } catch {
-  dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  try {
+    dbInstance = initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        localCache: memoryLocalCache(),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
 }
+
 export const db = dbInstance;
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function isBase64DataUrl(value?: string | null): boolean {
+  if (!value) return false;
+  return value.trim().toLowerCase().startsWith('data:');
+}
 
 export const ADMIN_EMAILS = [
   'adilmehboobwalana117@gmail.com',
@@ -129,7 +157,9 @@ async function testConnection(attempt = 1) {
       message.includes('the client is offline') &&
       (typeof navigator === 'undefined' || navigator.onLine)
     ) {
-      console.warn('Cloud Firestore is currently operating in offline mode; automatic sync will resume when reachable.');
+      console.warn(
+        'Cloud Firestore is currently operating in offline mode; automatic sync will resume when reachable.'
+      );
     }
   }
 }

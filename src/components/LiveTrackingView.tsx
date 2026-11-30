@@ -21,9 +21,11 @@ import {
 } from 'lucide-react';
 import { CancellationPolicies, Order, OrderStatus } from '../types';
 import { formatPkr } from '../data/pakistanData';
-import { downloadOrderReceipt, triggerPrintWithTitle } from '../utils/exportPrint';
+import { downloadOrderReceipt } from '../utils/exportPrint';
 import { CUSTOMER_CANCEL_REASONS, resolveCancellationPolicies } from '../utils/policies';
 import { LiveTrackingMap, RouteMetrics } from './DeliveryMap';
+import { usePrintManager } from '../context/PrintManagerContext';
+import { PrintableOrderReceipt } from './PrintableDocuments';
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -80,6 +82,7 @@ export function LiveTrackingView({
   onOpenSupport,
   onReorder,
 }: LiveTrackingViewProps) {
+  const { openPrintJob } = usePrintManager();
   const policy = resolveCancellationPolicies(cancellationPolicies);
   const [routeMetrics, setRouteMetrics] = useState<RouteMetrics | null>(null);
   const [driverStars, setDriverStars] = useState(5);
@@ -340,7 +343,15 @@ export function LiveTrackingView({
               <div className="flex items-center gap-2 shrink-0 no-print">
                 <button
                   type="button"
-                  onClick={() => triggerPrintWithTitle(`HSP-delivery-Receipt-${activeOrder.orderCode}`)}
+                  onClick={() =>
+                    openPrintJob({
+                      title: `HSP-delivery-Receipt-${activeOrder.orderCode}`,
+                      subtitle: `Order Receipt · ${activeOrder.orderCode} (${activeOrder.restaurantName})`,
+                      category: 'receipt',
+                      defaultSize: '80mm',
+                      content: <PrintableOrderReceipt order={activeOrder} />,
+                    })
+                  }
                   className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400 hover:text-yellow-300 transition-colors"
                   title="Print Order Receipt"
                 >

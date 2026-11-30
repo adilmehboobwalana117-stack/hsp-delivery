@@ -67,7 +67,31 @@ export interface Restaurant {
   customBaseKm?: number;
   customBaseFeePkr?: number;
   customExtraPerKmPkr?: number;
+  menuItems?: MenuItem[];
   isSeed?: boolean;
+}
+
+export interface SavedAddress {
+  id: string;
+  label: string;
+  address: string;
+  city: string;
+  lat: number;
+  lng: number;
+  updatedAt: string;
+}
+
+export interface UserProfileRecord {
+  uid: string;
+  displayName: string;
+  email?: string;
+  phone?: string;
+  city: string;
+  language: Language;
+  role: UserRoleMode;
+  savedAddresses?: SavedAddress[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface MenuItemVariety {

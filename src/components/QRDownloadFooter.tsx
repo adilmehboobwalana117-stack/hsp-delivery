@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Check, Copy, Download, FileText, Printer, Scale, ShieldCheck, Smartphone, Store, Trash2 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { triggerPrintWithTitle } from '../utils/exportPrint';
+import { usePrintManager } from '../context/PrintManagerContext';
+import { PrintableQRPoster } from './PrintableDocuments';
 import { PolicyModalTab } from './CancellationPolicyModal';
 import { AppScreenshotsGallery } from './AppScreenshotsGallery';
 
@@ -16,6 +17,7 @@ const FALLBACK_SHARE_URL =
 
 export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFooterProps) {
   const { isInstallable, isInstalled, install } = usePWAInstall();
+  const { openPrintJob } = usePrintManager();
   const [copied, setCopied] = useState(false);
 
   const downloadUrl =
@@ -44,14 +46,24 @@ export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFo
     }
   };
 
+  const handlePrintQRPoster = () => {
+    openPrintJob({
+      title: 'HSP-delivery-QR-Download-Poster',
+      subtitle: 'Standalone QR App Download Poster',
+      category: 'qr',
+      defaultSize: 'a4',
+      content: <PrintableQRPoster downloadUrl={downloadUrl} />,
+    });
+  };
+
   return (
-    <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-24 lg:pb-10 pt-2 space-y-4">
+    <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-24 lg:pb-10 pt-2 space-y-4 no-print">
       <AppScreenshotsGallery
         compact
         heading="App Screenshots for Customers & Business Owners"
         subheading="See how Customers browse & track live deliveries and how Business Owners manage incoming orders, menus, and daily payouts."
       />
-      <div className="rounded-2xl bg-[#0D0D14] border border-amber-500/25 p-5 sm:p-6 flex flex-col sm:flex-row items-center justify-between gap-5 shadow-xl print-card">
+      <div className="rounded-2xl bg-[#0D0D14] border border-amber-500/25 p-5 sm:p-6 flex flex-col sm:flex-row items-center justify-between gap-5 shadow-xl">
         <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
           <div className="p-2.5 rounded-2xl bg-white border-2 border-amber-400 shadow-md shrink-0">
             <QRCodeSVG
@@ -102,11 +114,11 @@ export function QRDownloadFooter({ onOpenRoleSetup, onOpenPolicy }: QRDownloadFo
           </button>
           <button
             type="button"
-            onClick={() => triggerPrintWithTitle('HSP-delivery-QR-Download-Poster')}
+            onClick={handlePrintQRPoster}
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-bold hover:border-amber-400/60 hover:text-amber-200 transition-colors"
           >
             <Printer className="w-3.5 h-3.5 text-amber-400" />
-            Print QR
+            Print QR Poster
           </button>
         </div>
       </div>

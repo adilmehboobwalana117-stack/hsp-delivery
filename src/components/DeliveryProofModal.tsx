@@ -47,10 +47,14 @@ export const DeliveryProofModal: React.FC<DeliveryProofModalProps> = ({
 }) => {
   const handleDownload = () => {
     if (!proof?.photoDataUrl) return;
-    const isWebp = proof.photoDataUrl.startsWith('data:image/webp');
+    const isWebp =
+      proof.photoDataUrl.startsWith('data:image/webp') ||
+      proof.photoDataUrl.toLowerCase().includes('.webp');
     const ext = isWebp ? 'webp' : 'jpg';
     const link = document.createElement('a');
     link.href = proof.photoDataUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
     link.download = `delivery-proof-${order.orderCode || order.id}.${ext}`;
     document.body.appendChild(link);
     link.click();

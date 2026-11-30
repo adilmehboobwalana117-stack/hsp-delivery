@@ -33,7 +33,7 @@ import {
   getRemainingDaysForCampaign,
   resolveAdvertisingConfig,
 } from '../utils/advertising';
-import { compressImageFile } from '../utils/imageUpload';
+import { uploadMenuImage } from '../utils/storageUpload';
 
 interface BusinessAdvertisingPanelProps {
   restaurant: Restaurant;
@@ -108,10 +108,13 @@ export function BusinessAdvertisingPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 900, 0.72);
-      setCustomBannerImage(compressed);
-    } catch {
-      setFeedback({ type: 'error', text: 'Could not process image. Please choose a smaller JPG/PNG.' });
+      const downloadUrl = await uploadMenuImage(file, restaurant.id, 'banner');
+      setCustomBannerImage(downloadUrl);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not upload banner image to Firebase Storage.',
+      });
     }
   };
 

@@ -34,7 +34,7 @@ import {
   resolveDeliveryRates,
   resolveGuaranteedRiderDeliveryPayPkr,
 } from '../utils/pricing';
-import { compressDeliveryProofPhoto } from '../utils/sound';
+import { uploadOrderAssetImage } from '../utils/storageUpload';
 import { LiveTrackingMap, RouteMetrics } from './DeliveryMap';
 import { RiderEarningsTab } from './RiderEarningsTab';
 
@@ -238,7 +238,11 @@ export function RiderNavigationView({
     setCompressingProof(true);
     setProofError(null);
     try {
-      const photoDataUrl = await compressDeliveryProofPhoto(file);
+      const photoDataUrl = await uploadOrderAssetImage(
+        file,
+        'delivery-proofs',
+        currentJob?.id || 'delivery'
+      );
       setProofDraft({
         photoDataUrl,
         capturedAt: new Date().toISOString(),
