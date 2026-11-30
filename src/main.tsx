@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import { AppUpdateGate } from './components/AppUpdateGate';
 import { PrintManagerProvider } from './context/PrintManagerContext';
 import { initGlobalPWAInstallListener } from './hooks/usePWAInstall';
 import './index.css';
@@ -9,7 +10,7 @@ import './index.css';
 // Capture `beforeinstallprompt` & `appinstalled` immediately before React mounts
 initGlobalPWAInstallListener();
 
-// Register Service Worker so PWA installability works in both production and preview
+// Register Service Worker so PWA installability and mandatory auto-updates work across Android & iOS
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -27,21 +28,14 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       immediate: true,
       onNeedRefresh() {
         hasTriggeredUpdate = true;
+        window.dispatchEvent(new CustomEvent('hsp-sw-update-ready'));
         void updateSW(true);
       },
       onRegisteredSW(_swUrl, registration) {
         if (!registration) return;
-        const checkForUpdate = () => {
-          registration.update().catch(() => undefined);
-        };
-        window.setInterval(checkForUpdate, 60 * 1000);
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') {
-            checkForUpdate();
-          }
-        });
-        window.addEventListener('focus', checkForUpdate);
-        window.addEventListener('online', checkForUpdate);
+
+        // Immediately check for updates on every SW registration
+        registration.update().catch(() => undefined);
 
         // Register Periodic Background Sync when browser supports it
         const regWithPeriodic = registration as ServiceWorkerRegistration & {
@@ -85,8 +79,10 @@ console.error = (...args: unknown[]) => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <PrintManagerProvider>
-      <App />
-    </PrintManagerProvider>
+    <AppUpdateGate>
+      <PrintManagerProvider>
+        <App />
+      </PrintManagerProvider>
+    </AppUpdateGate>
   </StrictMode>
 );

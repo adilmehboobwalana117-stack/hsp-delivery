@@ -8,7 +8,7 @@ import {
   type PrecacheEntry,
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
-import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies';
+import { CacheFirst, NetworkFirst, NetworkOnly, StaleWhileRevalidate } from 'workbox-strategies';
 
 interface ExtendableEventLike extends Event {
   waitUntil(promise: Promise<unknown>): void;
@@ -70,6 +70,12 @@ const sw = self as unknown as SWGlobalScopeLike;
 sw.skipWaiting();
 clientsClaim();
 
+// Never cache version.json so installed devices always see new releases immediately
+registerRoute(
+  ({ url }) => url.pathname === '/version.json',
+  new NetworkOnly()
+);
+
 // Precache all Vite-built assets and remove outdated caches (guarded for Vite dev mode)
 cleanupOutdatedCaches();
 const rawManifest = self.__WB_MANIFEST;
@@ -77,16 +83,40 @@ const manifestEntries = Array.isArray(rawManifest) ? rawManifest : [];
 if (manifestEntries.length > 0) {
   precacheAndRoute(manifestEntries);
 
-  // SPA Navigation fallback for offline support (preserving standalone static assets)
+  // Network-First SPA Navigation so installed PWAs fetch the latest index.html
+  // immediately when online, falling back seamlessly to precached /index.html offline.
+  const offlineFallbackHandler = createHandlerBoundToURL('/index.html');
+  const networkFirstNav = new NetworkFirst({
+    cacheName: 'hsp-html-navigation',
+    networkTimeoutSeconds: 2.5,
+    plugins: [new CacheableResponsePlugin({ statuses: [200] })],
+  });
+
   registerRoute(
-    new NavigationRoute(createHandlerBoundToURL('/index.html'), {
-      denylist: [
-        /^\/privacy-policy\.html/,
-        /^\/\.well-known\//,
-        /^\/widgets\//,
-        /^\/manifest\.webmanifest/,
-      ],
-    })
+    new NavigationRoute(
+      async (options) => {
+        try {
+          const networkResponse = await networkFirstNav.handle(options);
+          if (networkResponse && networkResponse.ok) {
+            return networkResponse;
+          }
+        } catch {
+          // Offline or timeout — serve precached app shell cleanly
+        }
+        return offlineFallbackHandler(options);
+      },
+      {
+        denylist: [
+          /^\/privacy-policy\.html/,
+          /^\/delete-account\.html/,
+          /^\/terms\.html/,
+          /^\/\.well-known\//,
+          /^\/widgets\//,
+          /^\/manifest\.webmanifest/,
+          /^\/version\.json/,
+        ],
+      }
+    )
   );
 }
 
@@ -226,9 +256,24 @@ sw.addEventListener('notificationclick', (event) => {
   );
 });
 
-// Allow app to trigger immediate activation on update
+// Allow app to trigger immediate activation & stale cache cleanup on update
 sw.addEventListener('message', (event) => {
-  if (event.data && (event.data as { type?: string }).type === 'SKIP_WAITING') {
+  const msgType = event.data ? (event.data as { type?: string }).type : undefined;
+  if (msgType === 'SKIP_WAITING') {
     void sw.skipWaiting();
+  } else if (msgType === 'PURGE_AND_ACTIVATE') {
+    void (async () => {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => k === 'hsp-html-navigation' || k === 'hsp-background-data')
+            .map((k) => caches.delete(k))
+        );
+      } catch {
+        // Ignore cache delete errors
+      }
+      await sw.skipWaiting();
+    })();
   }
 });

@@ -6,7 +6,16 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const APP_BUILD_ID = String(Date.now());
+  const versionPayload = JSON.stringify({
+    buildId: APP_BUILD_ID,
+    builtAt: new Date().toISOString(),
+  });
+
   return {
+    define: {
+      __HSP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -239,12 +248,32 @@ export default defineConfig(() => {
         injectManifest: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,json}'],
+          globIgnores: ['**/version.json'],
         },
         devOptions: {
           enabled: true,
           type: 'module',
         },
       }),
+      // Emits /version.json (never cached) so installed Android & iOS PWAs can detect
+      // and apply new releases before opening.
+      {
+        name: 'hsp-version-manifest',
+        configureServer(server) {
+          server.middlewares.use('/version.json', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+            res.end(versionPayload);
+          });
+        },
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distDir = path.resolve(__dirname, 'dist');
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(path.resolve(distDir, 'version.json'), versionPayload, 'utf-8');
+          }
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
