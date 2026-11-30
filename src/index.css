@@ -209,6 +209,81 @@
   animation: hspViewFadeSlide 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+/* Luxury Obsidian-Gold Animated Login Input Effects */
+@keyframes hspGoldBorderSweep {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 240% 50%;
+  }
+}
+
+@keyframes hspFieldGlint {
+  0% {
+    transform: translateX(-110%) skewX(-20deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateX(230%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes hspErrorShake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(5px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+.hsp-gold-border-flow {
+  background-image: linear-gradient(
+    115deg,
+    #b45309 0%,
+    #f59e0b 24%,
+    #fef08a 48%,
+    #facc15 68%,
+    #d97706 86%,
+    #b45309 100%
+  );
+  background-size: 240% 100%;
+  animation: hspGoldBorderSweep 2.6s linear infinite;
+}
+
+.hsp-field-glint {
+  animation: hspFieldGlint 720ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.hsp-error-shake {
+  animation: hspErrorShake 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* Keep dark obsidian glass background cleanly intact when browser autofills email */
+input.hsp-obsidian-input:-webkit-autofill,
+input.hsp-obsidian-input:-webkit-autofill:hover,
+input.hsp-obsidian-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #ffffff;
+  -webkit-box-shadow: 0 0 0px 1000px #09090f inset;
+  box-shadow: 0 0 0px 1000px #09090f inset;
+  caret-color: #facc15;
+  transition: background-color 9999s ease-in-out 0s;
+}
+
 /* Respect Reduced Motion Accessibility Preference */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -221,7 +296,10 @@
   .btn-call-pulse,
   .view-enter,
   .toast-enter,
-  .hsp-ripple-dot {
+  .hsp-ripple-dot,
+  .hsp-gold-border-flow,
+  .hsp-field-glint,
+  .hsp-error-shake {
     animation: none !important;
     transition: none !important;
     transform: none !important;

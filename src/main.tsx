@@ -58,8 +58,6 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
         }
       },
     });
-  } else {
-    registerSW({ immediate: true });
   }
 }
 

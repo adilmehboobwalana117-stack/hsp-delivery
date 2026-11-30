@@ -118,6 +118,15 @@ if (manifestEntries.length > 0) {
       }
     )
   );
+} else {
+  // Ensure dev-mode Service Worker still registers an active navigation fetch handler
+  registerRoute(
+    new NavigationRoute(
+      new NetworkFirst({
+        cacheName: 'hsp-dev-navigation',
+      })
+    )
+  );
 }
 
 // Runtime caching for Google Fonts

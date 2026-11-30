@@ -47,49 +47,9 @@ export default defineConfig(() => {
           theme_color: '#07070A',
           background_color: '#07070A',
           display: 'standalone',
-          display_override: [
-            'standalone',
-            'minimal-ui',
-            'browser',
-          ],
-          tab_strip: {
-            home_tab: {
-              url: '/',
-              icons: [
-                {
-                  src: '/pwa-192x192.png',
-                  sizes: '192x192',
-                  type: 'image/png',
-                },
-              ],
-            },
-            new_tab_button: {
-              url: '/?tab=order',
-            },
-          },
           start_url: '/',
           scope: '/',
-          launch_handler: {
-            client_mode: ['navigate-existing', 'auto'],
-          },
-          edge_side_panel: {
-            preferred_width: 400,
-          },
-          iarc_rating_id: 'e58c174a-81d2-5c3c-32cc-34b8de4a52e9',
           prefer_related_applications: false,
-          related_applications: [
-            {
-              platform: 'play',
-              url: 'https://play.google.com/store/apps/details?id=addeliverypk.com',
-              id: 'addeliverypk.com',
-            },
-          ],
-          scope_extensions: [
-            {
-              origin:
-                'https://ais-pre-jjyvyo7m4unbdm4dz4upjq-756142993760.asia-southeast1.run.app',
-            },
-          ],
           shortcuts: [
             {
               name: 'Order Food & Shops',
@@ -129,83 +89,6 @@ export default defineConfig(() => {
                   type: 'image/png',
                 },
               ],
-            },
-            {
-              name: 'Privacy Policy',
-              short_name: 'Privacy',
-              description: 'Read HSP delivery Privacy & Data Protection Policy',
-              url: '/?privacy=1',
-              icons: [
-                {
-                  src: '/pwa-192x192.png',
-                  sizes: '192x192',
-                  type: 'image/png',
-                },
-              ],
-            },
-          ],
-          share_target: {
-            action: '/?share=1',
-            method: 'GET',
-            enctype: 'application/x-www-form-urlencoded',
-            params: {
-              title: 'title',
-              text: 'text',
-              url: 'url',
-            },
-          },
-          protocol_handlers: [
-            {
-              protocol: 'web+hspdelivery',
-              url: '/?protocol=%s',
-            },
-          ],
-          file_handlers: [
-            {
-              action: '/?open-file=1',
-              accept: {
-                'application/json': ['.hsporder', '.json'],
-                'text/plain': ['.txt'],
-              },
-              icons: [
-                {
-                  src: '/pwa-192x192.png',
-                  sizes: '192x192',
-                  type: 'image/png',
-                },
-              ],
-              launch_type: 'single-client',
-            },
-          ],
-          note_taking: {
-            new_note_url: '/?note=1',
-          },
-          widgets: [
-            {
-              name: 'HSP delivery Live Order',
-              short_name: 'HSP Order',
-              description: 'Quick status summary and one-tap links to track or place orders on HSP delivery.',
-              tag: 'hsp-delivery-status',
-              template: 'hsp-order-card',
-              ms_ac_template: '/widgets/active-order-template.json',
-              data: '/widgets/active-order-data.json',
-              type: 'application/json',
-              screenshots: [
-                {
-                  src: '/pwa-512x512.png',
-                  sizes: '512x512',
-                  label: 'HSP delivery live order status widget',
-                },
-              ],
-              icons: [
-                {
-                  src: '/pwa-192x192.png',
-                  sizes: '192x192',
-                  type: 'image/png',
-                },
-              ],
-              auth: false,
-              update: 900,
             },
           ],
           screenshots: [

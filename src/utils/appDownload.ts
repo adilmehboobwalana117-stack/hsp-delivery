@@ -51,6 +51,14 @@ export function getPublicAppDownloadUrl(): string {
 }
 
 /**
+ * Direct top-level auto-install handoff URL used when breaking out of
+ * embedded frames (like AI Studio share wrappers) or in-app webviews.
+ */
+export function getDirectAutoInstallUrl(): string {
+  return `${getPublicAppOrigin()}/?install=1`;
+}
+
+/**
  * Self-contained black-and-gold HSP delivery logo badge rendered cleanly inside
  * the center of Level-H QR codes (on screen, in print posters, and in PNG exports).
  * Uses only inline SVG primitives so it works 100% offline and renders crisply on canvas.

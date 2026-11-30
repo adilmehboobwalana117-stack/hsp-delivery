@@ -26,6 +26,19 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Noto+Nastaliq+Urdu:wght@600;700&family=Poppins:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
+    <script>
+      window.__hspDeferredInstallPrompt = null;
+      window.__hspAppInstalled = false;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__hspDeferredInstallPrompt = e;
+        window.dispatchEvent(new CustomEvent('hsp-beforeinstallprompt-captured'));
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__hspDeferredInstallPrompt = null;
+        window.__hspAppInstalled = true;
+      });
+    </script>
   </head>
   <body class="bg-[#07070A] text-white font-medium antialiased selection:bg-amber-400 selection:text-zinc-950">
     <div id="root"></div>

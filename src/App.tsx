@@ -550,9 +550,18 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const isDownloadLaunch = params.get('download') === '1';
+    const isInstallHandoff = params.get('install') === '1';
+    const isEmbeddedIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
     const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+      !isEmbeddedIframe &&
+      (window.matchMedia('(display-mode: standalone)').matches ||
+        (window.navigator as Navigator & { standalone?: boolean }).standalone === true);
 
     let hasSavedGrant = false;
     try {
@@ -561,13 +570,14 @@ export default function App() {
       hasSavedGrant = false;
     }
 
-    if (isDownloadLaunch) {
+    if (isDownloadLaunch || isInstallHandoff) {
       params.delete('download');
+      params.delete('install');
       const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
       window.history.replaceState({}, '', nextUrl);
-      if (!isStandalone) {
-        // Show the dedicated Android/iOS Instant Install Screen right away
-        openGlobalInstallModal('qr');
+      if (!isStandalone && !isEmbeddedIframe) {
+        // Show the live-readiness Direct Device Installer on the top-level tab
+        openGlobalInstallModal(isInstallHandoff ? 'handoff' : 'qr');
       } else if (!hasSavedGrant) {
         setRolePromptReason('App Installed · Select Your Account Role');
         setRoleModalOpen(true);
