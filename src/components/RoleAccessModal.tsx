@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  Ban,
   Bike,
   CheckCircle2,
+  Clock,
   KeyRound,
   Mail,
   ShieldCheck,
@@ -16,6 +18,11 @@ import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { AccessPass, Restaurant, Rider, StaffMember, UserRoleMode } from '../types';
 import { hashEmailForPass } from '../utils/hash';
+import {
+  formatSuspensionRemaining,
+  formatSuspensionUntilDate,
+  isAccountSuspended,
+} from '../utils/suspension';
 import { ObsidianAnimatedInput } from './ObsidianAnimatedInput';
 
 export interface RoleSessionGrant {
@@ -40,6 +47,7 @@ interface RoleAccessModalProps {
   reasonLabel?: string;
   onSelectRole: (grant: RoleSessionGrant) => void;
   onOpenBusinessRegister: () => void;
+  onOpenRiderRegister: () => void;
   onRequestGoogleSignIn: () => Promise<unknown>;
   onClose?: () => void;
 }
@@ -91,6 +99,7 @@ export function RoleAccessModal({
   reasonLabel,
   onSelectRole,
   onOpenBusinessRegister,
+  onOpenRiderRegister,
   onRequestGoogleSignIn,
   onClose,
 }: RoleAccessModalProps) {
@@ -100,7 +109,29 @@ export function RoleAccessModal({
   const [customerEmailInput, setCustomerEmailInput] = useState(userEmail || '');
   const [verifying, setVerifying] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [suspendedNotice, setSuspendedNotice] = useState<{
+    name: string;
+    roleLabel: string;
+    loginId: string;
+    suspendedUntil: string;
+    reason?: string;
+  } | null>(null);
+  const [noticeNowMs, setNoticeNowMs] = useState<number>(() => Date.now());
   const [shakeNonce, setShakeNonce] = useState(0);
+
+  useEffect(() => {
+    if (!suspendedNotice) return;
+    const tick = () => {
+      const now = Date.now();
+      setNoticeNowMs(now);
+      if (!isAccountSuspended({ suspendedUntil: suspendedNotice.suspendedUntil }, now)) {
+        setSuspendedNotice(null);
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [suspendedNotice]);
 
   if (!open) return null;
 
@@ -110,12 +141,14 @@ export function RoleAccessModal({
   const isLoginIdValid = loginIdInput.trim().length >= 3;
 
   const triggerError = (message: string) => {
+    setSuspendedNotice(null);
     setAuthError(message);
     setShakeNonce((n) => n + 1);
   };
 
   const handleCardClick = (roleId: Exclude<UserRoleMode, 'admin'>) => {
     setAuthError(null);
+    setSuspendedNotice(null);
     setLoginIdInput('');
     if (roleId === 'customer' && userEmail) {
       onSelectRole({ role: 'customer', customerEmail: userEmail });
@@ -152,6 +185,7 @@ export function RoleAccessModal({
 
     setVerifying(true);
     setAuthError(null);
+    setSuspendedNotice(null);
 
     try {
       const enteredHash = await hashEmailForPass(enteredEmail);
@@ -163,6 +197,17 @@ export function RoleAccessModal({
         if (localRider) {
           if (localRider.email && localRider.email.trim().toLowerCase() !== enteredEmail) {
             triggerError('Email ID does not match the Owner-approved email for this Rider Login ID.');
+            return;
+          }
+          if (isAccountSuspended(localRider) && localRider.suspendedUntil) {
+            setSuspendedNotice({
+              name: localRider.name,
+              roleLabel: 'Delivery Rider',
+              loginId: code,
+              suspendedUntil: localRider.suspendedUntil,
+              reason: localRider.suspensionReason,
+            });
+            setShakeNonce((n) => n + 1);
             return;
           }
           onSelectRole({
@@ -184,6 +229,17 @@ export function RoleAccessModal({
         if (localBiz) {
           if (localBiz.ownerEmail && localBiz.ownerEmail.trim().toLowerCase() !== enteredEmail) {
             triggerError('Email ID does not match the Owner-approved email for this Business Login ID.');
+            return;
+          }
+          if (isAccountSuspended(localBiz) && localBiz.suspendedUntil) {
+            setSuspendedNotice({
+              name: localBiz.name,
+              roleLabel: 'Business Owner',
+              loginId: code,
+              suspendedUntil: localBiz.suspendedUntil,
+              reason: localBiz.suspensionReason,
+            });
+            setShakeNonce((n) => n + 1);
             return;
           }
           onSelectRole({
@@ -223,6 +279,21 @@ export function RoleAccessModal({
           if (pass.active && pass.roleType === pendingRole) {
             if (pass.emailHash && pass.emailHash !== enteredHash) {
               triggerError('Email ID does not match the Owner-approved email for this Login ID.');
+              return;
+            }
+            if (
+              (pendingRole === 'rider' || pendingRole === 'business') &&
+              isAccountSuspended(pass) &&
+              pass.suspendedUntil
+            ) {
+              setSuspendedNotice({
+                name: pass.label,
+                roleLabel: pendingRole === 'rider' ? 'Delivery Rider' : 'Business Owner',
+                loginId: code,
+                suspendedUntil: pass.suspendedUntil,
+                reason: pass.suspensionReason,
+              });
+              setShakeNonce((n) => n + 1);
               return;
             }
             if (pendingRole === 'rider') {
@@ -290,21 +361,23 @@ export function RoleAccessModal({
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/90 backdrop-blur-sm p-4 overflow-y-auto no-print">
       <div className="w-full max-w-2xl rounded-3xl bg-[#0D0D14] border border-amber-500/35 p-6 sm:p-8 shadow-2xl space-y-6 text-white">
         {/* Clean Welcome Banner */}
-        <div className="relative rounded-2xl bg-gradient-to-r from-[#1A1405] via-amber-500/15 to-[#1A1405] border border-amber-400/35 p-4 sm:p-5 flex items-start justify-between gap-4">
+        <div className="relative rounded-2xl bg-gradient-to-r from-[#003893]/45 via-[#00A8CC]/20 to-[#003893]/45 border border-amber-400/40 p-4 sm:p-5 flex items-start justify-between gap-4">
           <div className="flex items-start gap-3.5">
-            <img
-              src="/pwa-192x192.png"
-              alt="HSP delivery"
-              className="w-12 h-12 rounded-xl border border-amber-400/50 object-cover shrink-0 shadow-md"
-            />
+            <div className="w-13 h-13 rounded-2xl bg-[#F9F9F6] border-2 border-[#E2B743] p-0.5 shrink-0 shadow-md overflow-hidden">
+              <img
+                src="/pwa-192x192.png"
+                alt="HSP delivery"
+                className="w-full h-full rounded-[13px] object-contain"
+              />
+            </div>
             <div className="space-y-1">
-              <p className="text-xs font-semibold text-amber-400">
+              <p className="text-xs font-semibold text-amber-300">
                 {reasonLabel || 'Welcome to HSP delivery'}
               </p>
               <h2 className="text-xl sm:text-2xl font-display font-extrabold text-white">
                 {welcomeTitle}
               </h2>
-              <p className="text-xs sm:text-sm font-medium text-amber-100/80">
+              <p className="text-xs sm:text-sm font-medium text-sky-100/85">
                 {welcomeSubtitle}
               </p>
             </div>
@@ -475,9 +548,19 @@ export function RoleAccessModal({
                   <button
                     type="button"
                     onClick={onOpenBusinessRegister}
-                    className="text-xs font-semibold text-amber-300 underline underline-offset-4 hover:text-yellow-200 transition-colors"
+                    className="text-xs font-extrabold text-yellow-300 underline underline-offset-4 hover:text-amber-200 transition-colors"
                   >
                     Register new store
+                  </button>
+                )}
+                {pendingRole === 'rider' && (
+                  <button
+                    type="button"
+                    onClick={onOpenRiderRegister}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/45 text-emerald-300 text-xs font-extrabold hover:bg-emerald-500/25 transition-colors"
+                  >
+                    <Bike className="w-3.5 h-3.5" />
+                    Apply as New Rider (Admin Verification)
                   </button>
                 )}
               </div>
@@ -535,6 +618,36 @@ export function RoleAccessModal({
                 <span>{verifying ? 'Verifying Credentials...' : 'Verify & Open Account'}</span>
                 <ArrowRight className="w-4 h-4 stroke-[2.5] transition-transform duration-200 group-hover:translate-x-0.5" />
               </button>
+
+              {suspendedNotice && (
+                <div
+                  role="alert"
+                  className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/45 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-yellow-300 flex items-center gap-1.5">
+                      <Ban className="w-4 h-4 shrink-0 text-yellow-300" />
+                      <span>
+                        {suspendedNotice.roleLabel} ID Suspended ({suspendedNotice.loginId})
+                      </span>
+                    </p>
+                    <span className="font-mono-tabular text-xs font-bold text-white inline-flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-yellow-300" />
+                      {formatSuspensionRemaining(suspendedNotice.suspendedUntil, noticeNowMs, true)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-white leading-relaxed">
+                    {suspendedNotice.reason ||
+                      'This account is temporarily suspended by HSP Admin Office.'}
+                  </p>
+                  <p className="text-[11px] text-zinc-300">
+                    Unlocks automatically on{' '}
+                    <span className="font-mono-tabular font-bold text-yellow-300">
+                      {formatSuspensionUntilDate(suspendedNotice.suspendedUntil)}
+                    </span>
+                  </p>
+                </div>
+              )}
 
               {authError && (
                 <p role="alert" className="text-xs font-semibold text-rose-400">

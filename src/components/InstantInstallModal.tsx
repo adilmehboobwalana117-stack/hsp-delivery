@@ -120,17 +120,19 @@ export const InstantInstallModal: React.FC<InstantInstallModalProps> = ({
         {/* Modal Header with Automatic Device & OS Detection */}
         <div className="px-5 sm:px-6 pt-3 sm:pt-6 pb-4 border-b border-zinc-800/80 flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3.5 min-w-0">
-            <img
-              src={HSP_QR_LOGO_SVG_DATA_URI}
-              alt="HSP delivery logo"
-              className="w-12 h-12 rounded-2xl shrink-0 shadow-md"
-            />
+            <div className="w-12 h-12 rounded-2xl bg-[#F9F9F6] border-2 border-[#E2B743] p-0.5 shrink-0 shadow-md overflow-hidden">
+              <img
+                src={HSP_QR_LOGO_SVG_DATA_URI}
+                alt="HSP delivery logo"
+                className="w-full h-full rounded-[13px] object-contain"
+              />
+            </div>
             <div className="min-w-0">
               <p className="text-xs font-medium text-amber-400">
                 {installModalSource === 'qr'
-                  ? 'QR Code Verified · Official App'
+                  ? '1-Click QR Download · Official App'
                   : installModalSource === 'handoff'
-                    ? 'Direct Device Installer'
+                    ? '1-Click Device Installer'
                     : 'Official App Installer'}
               </p>
               <h2

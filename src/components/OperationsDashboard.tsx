@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  Ban,
   Banknote,
   Bike,
   Building2,
@@ -59,6 +60,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { DateRangePicker, formatDateRangeLabel } from './DateRangePicker';
+import { WhatsAppOrdersPanel } from './WhatsAppOrdersPanel';
 import {
   AdCampaign,
   AppSettings,
@@ -69,6 +71,7 @@ import {
   MenuItem,
   MenuItemVariety,
   Order,
+  OrderStatus,
   PaymentMethod,
   PaymentStatus,
   Restaurant,
@@ -103,7 +106,7 @@ import {
 import { downloadCsv } from '../utils/exportPrint';
 import { usePrintManager } from '../context/PrintManagerContext';
 import { PrintableAdminOrderInvoice } from './PrintableDocuments';
-import { uploadMenuImage } from '../utils/storageUpload';
+import { uploadKycIdImage, uploadMenuImage } from '../utils/storageUpload';
 import { formatTimeRange } from '../utils/storeHours';
 import { FoodImage } from './FoodImage';
 import { AdminPoliciesPanel } from './AdminPoliciesPanel';
@@ -125,6 +128,12 @@ import {
   sanitizeFeePercent,
 } from '../utils/businessFees';
 import { getPendingPayoutDeductionAdsForStore } from '../utils/advertising';
+import { SuspendAccountModal, SuspendModalTarget } from './SuspendAccountModal';
+import {
+  formatSuspensionRemaining,
+  formatSuspensionUntilDate,
+  isAccountSuspended,
+} from '../utils/suspension';
 
 interface OperationsDashboardProps {
   orders: Order[];
@@ -145,18 +154,28 @@ interface OperationsDashboardProps {
     email?: string;
     phone: string;
     cnic?: string;
+    idFrontPhoto?: string;
+    idBackPhoto?: string;
     city: string;
     vehicleType: RiderVehicleType;
     vehiclePlate: string;
     loginId: string;
     monthlySalaryPkr: number;
   }) => Promise<void>;
+  onUpdateRiderApproval?: (
+    riderId: string,
+    status: 'approved' | 'rejected',
+    loginId?: string,
+    monthlySalaryPkr?: number
+  ) => Promise<void>;
   onUpdateRiderStatus: (riderId: string, status: RiderStatus) => Promise<void>;
   onUpdateRiderCompensation: (
     riderId: string,
     updates: { monthlySalaryPkr?: number; walletBonusPkr?: number; loginId?: string }
   ) => Promise<void>;
   onUpdateRiderDetails: (riderId: string, updates: Partial<Rider>) => Promise<void>;
+  onSuspendRider?: (riderId: string, suspendedUntilIso: string, reason: string) => Promise<void>;
+  onLiftRiderSuspension?: (riderId: string) => Promise<void>;
   onDeleteRider: (riderId: string) => Promise<void>;
   onAssignRiderToOrder: (orderId: string, rider: Rider) => Promise<void>;
   onUpdateOrderRiderEarning: (orderId: string, riderEarningPkr: number) => Promise<void>;
@@ -177,6 +196,8 @@ interface OperationsDashboardProps {
   onPublishAllStores?: () => Promise<void>;
   onAssignBusinessLoginId: (restaurantId: string, businessLoginId: string) => Promise<void>;
   onUpdateBusinessDetails: (restaurantId: string, updates: Partial<Restaurant>) => Promise<void>;
+  onSuspendBusiness?: (restaurantId: string, suspendedUntilIso: string, reason: string) => Promise<void>;
+  onLiftBusinessSuspension?: (restaurantId: string) => Promise<void>;
   onDeleteBusiness: (restaurantId: string) => Promise<void>;
   onUpdateMenuItem: (itemId: string, updates: Partial<MenuItem>) => Promise<void>;
   onAddStaffMember: (payload: {
@@ -210,12 +231,20 @@ interface OperationsDashboardProps {
   onClearHighlightedWaOrder?: () => void;
   onConfirmWhatsAppOrder?: (orderId: string, itemPricePkr?: number) => Promise<void>;
   onRejectWhatsAppOrder?: (orderId: string, reason: string) => Promise<void>;
+  onUpdateOrderStatus?: (orderId: string, status: OrderStatus) => Promise<void>;
+  onMarkWhatsAppAmountAlreadyPaid?: (orderId: string) => Promise<void>;
+  onImportWhatsAppOrderLink?: (
+    rawLinkOrId: string
+  ) => Promise<{ ok: boolean; message: string; orderId?: string }>;
+  requestedSection?: DashSection | null;
+  onClearRequestedSection?: () => void;
   deliveryProofs?: Record<string, DeliveryProofRecord>;
   onLoadDeliveryProof?: (orderId: string) => Promise<DeliveryProofRecord | null>;
 }
 
-type DashSection =
+export type DashSection =
   | 'overview'
+  | 'whatsapp'
   | 'zones'
   | 'payments'
   | 'advertising'
@@ -262,9 +291,12 @@ export function OperationsDashboard({
   adminEmail = 'adilmehboobwalana117@gmail.com',
   activeStaffMember,
   onAddRider,
+  onUpdateRiderApproval,
   onUpdateRiderStatus,
   onUpdateRiderCompensation,
   onUpdateRiderDetails,
+  onSuspendRider,
+  onLiftRiderSuspension,
   onDeleteRider,
   onAssignRiderToOrder,
   onUpdateOrderRiderEarning,
@@ -273,6 +305,8 @@ export function OperationsDashboard({
   onPublishAllStores,
   onAssignBusinessLoginId,
   onUpdateBusinessDetails,
+  onSuspendBusiness,
+  onLiftBusinessSuspension,
   onDeleteBusiness,
   onUpdateMenuItem,
   onAddStaffMember,
@@ -293,6 +327,11 @@ export function OperationsDashboard({
   onClearHighlightedWaOrder,
   onConfirmWhatsAppOrder,
   onRejectWhatsAppOrder,
+  onUpdateOrderStatus,
+  onMarkWhatsAppAmountAlreadyPaid,
+  onImportWhatsAppOrderLink,
+  requestedSection = null,
+  onClearRequestedSection,
   deliveryProofs,
   onLoadDeliveryProof,
 }: OperationsDashboardProps) {
@@ -324,7 +363,22 @@ export function OperationsDashboard({
     );
   }, [isOwner, activeStaffMember]);
 
-  const [section, setSection] = useState<DashSection>('overview');
+  const [section, setSection] = useState<DashSection>(() =>
+    highlightedWaOrderId ? 'whatsapp' : 'overview'
+  );
+
+  useEffect(() => {
+    if (highlightedWaOrderId) {
+      setSection('whatsapp');
+    }
+  }, [highlightedWaOrderId]);
+
+  useEffect(() => {
+    if (requestedSection) {
+      setSection(requestedSection);
+      onClearRequestedSection?.();
+    }
+  }, [requestedSection, onClearRequestedSection]);
   const [cityFilter, setCityFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [orderSearch, setOrderSearch] = useState<string>('');
@@ -494,7 +548,22 @@ export function OperationsDashboard({
   const [riderPlate, setRiderPlate] = useState('');
   const [riderLoginId, setRiderLoginId] = useState(`RDR-${107 + riders.length}`);
   const [riderSalary, setRiderSalary] = useState('25000');
+  const [riderIdFront, setRiderIdFront] = useState('');
+  const [riderIdBack, setRiderIdBack] = useState('');
+  const [uploadingRiderIdFront, setUploadingRiderIdFront] = useState(false);
+  const [uploadingRiderIdBack, setUploadingRiderIdBack] = useState(false);
+  const [riderFormError, setRiderFormError] = useState('');
+  const [riderLoginInputs, setRiderLoginInputs] = useState<Record<string, string>>({});
+  const [riderSalaryInputs, setRiderSalaryInputs] = useState<Record<string, string>>({});
+  const [processingRiderApprovalId, setProcessingRiderApprovalId] = useState<string | null>(null);
   const [savingRider, setSavingRider] = useState(false);
+  const [suspendTarget, setSuspendTarget] = useState<SuspendModalTarget | null>(null);
+  const [suspensionNowMs, setSuspensionNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setSuspensionNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Rider wallet bonus inline edits
   const [bonusEdits, setBonusEdits] = useState<Record<string, string>>({});
@@ -813,17 +882,54 @@ export function OperationsDashboard({
     };
   }, [staffPayrollRows]);
 
+  const handleAdminRiderIdUpload = async (
+    side: 'front' | 'back',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setRiderFormError('');
+    if (side === 'front') setUploadingRiderIdFront(true);
+    else setUploadingRiderIdBack(true);
+    try {
+      const url = await uploadKycIdImage(file, 'rider-kyc', side);
+      if (side === 'front') setRiderIdFront(url);
+      else setRiderIdBack(url);
+    } catch (err) {
+      setRiderFormError(
+        err instanceof Error ? err.message : `Could not process Rider ID ${side} photo.`
+      );
+    } finally {
+      if (side === 'front') setUploadingRiderIdFront(false);
+      else setUploadingRiderIdBack(false);
+      e.target.value = '';
+    }
+  };
+
   const handleCreateRider = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!riderName.trim() || !riderPhone.trim() || !riderPlate.trim() || !riderLoginId.trim()) return;
+    const cleanCnic = riderCnic.trim();
+    const cnicDigits = cleanCnic.replace(/\D/g, '');
+    if (cnicDigits.length < 11 || cleanCnic.length > 25) {
+      setRiderFormError('Please enter a valid Rider CNIC / National ID number (e.g., 31203-1234567-1).');
+      return;
+    }
+    if (!riderIdFront || !riderIdBack) {
+      setRiderFormError('Please attach photos of BOTH the Front and Back of the Rider CNIC / ID card.');
+      return;
+    }
     setSavingRider(true);
+    setRiderFormError('');
     try {
       const cleanedEmail = riderEmail.trim().toLowerCase();
       await onAddRider({
         name: riderName.trim(),
         ...(cleanedEmail.includes('@') ? { email: cleanedEmail } : {}),
         phone: riderPhone.trim(),
-        cnic: riderCnic.trim() || undefined,
+        cnic: cleanCnic,
+        idFrontPhoto: riderIdFront,
+        idBackPhoto: riderIdBack,
         city: riderCity,
         vehicleType: riderVehicle,
         vehiclePlate: riderPlate.trim().toUpperCase(),
@@ -834,6 +940,8 @@ export function OperationsDashboard({
       setRiderEmail('');
       setRiderPhone('+92 300 ');
       setRiderCnic('');
+      setRiderIdFront('');
+      setRiderIdBack('');
       setRiderPlate('');
       setRiderLoginId(`RDR-${108 + riders.length}`);
     } finally {
@@ -2616,6 +2724,11 @@ export function OperationsDashboard({
     });
   }, [restaurants, businessSearch]);
 
+  const pendingRiders = useMemo(
+    () => riders.filter((r) => r.approvalStatus === 'pending'),
+    [riders]
+  );
+
   const filteredRiders = useMemo(() => {
     const q = riderSearch.trim().toLowerCase();
     if (!q) return riders;
@@ -2625,6 +2738,7 @@ export function OperationsDashboard({
         r.city.toLowerCase().includes(q) ||
         r.phone.toLowerCase().includes(q) ||
         (r.email || '').toLowerCase().includes(q) ||
+        (r.cnic || '').toLowerCase().includes(q) ||
         r.vehiclePlate.toLowerCase().includes(q) ||
         (r.loginId || '').toLowerCase().includes(q)
     );
@@ -2677,8 +2791,28 @@ export function OperationsDashboard({
     [adCampaigns]
   );
 
-  const subTabs: Array<{ id: DashSection; label: string; badge?: number; visible: boolean }> = [
+  const pendingWhatsAppCount = useMemo(
+    () => orders.filter((o) => o.orderSource === 'whatsapp' && o.status === 'placed').length,
+    [orders]
+  );
+
+  const subTabs: Array<{
+    id: DashSection;
+    label: string;
+    badge?: number;
+    visible: boolean;
+    accent?: 'emerald';
+    Icon?: React.ComponentType<{ className?: string }>;
+  }> = [
     { id: 'overview', label: 'Orders & Analytics', visible: perms.canViewAnalytics || perms.canManageOrders },
+    {
+      id: 'whatsapp',
+      label: 'WhatsApp Orders',
+      badge: pendingWhatsAppCount > 0 ? pendingWhatsAppCount : undefined,
+      visible: isOwner || Boolean(activeStaffMember) || perms.canManageOrders,
+      accent: 'emerald',
+      Icon: MessageCircle,
+    },
     {
       id: 'zones',
       label: 'Zone Logistics & Routes',
@@ -2701,14 +2835,22 @@ export function OperationsDashboard({
     {
       id: 'approvals',
       label: 'Businesses & Categories',
-      badge: pendingBusinesses.length > 0 ? pendingBusinesses.length : undefined,
+      badge:
+        pendingBusinesses.length + pendingRiders.length > 0
+          ? pendingBusinesses.length + pendingRiders.length
+          : undefined,
       visible: perms.canApproveBusinesses,
     },
     { id: 'rates', label: 'Delivery Rates & Offers', visible: isOwner || perms.canManageOrders },
     { id: 'catalog', label: 'Products & WhatsApp', visible: isOwner || perms.canManageOrders },
     { id: 'policies', label: 'Cancellation Policies', visible: isOwner },
     { id: 'publishing', label: 'Play Console', visible: isOwner },
-    { id: 'fleet', label: 'Rider Fleet & Earnings', visible: perms.canManageRiders || perms.canEditRiderEarnings },
+    {
+      id: 'fleet',
+      label: 'Rider Fleet & Earnings',
+      badge: pendingRiders.length > 0 ? pendingRiders.length : undefined,
+      visible: perms.canManageRiders || perms.canEditRiderEarnings,
+    },
     { id: 'salary', label: 'Salary Management', visible: perms.canManageSalaries },
     { id: 'staff', label: 'Managers & Staff Access', visible: isOwner },
   ];
@@ -2738,10 +2880,35 @@ export function OperationsDashboard({
             HSP delivery Control Center
           </h1>
           <p className="text-sm font-semibold text-zinc-400 mt-1">
-            Approve stores, grant Rider/Business/Staff Login IDs, manage monthly salaries, and adjust rider wallet earnings.
+            Approve stores, handle WhatsApp orders, grant Rider/Business/Staff Login IDs, and manage earnings.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 no-print">
+          {(isOwner || Boolean(activeStaffMember) || perms.canManageOrders) && (
+            <button
+              type="button"
+              onClick={() => setSection('whatsapp')}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
+                activeSection === 'whatsapp'
+                  ? 'bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-500/25'
+                  : 'bg-emerald-500/15 border border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/25'
+              }`}
+            >
+              <MessageCircle className="w-4 h-4 stroke-[2.4]" />
+              <span>WhatsApp Orders</span>
+              {pendingWhatsAppCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono-tabular font-extrabold ${
+                    activeSection === 'whatsapp'
+                      ? 'bg-zinc-950 text-emerald-400'
+                      : 'bg-emerald-400 text-zinc-950'
+                  }`}
+                >
+                  {pendingWhatsAppCount}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={handlePrintOperationsOverview}
@@ -2767,6 +2934,8 @@ export function OperationsDashboard({
           .filter((t) => t.visible)
           .map((tab) => {
             const active = activeSection === tab.id;
+            const TabIcon = tab.Icon;
+            const isEmeraldTab = tab.accent === 'emerald';
             return (
               <button
                 key={tab.id}
@@ -2774,15 +2943,26 @@ export function OperationsDashboard({
                 onClick={() => setSection(tab.id)}
                 className={`px-4 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 border inline-flex items-center gap-2 transition-all ${
                   active
-                    ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 border-yellow-300 shadow-md shadow-amber-500/20'
-                    : 'bg-[#0E0E14] text-zinc-300 border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
+                    ? isEmeraldTab
+                      ? 'bg-emerald-500 text-zinc-950 border-emerald-400 shadow-md shadow-emerald-500/20'
+                      : 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 border-yellow-300 shadow-md shadow-amber-500/20'
+                    : isEmeraldTab
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/20 hover:border-emerald-400'
+                      : 'bg-[#0E0E14] text-zinc-300 border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
                 }`}
               >
+                {TabIcon && <TabIcon className="w-4 h-4 stroke-[2.4] shrink-0" />}
                 {tab.label}
                 {typeof tab.badge === 'number' && (
                   <span
                     className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono-tabular font-extrabold ${
-                      active ? 'bg-zinc-950 text-yellow-400' : 'bg-yellow-400 text-zinc-950'
+                      active
+                        ? isEmeraldTab
+                          ? 'bg-zinc-950 text-emerald-400'
+                          : 'bg-zinc-950 text-yellow-400'
+                        : isEmeraldTab
+                          ? 'bg-emerald-400 text-zinc-950'
+                          : 'bg-yellow-400 text-zinc-950'
                     }`}
                   >
                     {tab.badge}
@@ -3222,6 +3402,36 @@ export function OperationsDashboard({
                               No payout bank / wallet account attached yet
                             </p>
                           )}
+                          {(biz.ownerCnic || biz.ownerIdFrontPhoto || biz.ownerIdBackPhoto) && (
+                            <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-semibold">
+                              {biz.ownerCnic && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 font-mono-tabular text-yellow-300 font-bold">
+                                  <CreditCard className="w-3 h-3" />
+                                  CNIC: {biz.ownerCnic}
+                                </span>
+                              )}
+                              {biz.ownerIdFrontPhoto && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWaPhotoPreview(biz.ownerIdFrontPhoto || null)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-amber-500/40 text-amber-300 hover:bg-amber-500 hover:text-zinc-950 font-bold"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  ID Front
+                                </button>
+                              )}
+                              {biz.ownerIdBackPhoto && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWaPhotoPreview(biz.ownerIdBackPhoto || null)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-amber-500/40 text-amber-300 hover:bg-amber-500 hover:text-zinc-950 font-bold"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  ID Back
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -3295,6 +3505,157 @@ export function OperationsDashboard({
               </div>
             )}
           </section>
+
+          {/* Pending Rider Self-Registration Applications (Admin Verification Queue) */}
+          {pendingRiders.length > 0 && (
+            <section className="bg-[#0E0E14] border border-amber-500/35 rounded-2xl overflow-hidden shadow-xl">
+              <div className="p-5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                    <Bike className="w-5 h-5 text-yellow-400" />
+                    Pending Rider Registration Verifications ({pendingRiders.length})
+                  </h2>
+                  <p className="text-xs font-semibold text-zinc-400">
+                    Review CNIC / ID Front &amp; Back photos and Rider Policy acceptance, then approve &amp; issue a Rider Login ID.
+                  </p>
+                </div>
+              </div>
+              <div className="divide-y divide-zinc-800">
+                {pendingRiders.map((rider, idx) => {
+                  const suggestedRiderId =
+                    riderLoginInputs[rider.id] ??
+                    rider.loginId ??
+                    `RDR-${108 + riders.length + idx}`;
+                  const suggestedSalary =
+                    riderSalaryInputs[rider.id] ?? String(rider.monthlySalaryPkr || 25000);
+                  const isBusy = processingRiderApprovalId === rider.id;
+                  return (
+                    <div
+                      key={rider.id}
+                      className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-extrabold text-white">{rider.name}</h3>
+                          <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-[11px] font-extrabold text-yellow-300">
+                            {rider.city}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[11px] font-bold text-zinc-200 capitalize">
+                            {rider.vehicleType} · {rider.vehiclePlate}
+                          </span>
+                          {rider.riderPolicyAccepted && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-extrabold text-emerald-300">
+                              <ShieldCheck className="w-3 h-3" />
+                              Rider Policy Accepted
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-semibold text-zinc-400">
+                          Phone: {rider.phone}
+                          {rider.email ? ` · Email: ${rider.email}` : ''}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {rider.cnic && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 font-mono-tabular text-xs font-extrabold text-yellow-300">
+                              <CreditCard className="w-3.5 h-3.5" />
+                              CNIC: {rider.cnic}
+                            </span>
+                          )}
+                          {rider.idFrontPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setWaPhotoPreview(rider.idFrontPhoto || null)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 border border-amber-500/45 text-xs font-extrabold text-amber-300 hover:bg-amber-500 hover:text-zinc-950"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View ID Front
+                            </button>
+                          )}
+                          {rider.idBackPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setWaPhotoPreview(rider.idBackPhoto || null)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 border border-amber-500/45 text-xs font-extrabold text-amber-300 hover:bg-amber-500 hover:text-zinc-950"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View ID Back
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {onUpdateRiderApproval && (
+                        <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
+                          <input
+                            type="text"
+                            value={suggestedRiderId}
+                            onChange={(e) =>
+                              setRiderLoginInputs((prev) => ({
+                                ...prev,
+                                [rider.id]: e.target.value.toUpperCase(),
+                              }))
+                            }
+                            placeholder="RDR-109"
+                            className="w-28 px-3 py-2 rounded-xl bg-zinc-900 border border-amber-500/40 font-mono-tabular text-xs font-extrabold uppercase text-yellow-300 focus:outline-none focus:border-yellow-400"
+                          />
+                          <input
+                            type="number"
+                            min={5000}
+                            value={suggestedSalary}
+                            onChange={(e) =>
+                              setRiderSalaryInputs((prev) => ({
+                                ...prev,
+                                [rider.id]: e.target.value,
+                              }))
+                            }
+                            title="Monthly Salary (PKR)"
+                            className="w-24 px-2.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 font-mono-tabular text-xs font-bold text-emerald-300 focus:outline-none focus:border-amber-400"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setProcessingRiderApprovalId(rider.id);
+                              try {
+                                await onUpdateRiderApproval(
+                                  rider.id,
+                                  'approved',
+                                  suggestedRiderId.trim().toUpperCase(),
+                                  Math.max(5000, Number(suggestedSalary) || 25000)
+                                );
+                              } finally {
+                                setProcessingRiderApprovalId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-extrabold hover:bg-emerald-400 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            Approve Rider
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setProcessingRiderApprovalId(rider.id);
+                              try {
+                                await onUpdateRiderApproval(rider.id, 'rejected');
+                              } finally {
+                                setProcessingRiderApprovalId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-extrabold hover:bg-rose-500/25 disabled:opacity-50"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* Existing Approved Businesses Directory with Full Owner Edit & Delete */}
           <section className="bg-[#0E0E14] border border-zinc-800 rounded-2xl overflow-hidden shadow-xl">
@@ -3397,6 +3758,58 @@ export function OperationsDashboard({
                             Payout Account: Not attached yet (click edit to add)
                           </p>
                         )}
+                        {(biz.ownerCnic || biz.ownerIdFrontPhoto || biz.ownerIdBackPhoto) && (
+                          <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-semibold">
+                            {biz.ownerCnic && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-amber-500/35 font-mono-tabular text-yellow-300 font-bold">
+                                <CreditCard className="w-3 h-3" />
+                                Owner ID: {biz.ownerCnic}
+                              </span>
+                            )}
+                            {biz.ownerIdFrontPhoto && (
+                              <button
+                                type="button"
+                                onClick={() => setWaPhotoPreview(biz.ownerIdFrontPhoto || null)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-amber-500/35 text-amber-300 hover:bg-amber-500 hover:text-zinc-950 font-bold no-print"
+                              >
+                                <Eye className="w-3 h-3" />
+                                ID Front
+                              </button>
+                            )}
+                            {biz.ownerIdBackPhoto && (
+                              <button
+                                type="button"
+                                onClick={() => setWaPhotoPreview(biz.ownerIdBackPhoto || null)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-amber-500/35 text-amber-300 hover:bg-amber-500 hover:text-zinc-950 font-bold no-print"
+                              >
+                                <Eye className="w-3 h-3" />
+                                ID Back
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {isAccountSuspended(biz, suspensionNowMs) && (
+                          <div className="mt-2 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs space-y-0.5">
+                            <p className="font-bold text-yellow-300 flex flex-wrap items-center gap-1.5">
+                              <Ban className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                Temporarily Suspended ·{' '}
+                                <span className="font-mono-tabular text-white">
+                                  {formatSuspensionRemaining(biz.suspendedUntil, suspensionNowMs)} left
+                                </span>
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-[11px] font-mono-tabular text-zinc-200">
+                                Until {formatSuspensionUntilDate(biz.suspendedUntil)}
+                              </span>
+                            </p>
+                            {biz.suspensionReason && (
+                              <p className="text-[11px] text-zinc-200">
+                                Reason: {biz.suspensionReason}
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 no-print">
                         <input
@@ -3417,6 +3830,42 @@ export function OperationsDashboard({
                         >
                           Save ID
                         </button>
+                        {(isOwner || perms.canApproveBusinesses) && onSuspendBusiness && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSuspendTarget({
+                                  type: 'business',
+                                  id: biz.id,
+                                  name: biz.name,
+                                  loginId: biz.businessLoginId || draftId,
+                                  suspendedUntil: biz.suspendedUntil,
+                                  suspensionReason: biz.suspensionReason,
+                                })
+                              }
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap ${
+                                isAccountSuspended(biz, suspensionNowMs)
+                                  ? 'bg-rose-500/20 border-rose-400/50 text-yellow-300 hover:bg-rose-500/30'
+                                  : 'bg-zinc-900 border-rose-500/40 text-yellow-300 hover:bg-rose-500/20'
+                              }`}
+                              title="Temporarily suspend this business owner ID"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              {isAccountSuspended(biz, suspensionNowMs) ? 'Edit Suspension' : 'Suspend ID'}
+                            </button>
+                            {isAccountSuspended(biz, suspensionNowMs) && onLiftBusinessSuspension && (
+                              <button
+                                type="button"
+                                onClick={() => onLiftBusinessSuspension(biz.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/45 text-xs font-bold text-yellow-300 hover:bg-emerald-500 hover:text-zinc-950 transition-colors whitespace-nowrap"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Lift Now
+                              </button>
+                            )}
+                          </>
+                        )}
                         {isOwner && (
                           <>
                             <button
@@ -3841,6 +4290,149 @@ export function OperationsDashboard({
             </div>
           </div>
 
+          {pendingRiders.length > 0 && (
+            <div className="p-5 bg-amber-500/10 border-b border-amber-500/30 space-y-3 no-print">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-yellow-300 flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-yellow-400" />
+                    Pending Rider Registration Applications ({pendingRiders.length})
+                  </h3>
+                  <p className="text-xs font-medium text-zinc-300">
+                    New riders applied via the app with CNIC Front/Back photos &amp; Rider Policy acceptance. Verify and issue their Login ID below.
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-3">
+                {pendingRiders.map((rider, idx) => {
+                  const suggestedRiderId =
+                    riderLoginInputs[rider.id] ??
+                    rider.loginId ??
+                    `RDR-${108 + riders.length + idx}`;
+                  const suggestedSalary =
+                    riderSalaryInputs[rider.id] ?? String(rider.monthlySalaryPkr || 25000);
+                  const isBusy = processingRiderApprovalId === rider.id;
+                  return (
+                    <div
+                      key={rider.id}
+                      className="p-4 rounded-xl bg-zinc-950/90 border border-amber-500/35 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-extrabold text-white">{rider.name}</span>
+                          <span className="text-xs font-mono-tabular font-bold text-amber-300">
+                            {rider.phone}
+                          </span>
+                          <span className="text-xs font-semibold text-zinc-400">
+                            {rider.city} · {rider.vehicleType} ({rider.vehiclePlate})
+                          </span>
+                          {rider.riderPolicyAccepted && (
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-extrabold text-emerald-300">
+                              Policy Accepted
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          {rider.cnic && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-amber-500/35 font-mono-tabular text-[11px] font-extrabold text-yellow-300">
+                              <CreditCard className="w-3 h-3" />
+                              CNIC: {rider.cnic}
+                            </span>
+                          )}
+                          {rider.idFrontPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setWaPhotoPreview(rider.idFrontPhoto || null)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-amber-500/40 text-[11px] font-bold text-amber-300 hover:bg-amber-500 hover:text-zinc-950"
+                            >
+                              <Eye className="w-3 h-3" />
+                              ID Front
+                            </button>
+                          )}
+                          {rider.idBackPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setWaPhotoPreview(rider.idBackPhoto || null)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-amber-500/40 text-[11px] font-bold text-amber-300 hover:bg-amber-500 hover:text-zinc-950"
+                            >
+                              <Eye className="w-3 h-3" />
+                              ID Back
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {onUpdateRiderApproval && (
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <input
+                            type="text"
+                            value={suggestedRiderId}
+                            onChange={(e) =>
+                              setRiderLoginInputs((prev) => ({
+                                ...prev,
+                                [rider.id]: e.target.value.toUpperCase(),
+                              }))
+                            }
+                            placeholder="RDR-109"
+                            className="w-28 px-3 py-2 rounded-xl bg-zinc-900 border border-amber-500/40 font-mono-tabular text-xs font-extrabold uppercase text-yellow-300"
+                          />
+                          <input
+                            type="number"
+                            min={5000}
+                            value={suggestedSalary}
+                            onChange={(e) =>
+                              setRiderSalaryInputs((prev) => ({
+                                ...prev,
+                                [rider.id]: e.target.value,
+                              }))
+                            }
+                            className="w-24 px-2.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 font-mono-tabular text-xs font-bold text-emerald-300"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setProcessingRiderApprovalId(rider.id);
+                              try {
+                                await onUpdateRiderApproval(
+                                  rider.id,
+                                  'approved',
+                                  suggestedRiderId.trim().toUpperCase(),
+                                  Math.max(5000, Number(suggestedSalary) || 25000)
+                                );
+                              } finally {
+                                setProcessingRiderApprovalId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-extrabold hover:bg-emerald-400 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Approve &amp; Issue ID
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setProcessingRiderApprovalId(rider.id);
+                              try {
+                                await onUpdateRiderApproval(rider.id, 'rejected');
+                              } finally {
+                                setProcessingRiderApprovalId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-extrabold hover:bg-rose-500/25 disabled:opacity-50"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {showAddRider && perms.canManageRiders && (
             <form
               onSubmit={handleCreateRider}
@@ -3911,7 +4503,23 @@ export function OperationsDashboard({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-400 mb-1.5">CNIC / National ID *</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={25}
+                    value={riderCnic}
+                    onChange={(e) => {
+                      setRiderCnic(e.target.value);
+                      setRiderFormError('');
+                    }}
+                    placeholder="31203-1234567-1"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-950 text-yellow-300 placeholder:text-zinc-500 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-zinc-400 mb-1.5">City</label>
                   <select
@@ -3954,13 +4562,92 @@ export function OperationsDashboard({
 
                 <button
                   type="submit"
-                  disabled={savingRider}
+                  disabled={savingRider || uploadingRiderIdFront || uploadingRiderIdBack}
                   className="min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-sm font-extrabold hover:brightness-105 disabled:opacity-50 inline-flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 transition-all"
                 >
                   <UserPlus className="w-4 h-4" />
                   {savingRider ? 'Adding Rider...' : 'Add Rider & Issue ID'}
                 </button>
               </div>
+
+              {/* Mandatory Rider ID Front & Back Photo Uploads */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <label className="block p-3 rounded-xl bg-zinc-950 border border-dashed border-amber-500/45 hover:border-yellow-400 cursor-pointer transition-colors">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleAdminRiderIdUpload('front', e)}
+                    className="hidden"
+                  />
+                  {riderIdFront ? (
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={riderIdFront}
+                        alt="Rider ID Front"
+                        referrerPolicy="no-referrer"
+                        className="w-20 h-14 object-cover rounded-lg border border-emerald-500/45 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-emerald-300 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Rider ID Front Attached
+                        </p>
+                        <p className="text-[11px] text-zinc-400">Click to replace photo</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-3 py-1">
+                      <ImagePlus className="w-5 h-5 text-amber-400 shrink-0" />
+                      <div>
+                        <p className="text-xs font-extrabold text-white">
+                          {uploadingRiderIdFront ? 'Optimizing Front Photo...' : 'Attach Rider ID Front Photo *'}
+                        </p>
+                        <p className="text-[11px] text-zinc-400">Clear front side of CNIC / National ID</p>
+                      </div>
+                    </div>
+                  )}
+                </label>
+
+                <label className="block p-3 rounded-xl bg-zinc-950 border border-dashed border-amber-500/45 hover:border-yellow-400 cursor-pointer transition-colors">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleAdminRiderIdUpload('back', e)}
+                    className="hidden"
+                  />
+                  {riderIdBack ? (
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={riderIdBack}
+                        alt="Rider ID Back"
+                        referrerPolicy="no-referrer"
+                        className="w-20 h-14 object-cover rounded-lg border border-emerald-500/45 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-emerald-300 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Rider ID Back Attached
+                        </p>
+                        <p className="text-[11px] text-zinc-400">Click to replace photo</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-3 py-1">
+                      <ImagePlus className="w-5 h-5 text-amber-400 shrink-0" />
+                      <div>
+                        <p className="text-xs font-extrabold text-white">
+                          {uploadingRiderIdBack ? 'Optimizing Back Photo...' : 'Attach Rider ID Back Photo *'}
+                        </p>
+                        <p className="text-[11px] text-zinc-400">Clear back side of CNIC / National ID</p>
+                      </div>
+                    </div>
+                  )}
+                </label>
+              </div>
+
+              {riderFormError && (
+                <p className="text-xs font-bold text-rose-400">{riderFormError}</p>
+              )}
             </form>
           )}
 
@@ -4013,16 +4700,57 @@ export function OperationsDashboard({
                     <React.Fragment key={rider.id}>
                       <tr className="hover:bg-zinc-900/40 transition-colors">
                         <td className="py-3.5 px-4">
-                          <div className="font-extrabold text-white">{rider.name}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-extrabold text-white">{rider.name}</span>
+                            {rider.approvalStatus === 'pending' && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[10px] font-extrabold text-yellow-300">
+                                Pending Review
+                              </span>
+                            )}
+                            {rider.approvalStatus === 'rejected' && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-[10px] font-extrabold text-rose-300">
+                                Rejected
+                              </span>
+                            )}
+                          </div>
                           <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 font-mono-tabular text-[11px] font-extrabold text-yellow-300">
                               <KeyRound className="w-3 h-3" />
-                              {rider.loginId || 'No ID'}
+                              {rider.loginId || 'Pending ID'}
                             </span>
                             {rider.email && (
                               <span className="text-[11px] text-zinc-400">{rider.email}</span>
                             )}
                           </div>
+                          {(rider.cnic || rider.idFrontPhoto || rider.idBackPhoto) && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-bold">
+                              {rider.cnic && (
+                                <span className="font-mono-tabular text-zinc-300">
+                                  ID: {rider.cnic}
+                                </span>
+                              )}
+                              {rider.idFrontPhoto && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWaPhotoPreview(rider.idFrontPhoto || null)}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-900 border border-amber-500/35 text-amber-300 hover:bg-amber-500 hover:text-zinc-950 no-print"
+                                >
+                                  <Eye className="w-2.5 h-2.5" />
+                                  Front
+                                </button>
+                              )}
+                              {rider.idBackPhoto && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWaPhotoPreview(rider.idBackPhoto || null)}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-900 border border-amber-500/35 text-amber-300 hover:bg-amber-500 hover:text-zinc-950 no-print"
+                                >
+                                  <Eye className="w-2.5 h-2.5" />
+                                  Back
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 text-xs">
                           <div className="font-mono-tabular font-bold text-zinc-200">{rider.phone}</div>
@@ -4069,22 +4797,77 @@ export function OperationsDashboard({
                           )}
                         </td>
                         <td className="py-3.5 px-4">
-                          <select
-                            value={rider.status}
-                            disabled={!perms.canManageRiders}
-                            onChange={(e) =>
-                              onUpdateRiderStatus(rider.id, e.target.value as RiderStatus)
-                            }
-                            className="px-2.5 py-1.5 text-xs font-bold rounded-lg border border-zinc-700 bg-zinc-900 text-white focus:outline-none focus:border-amber-400"
-                          >
-                            <option value="available">Available</option>
-                            <option value="on_delivery">On Delivery</option>
-                            <option value="offline">Offline</option>
-                          </select>
+                          {isAccountSuspended(rider, suspensionNowMs) ? (
+                            <div className="space-y-1">
+                              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-yellow-300">
+                                <Ban className="w-3.5 h-3.5 shrink-0" />
+                                <span>Suspended</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono-tabular text-white">
+                                  {formatSuspensionRemaining(rider.suspendedUntil, suspensionNowMs)}
+                                </span>
+                              </div>
+                              {rider.suspensionReason && (
+                                <p className="text-[11px] text-zinc-300 max-w-[200px] truncate" title={rider.suspensionReason}>
+                                  {rider.suspensionReason}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <select
+                              value={rider.status}
+                              disabled={!perms.canManageRiders}
+                              onChange={(e) =>
+                                onUpdateRiderStatus(rider.id, e.target.value as RiderStatus)
+                              }
+                              className="px-2.5 py-1.5 text-xs font-bold rounded-lg border border-zinc-700 bg-zinc-900 text-white focus:outline-none focus:border-amber-400"
+                            >
+                              <option value="available">Available</option>
+                              <option value="on_delivery">On Delivery</option>
+                              <option value="offline">Offline</option>
+                            </select>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">
                           {perms.canManageRiders && (
-                            <div className="inline-flex items-center gap-1">
+                            <div className="inline-flex items-center gap-1.5">
+                              {onSuspendRider && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSuspendTarget({
+                                        type: 'rider',
+                                        id: rider.id,
+                                        name: rider.name,
+                                        loginId: rider.loginId,
+                                        suspendedUntil: rider.suspendedUntil,
+                                        suspensionReason: rider.suspensionReason,
+                                      })
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                                      isAccountSuspended(rider, suspensionNowMs)
+                                        ? 'bg-rose-500/20 border-rose-400/50 text-yellow-300 hover:bg-rose-500/30'
+                                        : 'bg-zinc-900 border-rose-500/40 text-yellow-300 hover:bg-rose-500/20'
+                                    }`}
+                                    title="Temporarily suspend this rider ID"
+                                  >
+                                    <Ban className="w-3.5 h-3.5" />
+                                    {isAccountSuspended(rider, suspensionNowMs) ? 'Edit' : 'Suspend'}
+                                  </button>
+                                  {isAccountSuspended(rider, suspensionNowMs) && onLiftRiderSuspension && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onLiftRiderSuspension(rider.id)}
+                                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/45 text-[11px] font-bold text-yellow-300 hover:bg-emerald-500 hover:text-zinc-950 transition-colors"
+                                      title="Lift rider suspension now"
+                                    >
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      Lift
+                                    </button>
+                                  )}
+                                </>
+                              )}
                               {isOwner && (
                                 <button
                                   type="button"
@@ -6083,6 +6866,31 @@ export function OperationsDashboard({
         </section>
       )}
 
+      {/* DEDICATED WHATSAPP ORDERS SECTION (ADMIN & STAFF) */}
+      {activeSection === 'whatsapp' && (
+        <WhatsAppOrdersPanel
+          orders={orders}
+          riders={riders}
+          liveDeliveryRates={liveDeliveryRates}
+          highlightedWaOrderId={highlightedWaOrderId}
+          canManageOrders={isOwner || Boolean(activeStaffMember) || perms.canManageOrders}
+          onClearHighlightedWaOrder={onClearHighlightedWaOrder}
+          onConfirmWhatsAppOrder={onConfirmWhatsAppOrder}
+          onRejectWhatsAppOrder={onRejectWhatsAppOrder}
+          onAssignRiderToOrder={async (orderId, riderId) => {
+            const matchedRider = riders.find((r) => r.id === riderId);
+            if (matchedRider) {
+              await onAssignRiderToOrder(orderId, matchedRider);
+            }
+          }}
+          onUpdateOrderStatus={onUpdateOrderStatus}
+          onMarkWhatsAppAmountAlreadyPaid={onMarkWhatsAppAmountAlreadyPaid}
+          onImportWhatsAppOrderLink={onImportWhatsAppOrderLink}
+          onPrintOrderSlip={handlePrintAdminOrderSlip}
+          onPreviewPhoto={(photoUrl) => setWaPhotoPreview(photoUrl)}
+        />
+      )}
+
       {/* SECTION 5: OVERVIEW (KPIs, LIVE ZONE DENSITY MAP, WHATSAPP ORDER CONFIRMATION, CHARTS & DELIVERY LOGS) */}
       {activeSection === 'overview' && (
         <div className="space-y-6">
@@ -6698,16 +7506,21 @@ export function OperationsDashboard({
                               value={ord.riderId || ''}
                               onChange={(e) => {
                                 const chosen = riders.find((r) => r.id === e.target.value);
-                                if (chosen) onAssignRiderToOrder(ord.id, chosen);
+                                if (chosen && !isAccountSuspended(chosen, suspensionNowMs)) {
+                                  onAssignRiderToOrder(ord.id, chosen);
+                                }
                               }}
                               className="px-2.5 py-1.5 text-xs font-bold rounded-lg border border-zinc-700 bg-zinc-900 text-white max-w-[185px] focus:outline-none focus:border-amber-400"
                             >
                               <option value="">Select Rider</option>
-                              {riders.map((r) => (
-                                <option key={r.id} value={r.id}>
-                                  {r.name} ({r.city})
-                                </option>
-                              ))}
+                              {riders.map((r) => {
+                                const rSuspended = isAccountSuspended(r, suspensionNowMs);
+                                return (
+                                  <option key={r.id} value={r.id} disabled={rSuspended}>
+                                    {r.name} ({r.city}){rSuspended ? ' — Suspended' : ''}
+                                  </option>
+                                );
+                              })}
                             </select>
                           </td>
                           <td className="py-3.5 px-4 whitespace-nowrap">
@@ -8362,32 +9175,69 @@ export function OperationsDashboard({
         </div>
       )}
 
-      {/* Zoomed Photo Preview Modal for WhatsApp Order Attachments */}
+      {/* Zoomed Photo Preview Modal for WhatsApp Order Attachments & KYC ID Photos */}
       {waPhotoPreview && (
         <div
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+          className="fixed inset-0 z-[140] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 no-print"
           onClick={() => setWaPhotoPreview(null)}
         >
           <div
-            className="relative max-w-lg w-full bg-zinc-950 border border-amber-500/40 rounded-2xl overflow-hidden shadow-2xl"
+            className="relative max-w-2xl w-full bg-[#061229] border border-amber-500/45 rounded-2xl overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              onClick={() => setWaPhotoPreview(null)}
-              className="absolute top-3 right-3 p-2 rounded-xl bg-black/80 text-white hover:text-yellow-400"
-              aria-label="Close photo preview"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2 bg-[#081734]">
+              <p className="text-xs font-extrabold text-yellow-300 flex items-center gap-1.5">
+                <ImageIcon className="w-4 h-4 text-amber-400" />
+                Attached Order / ID Verification Photo
+              </p>
+              <div className="flex items-center gap-2">
+                <a
+                  href={waPhotoPreview}
+                  download="hsp-photo.jpg"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-[11px] font-bold text-zinc-200 hover:border-amber-400 hover:text-yellow-300"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Save
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setWaPhotoPreview(null)}
+                  className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-300 hover:text-yellow-400"
+                  aria-label="Close photo preview"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
             <img
               src={waPhotoPreview}
-              alt="WhatsApp order attached item"
-              className="w-full max-h-[75vh] object-contain bg-black"
+              alt="Attached order or verification photo"
+              referrerPolicy="no-referrer"
+              className="w-full max-h-[78vh] object-contain bg-black"
             />
           </div>
         </div>
       )}
+      {/* Temporary Rider / Business ID Suspension Modal */}
+      <SuspendAccountModal
+        target={suspendTarget}
+        onConfirmSuspend={async (target, suspendedUntilIso, reason) => {
+          if (target.type === 'rider' && onSuspendRider) {
+            await onSuspendRider(target.id, suspendedUntilIso, reason);
+          } else if (target.type === 'business' && onSuspendBusiness) {
+            await onSuspendBusiness(target.id, suspendedUntilIso, reason);
+          }
+        }}
+        onLiftSuspension={async (target) => {
+          if (target.type === 'rider' && onLiftRiderSuspension) {
+            await onLiftRiderSuspension(target.id);
+          } else if (target.type === 'business' && onLiftBusinessSuspension) {
+            await onLiftBusinessSuspension(target.id);
+          }
+        }}
+        onClose={() => setSuspendTarget(null)}
+      />
+
       {/* Admin-only Delivery Photo Proof Verification Modal */}
       {isOwner && activeProofOrder && (
         <DeliveryProofModal

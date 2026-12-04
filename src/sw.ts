@@ -2,9 +2,10 @@ import { clientsClaim } from 'workbox-core';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 import { ExpirationPlugin } from 'workbox-expiration';
 import {
+  addRoute,
   cleanupOutdatedCaches,
   createHandlerBoundToURL,
-  precacheAndRoute,
+  precache,
   type PrecacheEntry,
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
@@ -48,6 +49,7 @@ interface SWGlobalScopeLike {
     matchAll(options?: { type?: string; includeUncontrolled?: boolean }): Promise<WindowClientLike[]>;
     openWindow(url: string): Promise<WindowClientLike | null>;
   };
+  addEventListener(type: 'activate', listener: (event: ExtendableEventLike) => void): void;
   addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
   addEventListener(type: 'periodicsync', listener: (event: PeriodicSyncEventLike) => void): void;
   addEventListener(type: 'sync', listener: (event: SyncEventLike) => void): void;
@@ -64,15 +66,44 @@ declare global {
   }
 }
 
+const SW_RELEASE_TAG = 'hsp-sw-2.7.0-r7';
 const sw = self as unknown as SWGlobalScopeLike;
 
 // Activate updated service worker immediately
 sw.skipWaiting();
 clientsClaim();
 
-// Never cache version.json so installed devices always see new releases immediately
+// On activation, wipe stale HTML navigation caches and notify any open installed windows
+sw.addEventListener('activate', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => k === 'hsp-html-navigation' || k === 'hsp-background-data')
+            .map((k) => caches.delete(k))
+        );
+      } catch {
+        // Ignore cache delete errors
+      }
+      const clientList = await sw.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+      for (const client of clientList) {
+        client.postMessage({ type: 'HSP_SW_ACTIVATED', releaseTag: SW_RELEASE_TAG });
+      }
+    })()
+  );
+});
+
+// Never cache version.json or SW scripts so installed devices always detect new releases immediately
 registerRoute(
-  ({ url }) => url.pathname === '/version.json',
+  ({ url }) =>
+    url.pathname === '/version.json' ||
+    url.pathname === '/sw.js' ||
+    url.pathname === '/registerSW.js',
   new NetworkOnly()
 );
 
@@ -81,14 +112,17 @@ cleanupOutdatedCaches();
 const rawManifest = self.__WB_MANIFEST;
 const manifestEntries = Array.isArray(rawManifest) ? rawManifest : [];
 if (manifestEntries.length > 0) {
-  precacheAndRoute(manifestEntries);
+  // Populate precache first WITHOUT registering CacheFirst routes yet
+  precache(manifestEntries);
 
-  // Network-First SPA Navigation so installed PWAs fetch the latest index.html
-  // immediately when online, falling back seamlessly to precached /index.html offline.
+  // Register Network-First SPA Navigation BEFORE precache addRoute() so online
+  // navigations on already-installed devices ALWAYS fetch fresh index.html first,
+  // falling back seamlessly to precached /index.html only when offline.
   const offlineFallbackHandler = createHandlerBoundToURL('/index.html');
   const networkFirstNav = new NetworkFirst({
     cacheName: 'hsp-html-navigation',
-    networkTimeoutSeconds: 2.5,
+    networkTimeoutSeconds: 5,
+    fetchOptions: { cache: 'no-cache' },
     plugins: [new CacheableResponsePlugin({ statuses: [200] })],
   });
 
@@ -118,6 +152,9 @@ if (manifestEntries.length > 0) {
       }
     )
   );
+
+  // Now register precache routes for hashed JS, CSS, icons, and offline assets
+  addRoute();
 } else {
   // Ensure dev-mode Service Worker still registers an active navigation fetch handler
   registerRoute(
@@ -276,7 +313,7 @@ sw.addEventListener('message', (event) => {
         const keys = await caches.keys();
         await Promise.all(
           keys
-            .filter((k) => k === 'hsp-html-navigation' || k === 'hsp-background-data')
+            .filter((k) => !k.includes('google-fonts') && !k.includes('gstatic-fonts'))
             .map((k) => caches.delete(k))
         );
       } catch {

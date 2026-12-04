@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Bike,
   Eye,
   FileText,
   RotateCcw,
@@ -53,6 +54,7 @@ export function AdminPoliciesPanel({
     String(livePolicy.businessCancelPenaltyPkr)
   );
   const [bizRules, setBizRules] = useState<string>(livePolicy.businessPolicyRules);
+  const [riderRules, setRiderRules] = useState<string>(livePolicy.riderPolicyRules || '');
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -68,6 +70,7 @@ export function AdminPoliciesPanel({
     setBizMaxMonthly(String(resolved.businessMaxMonthlyCancellations));
     setBizPenalty(String(resolved.businessCancelPenaltyPkr));
     setBizRules(resolved.businessPolicyRules);
+    setRiderRules(resolved.riderPolicyRules || '');
   }, [appSettings]);
 
   const cancelledOrders = orders.filter((o) => o.status === 'cancelled');
@@ -119,6 +122,10 @@ export function AdminPoliciesPanel({
       setErrorMsg('Business Owner policy rules must be between 10 and 4,000 characters.');
       return;
     }
+    if (riderRules.trim().length < 10 || riderRules.trim().length > 4000) {
+      setErrorMsg('Rider policy rules must be between 10 and 4,000 characters.');
+      return;
+    }
 
     setSaving(true);
     try {
@@ -131,8 +138,9 @@ export function AdminPoliciesPanel({
         businessMaxMonthlyCancellations: maxMonthlyNum,
         businessCancelPenaltyPkr: penaltyNum,
         businessPolicyRules: bizRules.trim(),
+        riderPolicyRules: riderRules.trim(),
       });
-      setSavedNotice('Customer & Business Owner cancellation policies saved live across the app.');
+      setSavedNotice('Customer, Business Owner & Rider policies saved live across the app.');
     } finally {
       setSaving(false);
     }
@@ -383,6 +391,29 @@ export function AdminPoliciesPanel({
             </div>
           </div>
 
+          {/* 3. Delivery Rider Policy Card */}
+          <div className="p-5 rounded-2xl bg-zinc-950 border border-amber-500/35 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bike className="w-5 h-5 text-amber-400" />
+                <h3 className="text-sm font-extrabold text-white">
+                  Delivery Rider Policy (Mandatory During Rider Registration)
+                </h3>
+              </div>
+              <span className="text-[11px] font-bold text-amber-300">
+                Shown in Rider Application &amp; Policies Modal
+              </span>
+            </div>
+            <textarea
+              rows={6}
+              maxLength={4000}
+              required
+              value={riderRules}
+              onChange={(e) => setRiderRules(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-xs font-medium leading-relaxed bg-zinc-900 text-zinc-100 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+            />
+          </div>
+
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs font-bold text-rose-300 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -402,7 +433,7 @@ export function AdminPoliciesPanel({
               className="px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-50 inline-flex items-center gap-2 shadow-md shadow-amber-500/20"
             >
               <Save className="w-4 h-4" />
-              {saving ? 'Saving Policies...' : 'Save Customer & Business Owner Policies'}
+              {saving ? 'Saving Policies...' : 'Save Customer, Business & Rider Policies'}
             </button>
           </div>
         </form>

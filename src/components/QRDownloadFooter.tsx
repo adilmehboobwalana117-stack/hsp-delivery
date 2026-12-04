@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  Bike,
   Check,
   Copy,
   FileText,
@@ -80,14 +81,14 @@ export function QRDownloadFooter({ onOpenPolicy }: QRDownloadFooterProps) {
           <div className="space-y-1.5 max-w-lg">
             <p className="text-xs font-semibold text-amber-400 inline-flex items-center gap-1.5">
               <Smartphone className="w-3.5 h-3.5" />
-              Direct QR App Install · Android &amp; iOS
+              1-Click QR App Download · Android &amp; iOS
             </p>
             <h3 className="text-base sm:text-lg font-display font-extrabold text-white">
-              Scan QR to Install HSP delivery
+              Scan QR for 1-Click App Download
             </h3>
             <p className="text-xs font-medium text-zinc-400 leading-relaxed">
-              Point any Android or iPhone camera at the HSP delivery QR code to open the Instant
-              Install Screen directly — for{' '}
+              Point any Android or iPhone camera at this HSP delivery QR code to launch the 1-Click
+              Installer immediately — for{' '}
               <span className="text-amber-300 font-semibold">Customer</span>,{' '}
               <span className="text-amber-300 font-semibold">Rider</span>,{' '}
               <span className="text-amber-300 font-semibold">Staff / Manager</span>, or{' '}
@@ -122,7 +123,7 @@ export function QRDownloadFooter({ onOpenPolicy }: QRDownloadFooterProps) {
             ) : (
               <Copy className="w-3.5 h-3.5 text-amber-400" />
             )}
-            {copied ? 'Link Copied' : 'Copy Link'}
+            {copied ? 'Link Copied' : 'Copy 1-Click Link'}
           </button>
           <button
             type="button"
@@ -157,6 +158,14 @@ export function QRDownloadFooter({ onOpenPolicy }: QRDownloadFooterProps) {
             >
               <Store className="w-3 h-3 text-amber-400" />
               Business Owner Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPolicy('rider')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 hover:border-amber-400/60 hover:text-yellow-300 font-bold text-[11px] transition-colors"
+            >
+              <Bike className="w-3 h-3 text-amber-400" />
+              Rider Policy
             </button>
             <button
               type="button"

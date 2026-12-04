@@ -45,6 +45,7 @@ import { getStoreScheduleStatus } from '../utils/storeHours';
 import { isAdCampaignCurrentlyLive } from '../utils/advertising';
 import { FoodImage } from './FoodImage';
 import { LoyaltyBadge } from './LoyaltyBadge';
+import { isAccountSuspended } from '../utils/suspension';
 import { MarketplaceAdBanner } from './MarketplaceAdBanner';
 import { usePrintManager } from '../context/PrintManagerContext';
 import { PrintableOrderReceipt } from './PrintableDocuments';
@@ -136,6 +137,7 @@ export function CustomerMarketplace({
   const [businessFilter, setBusinessFilter] = useState<'ALL' | BusinessType>('ALL');
   const [activeRestaurantId, setActiveRestaurantId] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'delivered' | 'active'>('all');
+  const [showPreviousOrders, setShowPreviousOrders] = useState(false);
 
   const { openPrintJob } = usePrintManager();
   const [reviewRating, setReviewRating] = useState(5);
@@ -143,10 +145,21 @@ export function CustomerMarketplace({
   const [submittingReview, setSubmittingReview] = useState(false);
   const [selectedVarieties, setSelectedVarieties] = useState<Record<string, string>>({});
   const [showAllProducts, setShowAllProducts] = useState(false);
+  const [marketNowMs, setMarketNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setMarketNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const approvedRestaurants = useMemo(
-    () => restaurants.filter((r) => !r.approvalStatus || r.approvalStatus === 'approved'),
-    [restaurants]
+    () =>
+      restaurants.filter(
+        (r) =>
+          (!r.approvalStatus || r.approvalStatus === 'approved') &&
+          !isAccountSuspended(r, marketNowMs)
+      ),
+    [restaurants, marketNowMs]
   );
 
   const handlePrintHistoryOrder = (order: Order) => {
@@ -1427,147 +1440,179 @@ export function CustomerMarketplace({
               );
             }
 
+            const recentTwoOrders = visibleOrders.slice(0, 2);
+            const olderOrders = visibleOrders.slice(2);
+            const displayedOrders = showPreviousOrders ? visibleOrders : recentTwoOrders;
+
             return (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {visibleOrders.map((ord) => {
-                  const isDelivered = ord.status === 'delivered';
-                  const formattedDate = new Date(ord.createdAt).toLocaleDateString('en-PK', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  });
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {displayedOrders.map((ord) => {
+                    const isDelivered = ord.status === 'delivered';
+                    const formattedDate = new Date(ord.createdAt).toLocaleDateString('en-PK', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    });
 
-                  return (
-                    <div
-                      key={ord.id}
-                      className="p-5 bg-[#0E0E14] border border-zinc-800 hover:border-amber-500/45 rounded-2xl flex flex-col justify-between gap-4 shadow-xl transition-colors"
-                    >
-                      <div className="space-y-3">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-amber-400">
-                              <span className="font-mono-tabular font-extrabold text-yellow-400">
-                                {ord.orderCode}
-                              </span>
-                              <span aria-hidden="true" className="text-zinc-600">
-                                ·
-                              </span>
-                              <span>{ord.city}</span>
-                              <span aria-hidden="true" className="text-zinc-600">
-                                ·
-                              </span>
-                              <span className="text-zinc-400">{formattedDate}</span>
+                    return (
+                      <div
+                        key={ord.id}
+                        className="p-5 bg-[#0E0E14] border border-zinc-800 hover:border-amber-500/45 rounded-2xl flex flex-col justify-between gap-4 shadow-xl transition-colors"
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-amber-400">
+                                <span className="font-mono-tabular font-extrabold text-yellow-400">
+                                  {ord.orderCode}
+                                </span>
+                                <span aria-hidden="true" className="text-zinc-600">
+                                  ·
+                                </span>
+                                <span>{ord.city}</span>
+                                <span aria-hidden="true" className="text-zinc-600">
+                                  ·
+                                </span>
+                                <span className="text-zinc-400">{formattedDate}</span>
+                              </div>
+                              <h3 className="text-base font-extrabold text-white mt-1 truncate">
+                                {ord.restaurantName}
+                              </h3>
                             </div>
-                            <h3 className="text-base font-extrabold text-white mt-1 truncate">
-                              {ord.restaurantName}
-                            </h3>
+
+                            <span
+                              className={`text-xs font-extrabold capitalize shrink-0 ${
+                                isDelivered ? 'text-emerald-400' : 'text-yellow-400'
+                              }`}
+                            >
+                              {ord.status.replace(/_/g, ' ')}
+                            </span>
                           </div>
 
-                          <span
-                            className={`text-xs font-extrabold capitalize shrink-0 ${
-                              isDelivered ? 'text-emerald-400' : 'text-yellow-400'
-                            }`}
-                          >
-                            {ord.status.replace(/_/g, ' ')}
-                          </span>
-                        </div>
+                          <ul className="space-y-1.5 py-2.5 border-y border-zinc-800 text-xs font-semibold text-zinc-300">
+                            {ord.items.map((item, idx) => (
+                              <li key={idx} className="flex items-center justify-between gap-2">
+                                <span className="truncate">
+                                  {item.quantity}× {item.name}
+                                </span>
+                                <span className="font-mono-tabular font-bold text-zinc-200 shrink-0">
+                                  {formatPkr(item.pricePkr * item.quantity)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
 
-                        <ul className="space-y-1.5 py-2.5 border-y border-zinc-800 text-xs font-semibold text-zinc-300">
-                          {ord.items.map((item, idx) => (
-                            <li key={idx} className="flex items-center justify-between gap-2">
-                              <span className="truncate">
-                                {item.quantity}× {item.name}
-                              </span>
-                              <span className="font-mono-tabular font-bold text-zinc-200 shrink-0">
-                                {formatPkr(item.pricePkr * item.quantity)}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-
-                        <div className="flex items-center justify-between text-xs font-bold text-zinc-400">
-                          <span>
-                            {ord.paymentMethod}
-                            {ord.tipPkr ? ` · Tip ${formatPkr(ord.tipPkr)}` : ''}
-                            {ord.driverRating ? ` · Rated ${ord.driverRating.toFixed(1)} ★` : ''}
-                          </span>
-                          <span className="font-mono-tabular text-base font-extrabold text-yellow-400">
-                            {formatPkr(ord.totalPkr)}
-                          </span>
-                        </div>
-
-                        {ord.status === 'cancelled' && (ord.cancellationReason || ord.rejectionReason) && (
-                          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs space-y-0.5">
-                            <p className="font-extrabold text-rose-300">
-                              {ord.cancelledBy === 'customer'
-                                ? 'Cancelled by Customer'
-                                : ord.cancelledBy === 'admin'
-                                  ? 'Cancelled by HSP Operations'
-                                  : 'Order Rejected by Store'}
-                            </p>
-                            <p className="font-semibold text-white">
-                              Reason: {ord.cancellationReason || ord.rejectionReason}
-                            </p>
+                          <div className="flex items-center justify-between text-xs font-bold text-zinc-400">
+                            <span>
+                              {ord.paymentMethod}
+                              {ord.tipPkr ? ` · Tip ${formatPkr(ord.tipPkr)}` : ''}
+                              {ord.driverRating ? ` · Rated ${ord.driverRating.toFixed(1)} ★` : ''}
+                            </span>
+                            <span className="font-mono-tabular text-base font-extrabold text-yellow-400">
+                              {formatPkr(ord.totalPkr)}
+                            </span>
                           </div>
-                        )}
-                      </div>
 
-                      <div className="flex flex-wrap items-center gap-2 pt-1 no-print">
-                        <button
-                          type="button"
-                          onClick={() => onReorder(ord)}
-                          className="flex-1 min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 active:scale-[0.98] inline-flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 transition-all"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5 stroke-[2.5]" />
-                          Re-order Items
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handlePrintHistoryOrder(ord)}
-                          title="Print order receipt"
-                          className="min-h-[42px] px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-extrabold hover:border-amber-400 hover:text-yellow-300 inline-flex items-center gap-1.5 transition-colors"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          Print
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => downloadOrderReceipt(ord)}
-                          title="Download order receipt"
-                          className="min-h-[42px] px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-extrabold hover:border-amber-400 hover:text-yellow-300 inline-flex items-center gap-1.5 transition-colors"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          Receipt
-                        </button>
-                        {!isDelivered && ord.status !== 'cancelled' && (
+                          {ord.status === 'cancelled' && (ord.cancellationReason || ord.rejectionReason) && (
+                            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs space-y-0.5">
+                              <p className="font-extrabold text-rose-300">
+                                {ord.cancelledBy === 'customer'
+                                  ? 'Cancelled by Customer'
+                                  : ord.cancelledBy === 'admin'
+                                    ? 'Cancelled by HSP Operations'
+                                    : 'Order Rejected by Store'}
+                              </p>
+                              <p className="font-semibold text-white">
+                                Reason: {ord.cancellationReason || ord.rejectionReason}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1 no-print">
                           <button
                             type="button"
-                            onClick={() => onTrackOrder(ord.id)}
-                            className="min-h-[42px] px-4 py-2 rounded-xl bg-zinc-900 border border-amber-500/40 text-amber-300 text-xs font-extrabold hover:border-yellow-400 hover:text-yellow-200 transition-colors whitespace-nowrap"
+                            onClick={() => onReorder(ord)}
+                            className="flex-1 min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 active:scale-[0.98] inline-flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 transition-all"
                           >
-                            Track Live
+                            <RotateCcw className="w-3.5 h-3.5 stroke-[2.5]" />
+                            Re-order Items
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            onClick={() => handlePrintHistoryOrder(ord)}
+                            title="Print order receipt"
+                            className="min-h-[42px] px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-extrabold hover:border-amber-400 hover:text-yellow-300 inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            Print
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => downloadOrderReceipt(ord)}
+                            title="Download order receipt"
+                            className="min-h-[42px] px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-extrabold hover:border-amber-400 hover:text-yellow-300 inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Receipt
+                          </button>
+                          {!isDelivered && ord.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() => onTrackOrder(ord.id)}
+                              className="min-h-[42px] px-4 py-2 rounded-xl bg-zinc-900 border border-amber-500/40 text-amber-300 text-xs font-extrabold hover:border-yellow-400 hover:text-yellow-200 transition-colors whitespace-nowrap"
+                            >
+                              Track Live
+                            </button>
+                          )}
+                        </div>
                       </div>
+                    );
+                  })}
+                </div>
+
+                {/* Single-line Previous Orders section so customer screen stays clean (last 2 orders shown by default) */}
+                {(olderOrders.length > 0 || hasMorePastOrders) && (
+                  <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#0E0E14] border border-zinc-800 no-print">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-zinc-300 min-w-0 truncate">
+                      <History className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="truncate">
+                        Previous Orders{' '}
+                        <span className="text-zinc-400 font-mono-tabular">
+                          ({olderOrders.length > 0 ? `${olderOrders.length} older` : 'more available'})
+                        </span>
+                      </span>
                     </div>
-                  );
-                })}
+                    <div className="flex items-center gap-2 shrink-0">
+                      {showPreviousOrders && hasMorePastOrders && onLoadMorePastOrders && (
+                        <button
+                          type="button"
+                          disabled={loadingMorePastOrders}
+                          onClick={onLoadMorePastOrders}
+                          className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 hover:border-amber-400 text-zinc-200 hover:text-yellow-300 text-xs font-bold transition-colors disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {loadingMorePastOrders ? 'Loading...' : 'Load More'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!showPreviousOrders && olderOrders.length === 0 && hasMorePastOrders && onLoadMorePastOrders) {
+                            onLoadMorePastOrders();
+                          }
+                          setShowPreviousOrders((v) => !v);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-400/45 text-amber-300 hover:bg-amber-500/25 text-xs font-extrabold transition-colors whitespace-nowrap"
+                      >
+                        {showPreviousOrders ? 'Show Last 2 Only' : 'View Previous Orders'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })()}
-
-          {hasMorePastOrders && onLoadMorePastOrders && (
-            <div className="flex justify-center pt-2">
-              <button
-                type="button"
-                disabled={loadingMorePastOrders}
-                onClick={onLoadMorePastOrders}
-                className="min-h-[42px] px-5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-amber-400 text-zinc-200 hover:text-yellow-300 text-xs font-extrabold transition-colors disabled:opacity-50"
-              >
-                {loadingMorePastOrders ? 'Loading older orders...' : 'Load Older Orders (15)'}
-              </button>
-            </div>
-          )}
         </section>
       </div>
 

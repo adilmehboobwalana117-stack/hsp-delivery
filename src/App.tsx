@@ -5,6 +5,7 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   DocumentData,
   getDoc,
@@ -33,6 +34,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  MessageCircle,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -163,6 +165,14 @@ const WhatsAppOrderModal = lazyWithRetry(() =>
   import('./components/WhatsAppOrderModal').then((m) => ({ default: m.WhatsAppOrderModal }))
 );
 import type { WhatsAppOrderSubmitPayload } from './components/WhatsAppOrderModal';
+import type { DashSection } from './components/OperationsDashboard';
+import { WhatsAppOrderLinkModal } from './components/WhatsAppOrderLinkModal';
+import { RiderRegistrationModal, RiderApplicationPayload } from './components/RiderRegistrationModal';
+import { SuspendedAccountLockout } from './components/SuspendedAccountLockout';
+import { formatSuspensionUntilDate, isAccountSuspended } from './utils/suspension';
+import { buildWhatsAppOrderLink, parseWhatsAppOrderInput } from './utils/whatsappOrderLink';
+import { createCompactWhatsAppPhotoThumbnail } from './utils/storageUpload';
+import { HSP_APP_ICON_URL } from './utils/appDownload';
 
 const GRANT_STORAGE_KEY = 'hsp_role_grant';
 const RESTAURANTS_CACHE_KEY = 'hsp_restaurants_cache_v2';
@@ -239,7 +249,14 @@ function stripUndefined<T extends object>(obj: T): T {
 }
 
 export default function App() {
-  const [showSplash, setShowSplash] = useState(true);
+  const [showSplash, setShowSplash] = useState(() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      return !(p.get('install') === '1' || p.get('download') === '1' || Boolean(p.get('waOrder')));
+    } catch {
+      return true;
+    }
+  });
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
@@ -289,6 +306,7 @@ export default function App() {
   const pastOrdersCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const activeOrdersBucketRef = useRef<Record<string, Order[]>>({});
   const pastOrdersMapRef = useRef<Map<string, Order>>(new Map());
+  const hydratedWaOrdersRef = useRef<Map<string, Order>>(new Map());
   const loadedReviewStoresRef = useRef<Set<string>>(new Set());
 
   // Cart & Drawers
@@ -296,13 +314,21 @@ export default function App() {
   const [cartItems, setCartItems] = useState<OrderItem[]>([]);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [whatsappOrderModalOpen, setWhatsappOrderModalOpen] = useState(false);
-  const [highlightedWaOrderId, setHighlightedWaOrderId] = useState<string | null>(() => {
+  const initialWaLink = useMemo(() => {
     try {
-      return new URLSearchParams(window.location.search).get('waOrder');
+      return parseWhatsAppOrderInput(window.location.search);
     } catch {
-      return null;
+      return { orderId: null, orderCode: null, hydratedOrder: null };
     }
-  });
+  }, []);
+  const [highlightedWaOrderId, setHighlightedWaOrderId] = useState<string | null>(
+    () => initialWaLink.orderId
+  );
+  const [requestedDashSection, setRequestedDashSection] = useState<DashSection | null>(
+    () => (initialWaLink.orderId ? 'whatsapp' : null)
+  );
+  const [waLinkModalDismissed, setWaLinkModalDismissed] = useState(false);
+  const [loadingWaOrderLink, setLoadingWaOrderLink] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
@@ -483,6 +509,7 @@ export default function App() {
     return { role: 'customer' };
   });
   const [roleModalOpen, setRoleModalOpen] = useState(false);
+  const [riderRegisterModalOpen, setRiderRegisterModalOpen] = useState(false);
   const [rolePromptReason, setRolePromptReason] = useState<string | undefined>(undefined);
 
   const seenOrderIdsRef = useRef<Record<string, boolean>>({});
@@ -575,9 +602,9 @@ export default function App() {
       params.delete('install');
       const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
       window.history.replaceState({}, '', nextUrl);
-      if (!isStandalone && !isEmbeddedIframe) {
-        // Show the live-readiness Direct Device Installer on the top-level tab
-        openGlobalInstallModal(isInstallHandoff ? 'handoff' : 'qr');
+      if (!isStandalone) {
+        // Open the 1-Click Device Installer immediately (handles native prompt, Chrome/Safari launch, and embedded frame breakout)
+        openGlobalInstallModal(isDownloadLaunch ? 'qr' : 'handoff');
       } else if (!hasSavedGrant) {
         setRolePromptReason('App Installed · Select Your Account Role');
         setRoleModalOpen(true);
@@ -711,7 +738,7 @@ export default function App() {
     } else if (!user) {
       autoAdminGrantedUidRef.current = null;
       autoPublishedAdminRunRef.current = null;
-      setOrders([]);
+      setOrders(Array.from(hydratedWaOrdersRef.current.values()));
       setRiders([]);
       setStaffMembers([]);
       setSalaryRecords([]);
@@ -942,6 +969,9 @@ export default function App() {
   // Helper to merge Active real-time orders + Paginated Past order history cleanly
   const publishMergedOrders = useCallback(() => {
     const deduped = new Map<string, Order>();
+    hydratedWaOrdersRef.current.forEach((ord, id) => {
+      deduped.set(id, ord);
+    });
     pastOrdersMapRef.current.forEach((ord, id) => {
       deduped.set(id, ord);
     });
@@ -1743,6 +1773,14 @@ export default function App() {
     paymentProofImage?: string;
   }) => {
     if (!cartRestaurant || cartItems.length === 0) return;
+    if (isAccountSuspended(cartRestaurant)) {
+      pushNotification(
+        'Store Temporarily Unavailable',
+        `${cartRestaurant.name} is temporarily suspended by HSP Admin and cannot accept new orders right now.`,
+        'status'
+      );
+      return;
+    }
     if (!isOwner && (appSettings.maintenanceMode || appSettings.acceptingOrders === false)) {
       pushNotification(
         'Ordering Temporarily Paused',
@@ -1878,11 +1916,10 @@ export default function App() {
     const orderId = `ord-${Date.now()}`;
     const orderCode = `HSP-WA-${Math.floor(1000 + Math.random() * 9000)}`;
     const nowIso = new Date().toISOString();
-    const orderLink = `${window.location.origin}/?waOrder=${orderId}`;
     const noteSummary =
       payload.whatsappItemNote.trim().slice(0, 72) || 'Custom WhatsApp Order';
 
-    const newOrderRaw: Order = {
+    const newOrderBase: Order = {
       id: orderId,
       orderCode,
       orderSource: 'whatsapp',
@@ -1935,14 +1972,22 @@ export default function App() {
           ? payload.whatsappItemPhoto
           : undefined,
       whatsappItemNote: clampText(payload.whatsappItemNote, 500),
-      whatsappOrderLink: orderLink.slice(0, 500),
       createdAt: nowIso,
       updatedAt: nowIso,
     };
-    const newOrder = stripUndefined(newOrderRaw);
+
+    const linkSafePhoto = newOrderBase.whatsappItemPhoto
+      ? await createCompactWhatsAppPhotoThumbnail(newOrderBase.whatsappItemPhoto)
+      : undefined;
+    const orderLink = buildWhatsAppOrderLink(newOrderBase, linkSafePhoto);
+    const newOrder = stripUndefined({
+      ...newOrderBase,
+      whatsappOrderLink: orderLink.slice(0, 500),
+    });
 
     seenOrderIdsRef.current[orderId] = true;
     prevOrderStateRef.current[orderId] = { status: 'placed' };
+    hydratedWaOrdersRef.current.set(orderId, newOrder);
 
     if (isVerifiedUser) {
       const { id: _omitId, ...firestoreDoc } = newOrder;
@@ -1952,7 +1997,7 @@ export default function App() {
         handleFirestoreError(err, OperationType.CREATE, `orders/${orderId}`);
       }
     } else {
-      setOrders((prev) => [newOrder, ...prev]);
+      setOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== orderId)]);
     }
 
     pushNotification(
@@ -1969,7 +2014,7 @@ export default function App() {
   // WhatsApp Custom Order Flow (Step 3 & 4): Admin confirms WhatsApp order → notifies ALL available riders
   const handleConfirmWhatsAppOrder = async (orderId: string, itemPricePkr = 0) => {
     const nowIso = new Date().toISOString();
-    const target = orders.find((o) => o.id === orderId);
+    const target = orders.find((o) => o.id === orderId) || hydratedWaOrdersRef.current.get(orderId);
     if (!target) return;
 
     const cleanItemPrice = Math.max(0, Math.round(itemPricePkr || 0));
@@ -1980,7 +2025,7 @@ export default function App() {
           )
         : target.items;
     const nextSubtotal = cleanItemPrice > 0 ? cleanItemPrice : target.subtotalPkr;
-    const nextTotal = nextSubtotal + target.deliveryFeePkr + (target.tipPkr || 0);
+    const nextTotal = Math.max(1, nextSubtotal + target.deliveryFeePkr + (target.tipPkr || 0));
 
     const updates: Partial<Order> = {
       status: 'confirmed',
@@ -1997,11 +2042,29 @@ export default function App() {
       riderId: target.riderId,
       rejectionReason: target.rejectionReason,
     };
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
+    const mergedOrder: Order = { ...target, ...updates };
+    if (hydratedWaOrdersRef.current.has(orderId)) {
+      hydratedWaOrdersRef.current.set(orderId, mergedOrder);
+    }
+    setOrders((prev) =>
+      prev.some((o) => o.id === orderId)
+        ? prev.map((o) => (o.id === orderId ? mergedOrder : o))
+        : [mergedOrder, ...prev]
+    );
 
-    if (isOwner) {
+    if (isOwner && user?.uid) {
       try {
-        await updateDoc(doc(db, 'orders', orderId), updates);
+        const orderRef = doc(db, 'orders', orderId);
+        const existingSnap = await getDoc(orderRef);
+        if (existingSnap.exists()) {
+          await updateDoc(orderRef, updates);
+        } else {
+          const { id: _omitId, ...fullDoc } = stripUndefined({
+            ...mergedOrder,
+            customerId: user.uid,
+          });
+          await setDoc(orderRef, fullDoc);
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
       }
@@ -2023,12 +2086,101 @@ export default function App() {
 
     pushNotification(
       `WhatsApp Order Confirmed · Alerting ${Math.max(1, notifiedRiders.length)} Available Riders`,
-      `${target.orderCode} confirmed by Admin (${formatPkr(nextTotal)}). All available riders are being notified every 15s.`,
+      `${target.orderCode} confirmed (${formatPkr(nextTotal)}). All available riders are being notified every 15s.`,
       'order',
       true,
       { systemTag: `hsp-wa-confirmed-${orderId}` }
     );
   };
+
+  // Paste or open any WhatsApp order link, order ID (`ord-...`), or code (`HSP-WA-...`) directly inside Admin/Staff panel
+  const handleImportWhatsAppOrderLink = useCallback(
+    async (
+      rawLinkOrId: string
+    ): Promise<{ ok: boolean; message: string; orderId?: string }> => {
+      const parsed = parseWhatsAppOrderInput(rawLinkOrId);
+      if (!parsed.orderId && !parsed.orderCode && !parsed.hydratedOrder) {
+        return {
+          ok: false,
+          message:
+            'Could not find a valid WhatsApp order link, ord-... ID, or HSP-WA-... code. Paste the full link from WhatsApp.',
+        };
+      }
+
+      const existing = orders.find(
+        (o) =>
+          (parsed.orderId && o.id === parsed.orderId) ||
+          (parsed.orderCode && o.orderCode.toUpperCase() === parsed.orderCode.toUpperCase())
+      );
+      if (existing) {
+        if (!existing.whatsappItemPhoto && parsed.hydratedOrder?.whatsappItemPhoto) {
+          const mergedWithPhoto = {
+            ...existing,
+            whatsappItemPhoto: parsed.hydratedOrder.whatsappItemPhoto,
+          };
+          hydratedWaOrdersRef.current.set(existing.id, mergedWithPhoto);
+          setOrders((prev) =>
+            prev.map((o) => (o.id === existing.id ? mergedWithPhoto : o))
+          );
+        }
+        setHighlightedWaOrderId(existing.id);
+        setRequestedDashSection('whatsapp');
+        return {
+          ok: true,
+          message: `Opened ${existing.orderCode} (${existing.customerName}).`,
+          orderId: existing.id,
+        };
+      }
+
+      if (parsed.orderId && user) {
+        try {
+          const snap = await getDoc(doc(db, 'orders', parsed.orderId));
+          if (snap.exists()) {
+            const loadedRaw = { ...(snap.data() as Omit<Order, 'id'>), id: snap.id } as Order;
+            const loaded: Order =
+              !loadedRaw.whatsappItemPhoto && parsed.hydratedOrder?.whatsappItemPhoto
+                ? { ...loadedRaw, whatsappItemPhoto: parsed.hydratedOrder.whatsappItemPhoto }
+                : loadedRaw;
+            hydratedWaOrdersRef.current.set(loaded.id, loaded);
+            setOrders((prev) => [loaded, ...prev.filter((o) => o.id !== loaded.id)]);
+            setHighlightedWaOrderId(loaded.id);
+            setRequestedDashSection('whatsapp');
+            return {
+              ok: true,
+              message: `Loaded ${loaded.orderCode} from live cloud records.`,
+              orderId: loaded.id,
+            };
+          }
+        } catch {
+          // Fall through to link-embedded snapshot if present
+        }
+      }
+
+      if (parsed.hydratedOrder) {
+        const hydrated = parsed.hydratedOrder;
+        hydratedWaOrdersRef.current.set(hydrated.id, hydrated);
+        setOrders((prev) => [hydrated, ...prev.filter((o) => o.id !== hydrated.id)]);
+        setHighlightedWaOrderId(hydrated.id);
+        setRequestedDashSection('whatsapp');
+        return {
+          ok: true,
+          message: `Loaded ${hydrated.orderCode} (${hydrated.customerName}) directly from the WhatsApp link.`,
+          orderId: hydrated.id,
+        };
+      }
+
+      if (parsed.orderId) {
+        setHighlightedWaOrderId(parsed.orderId);
+      }
+      return {
+        ok: false,
+        message: user
+          ? `Order ${parsed.orderCode || parsed.orderId} was not found in cloud records. If the customer sent an older link without Google Sign-In, ask them to send a fresh WhatsApp order link.`
+          : `Sign in with Google Admin account or paste a full WhatsApp order link to load ${parsed.orderCode || parsed.orderId}.`,
+      };
+    },
+    [orders, user]
+  );
 
   // Step 2A: Business Owner Accepts Order → Stops Business Bell & Dispatches to ALL Available Riders (Step 3)
   const handleBusinessAcceptOrder = async (orderId: string) => {
@@ -2100,11 +2252,25 @@ export default function App() {
       riderId: target?.riderId,
       rejectionReason: cleanReason,
     };
+    if (target && hydratedWaOrdersRef.current.has(orderId)) {
+      hydratedWaOrdersRef.current.set(orderId, { ...target, ...updates });
+    }
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
 
     if (user) {
       try {
-        await updateDoc(doc(db, 'orders', orderId), updates);
+        const orderRef = doc(db, 'orders', orderId);
+        const existingSnap = await getDoc(orderRef);
+        if (existingSnap.exists()) {
+          await updateDoc(orderRef, updates);
+        } else if (isOwner && target) {
+          const { id: _omitId, ...fullDoc } = stripUndefined({
+            ...target,
+            ...updates,
+            customerId: user.uid,
+          });
+          await setDoc(orderRef, fullDoc);
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
       }
@@ -2123,6 +2289,14 @@ export default function App() {
 
   // Step 4: Rider Accepts Broadcast Order → Stops Rider Bell & Notifies BOTH Customer and Business Owner
   const handleAcceptOrderByRider = async (orderId: string, rider: Rider) => {
+    if (isAccountSuspended(rider) || (!isOwner && effectiveRole === 'rider' && Boolean(activeRiderSuspension))) {
+      pushNotification(
+        'Rider ID Temporarily Suspended',
+        'Delivery dispatches are paused while this Rider ID is suspended.',
+        'status'
+      );
+      return;
+    }
     const nowIso = new Date().toISOString();
     const target = orders.find((o) => o.id === orderId);
     const formattedName = `${rider.name} (${rider.vehiclePlate})`;
@@ -2227,6 +2401,15 @@ export default function App() {
       riderId: target?.riderId,
       rejectionReason: target?.rejectionReason,
     };
+    if (target && hydratedWaOrdersRef.current.has(orderId)) {
+      hydratedWaOrdersRef.current.set(orderId, {
+        ...target,
+        ...updates,
+        ...(status === 'delivered' && (!target.riderEarningPkr || target.riderEarningPkr <= 0)
+          ? { riderEarningPkr: creditedDeliveryPay }
+          : {}),
+      });
+    }
     setOrders((prev) =>
       prev.map((o) =>
         o.id === orderId
@@ -2485,11 +2668,25 @@ export default function App() {
       updatedAt: nowIso,
     };
 
+    if (hydratedWaOrdersRef.current.has(orderId)) {
+      hydratedWaOrdersRef.current.set(orderId, { ...target, ...updates });
+    }
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
 
     if (user) {
       try {
-        await updateDoc(doc(db, 'orders', orderId), updates);
+        const orderRef = doc(db, 'orders', orderId);
+        const existingSnap = await getDoc(orderRef);
+        if (existingSnap.exists()) {
+          await updateDoc(orderRef, updates);
+        } else if (isOwner) {
+          const { id: _omitId, ...fullDoc } = stripUndefined({
+            ...target,
+            ...updates,
+            customerId: user.uid,
+          });
+          await setDoc(orderRef, fullDoc);
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
       }
@@ -2669,6 +2866,15 @@ export default function App() {
       address: (rest.address || 'Hasilpur').trim().slice(0, 240),
       ownerEmail: rest.ownerEmail?.trim().toLowerCase().slice(0, 160),
       ownerPhone: rest.ownerPhone?.trim().slice(0, 30),
+      ownerCnic: rest.ownerCnic?.trim().slice(0, 25),
+      ownerIdFrontPhoto:
+        rest.ownerIdFrontPhoto && rest.ownerIdFrontPhoto.length <= 115000
+          ? rest.ownerIdFrontPhoto
+          : undefined,
+      ownerIdBackPhoto:
+        rest.ownerIdBackPhoto && rest.ownerIdBackPhoto.length <= 115000
+          ? rest.ownerIdBackPhoto
+          : undefined,
       payoutBankName: rest.payoutBankName?.trim().slice(0, 100),
       payoutAccountTitle: rest.payoutAccountTitle?.trim().slice(0, 120),
       payoutAccountNumber: rest.payoutAccountNumber?.trim().slice(0, 80),
@@ -2689,6 +2895,12 @@ export default function App() {
       const { id: _id, ...payload } = created;
       if (payload.coverImage && payload.coverImage.length > 115000) {
         delete (payload as Partial<Restaurant>).coverImage;
+      }
+      if (payload.ownerIdFrontPhoto && payload.ownerIdFrontPhoto.length > 115000) {
+        delete (payload as Partial<Restaurant>).ownerIdFrontPhoto;
+      }
+      if (payload.ownerIdBackPhoto && payload.ownerIdBackPhoto.length > 115000) {
+        delete (payload as Partial<Restaurant>).ownerIdBackPhoto;
       }
       try {
         await setDoc(doc(db, 'restaurants', id), stripUndefined({ ...payload, menuItems: [] }));
@@ -2922,6 +3134,7 @@ export default function App() {
         handleFirestoreError(err, OperationType.UPDATE, `restaurants/${restaurantId}`);
       }
     }
+    const keepSuspended = target && isAccountSuspended(target);
     await syncAccessPass(
       {
         passId: cleanCode,
@@ -2929,12 +3142,117 @@ export default function App() {
         targetId: restaurantId,
         label: target?.name || 'Business Store',
         active: true,
+        ...(keepSuspended
+          ? {
+              suspendedUntil: target.suspendedUntil,
+              suspensionReason: target.suspensionReason,
+            }
+          : {}),
       },
       target?.ownerEmail
     );
     pushNotification(
       'Business Login ID Saved',
       `${target?.name || 'Store'} Login ID updated to ${cleanCode}.`,
+      'status'
+    );
+  };
+
+  const handleSuspendBusiness = async (
+    restaurantId: string,
+    suspendedUntilIso: string,
+    reason: string
+  ) => {
+    const target = restaurants.find((r) => r.id === restaurantId);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const cleanReason = reason.trim().slice(0, 240);
+    const adminEmail = user?.email?.trim().toLowerCase().slice(0, 160);
+    const patch: Partial<Restaurant> = stripUndefined({
+      suspendedUntil: suspendedUntilIso.slice(0, 40),
+      suspendedAt: nowIso,
+      suspensionReason: cleanReason,
+      suspendedByEmail: adminEmail,
+      updatedAt: nowIso,
+    });
+    const nextList = restaurants.map((r) => (r.id === restaurantId ? { ...r, ...patch } : r));
+    setRestaurants(nextList);
+    writeRestaurantsCache(nextList, menuItems);
+
+    if (isOwner) {
+      try {
+        await updateDoc(doc(db, 'restaurants', restaurantId), patch);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `restaurants/${restaurantId}`);
+      }
+      if (target.businessLoginId) {
+        await syncAccessPass(
+          {
+            passId: target.businessLoginId,
+            roleType: 'business',
+            targetId: restaurantId,
+            label: target.name,
+            active: (target.approvalStatus || 'approved') === 'approved',
+            suspendedUntil: suspendedUntilIso.slice(0, 40),
+            suspensionReason: cleanReason,
+          },
+          target.ownerEmail
+        );
+      }
+    }
+    pushNotification(
+      'Business ID Suspended',
+      `${target.name} is hidden from customers & portal login blocked until ${formatSuspensionUntilDate(suspendedUntilIso)}.`,
+      'status'
+    );
+  };
+
+  const handleLiftBusinessSuspension = async (restaurantId: string) => {
+    const target = restaurants.find((r) => r.id === restaurantId);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const nextList = restaurants.map((r) =>
+      r.id === restaurantId
+        ? {
+            ...r,
+            suspendedUntil: undefined,
+            suspendedAt: undefined,
+            suspensionReason: undefined,
+            suspendedByEmail: undefined,
+          }
+        : r
+    );
+    setRestaurants(nextList);
+    writeRestaurantsCache(nextList, menuItems);
+
+    if (isOwner) {
+      try {
+        await updateDoc(doc(db, 'restaurants', restaurantId), {
+          suspendedUntil: deleteField(),
+          suspendedAt: deleteField(),
+          suspensionReason: deleteField(),
+          suspendedByEmail: deleteField(),
+          updatedAt: nowIso,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `restaurants/${restaurantId}`);
+      }
+      if (target.businessLoginId) {
+        await syncAccessPass(
+          {
+            passId: target.businessLoginId,
+            roleType: 'business',
+            targetId: restaurantId,
+            label: target.name,
+            active: (target.approvalStatus || 'approved') === 'approved',
+          },
+          target.ownerEmail
+        );
+      }
+    }
+    pushNotification(
+      'Business Suspension Lifted',
+      `${target.name} is live again for customers and portal access is restored.`,
       'status'
     );
   };
@@ -3028,6 +3346,7 @@ export default function App() {
       const nextLoginId = cleaned.businessLoginId || target?.businessLoginId;
       const nextEmail = cleaned.ownerEmail ?? target?.ownerEmail;
       if (nextLoginId) {
+        const keepSuspended = target && isAccountSuspended(target);
         await syncAccessPass(
           {
             passId: nextLoginId,
@@ -3035,6 +3354,12 @@ export default function App() {
             targetId: restaurantId,
             label: cleaned.name || target?.name || 'Business Store',
             active: (cleaned.approvalStatus || target?.approvalStatus || 'approved') === 'approved',
+            ...(keepSuspended
+              ? {
+                  suspendedUntil: target.suspendedUntil,
+                  suspensionReason: target.suspensionReason,
+                }
+              : {}),
           },
           nextEmail
         );
@@ -3374,6 +3699,8 @@ export default function App() {
     email?: string;
     phone: string;
     cnic?: string;
+    idFrontPhoto?: string;
+    idBackPhoto?: string;
     city: string;
     vehicleType: RiderVehicleType;
     vehiclePlate: string;
@@ -3381,12 +3708,24 @@ export default function App() {
     monthlySalaryPkr: number;
   }) => {
     const id = `rider-${Date.now()}`;
+    const nowIso = new Date().toISOString();
     const newRiderRaw: Rider = {
       id,
       name: payload.name,
       email: payload.email?.trim().toLowerCase() || undefined,
       phone: payload.phone,
-      cnic: payload.cnic,
+      cnic: payload.cnic?.trim().slice(0, 25),
+      idFrontPhoto:
+        payload.idFrontPhoto && payload.idFrontPhoto.length <= 115000
+          ? payload.idFrontPhoto
+          : undefined,
+      idBackPhoto:
+        payload.idBackPhoto && payload.idBackPhoto.length <= 115000
+          ? payload.idBackPhoto
+          : undefined,
+      approvalStatus: 'approved',
+      riderPolicyAccepted: true,
+      riderPolicyAcceptedAt: nowIso,
       city: payload.city,
       vehicleType: payload.vehicleType,
       vehiclePlate: payload.vehiclePlate,
@@ -3396,7 +3735,7 @@ export default function App() {
       status: 'available',
       rating: 5.0,
       completedDeliveries: 0,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
     const newRider = stripUndefined(newRiderRaw);
 
@@ -3425,6 +3764,135 @@ export default function App() {
     pushNotification(
       'New Rider Added',
       `${newRider.name} (${newRider.vehiclePlate}) · Login ID: ${newRider.loginId}`,
+      'status'
+    );
+  };
+
+  // Rider Self-Registration After Installing the App (Submitted for HSP Admin Verification)
+  const handleApplyAsRider = async (
+    payload: RiderApplicationPayload
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (!payload.riderPolicyAccepted) {
+      return {
+        ok: false,
+        message: 'You must read and accept the HSP delivery Rider Policy before submitting.',
+      };
+    }
+    if (!isVerifiedUser || !user) {
+      return {
+        ok: false,
+        message:
+          'Please tap "Sign in with Google" above first so your CNIC & Rider Registration is sent directly to HSP Admin Office for verification.',
+      };
+    }
+
+    const id = `rider-${Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const applicantRider = stripUndefined<Rider>({
+      id,
+      name: payload.name.trim().slice(0, 100),
+      email: (payload.email || user.email || '').trim().toLowerCase().slice(0, 160) || undefined,
+      phone: payload.phone.trim().slice(0, 30),
+      cnic: payload.cnic.trim().slice(0, 25),
+      idFrontPhoto: payload.idFrontPhoto.slice(0, 118000),
+      idBackPhoto: payload.idBackPhoto.slice(0, 118000),
+      city: payload.city.trim().slice(0, 60) || 'Hasilpur',
+      vehicleType: payload.vehicleType,
+      vehiclePlate: payload.vehiclePlate.trim().toUpperCase().slice(0, 30),
+      status: 'offline',
+      approvalStatus: 'pending',
+      riderPolicyAccepted: true,
+      riderPolicyAcceptedAt: nowIso,
+      applicantUid: user.uid,
+      rating: 5.0,
+      completedDeliveries: 0,
+      createdAt: nowIso,
+    });
+
+    const { id: _omitId, ...firestoreDoc } = applicantRider;
+    try {
+      await setDoc(doc(db, 'riders', id), stripUndefined(firestoreDoc));
+      if (isOwner) {
+        setRiders((prev) => [applicantRider, ...prev.filter((r) => r.id !== id)]);
+      }
+      pushNotification(
+        'Rider Application Sent for Verification',
+        `Your CNIC & Rider Policy application has been sent to HSP Admin Office. Once approved, you will receive your Rider Login ID.`,
+        'status'
+      );
+      return {
+        ok: true,
+        message:
+          'Your rider application with CNIC Front & Back photos and Rider Policy acceptance has been sent to HSP Admin Office for verification. You will receive your Rider Login ID after approval.',
+      };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `riders/${id}`);
+      return {
+        ok: false,
+        message:
+          'Could not submit application right now. Please verify your internet connection and try again.',
+      };
+    }
+  };
+
+  // HSP Admin Office: Approve or Reject Pending Rider Registration Application
+  const handleUpdateRiderApproval = async (
+    riderId: string,
+    status: 'approved' | 'rejected',
+    loginId?: string,
+    monthlySalaryPkr?: number
+  ) => {
+    const target = riders.find((r) => r.id === riderId);
+    if (!target) return;
+
+    const assignedCode =
+      loginId?.trim().toUpperCase() ||
+      target.loginId ||
+      `RDR-${108 + riders.length}`;
+    const salaryVal = Math.max(5000, Math.round(monthlySalaryPkr || target.monthlySalaryPkr || 25000));
+
+    const updates: Partial<Rider> =
+      status === 'approved'
+        ? {
+            approvalStatus: 'approved',
+            status: 'available',
+            loginId: assignedCode,
+            monthlySalaryPkr: salaryVal,
+            walletBonusPkr: target.walletBonusPkr ?? 0,
+          }
+        : {
+            approvalStatus: 'rejected',
+            status: 'offline',
+          };
+
+    const cleaned = stripUndefined(updates);
+    setRiders((prev) => prev.map((r) => (r.id === riderId ? { ...r, ...cleaned } : r)));
+
+    if (isOwner) {
+      try {
+        await updateDoc(doc(db, 'riders', riderId), cleaned);
+        if (status === 'approved') {
+          await syncAccessPass(
+            {
+              passId: assignedCode,
+              roleType: 'rider',
+              targetId: riderId,
+              label: target.name,
+              active: true,
+            },
+            target.email
+          );
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `riders/${riderId}`);
+      }
+    }
+
+    pushNotification(
+      status === 'approved' ? 'Rider Verified & Approved' : 'Rider Application Rejected',
+      status === 'approved'
+        ? `${target.name} is now verified and active · Login ID: ${assignedCode}`
+        : `${target.name}'s rider application was rejected.`,
       'status'
     );
   };
@@ -3474,6 +3942,7 @@ export default function App() {
     const nextLoginId = cleaned.loginId || target?.loginId;
     const nextEmail = cleaned.email ?? target?.email;
     if (nextLoginId) {
+      const keepSuspended = target && isAccountSuspended(target);
       await syncAccessPass(
         {
           passId: nextLoginId,
@@ -3481,11 +3950,114 @@ export default function App() {
           targetId: riderId,
           label: cleaned.name || target?.name || 'Rider',
           active: true,
+          ...(keepSuspended
+            ? {
+                suspendedUntil: target.suspendedUntil,
+                suspensionReason: target.suspensionReason,
+              }
+            : {}),
         },
         nextEmail
       );
     }
     pushNotification('Rider Updated', `${cleaned.name || target?.name || 'Rider'} details saved.`, 'status');
+  };
+
+  const handleSuspendRider = async (
+    riderId: string,
+    suspendedUntilIso: string,
+    reason: string
+  ) => {
+    const target = riders.find((r) => r.id === riderId);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const cleanReason = reason.trim().slice(0, 240);
+    const adminEmail = user?.email?.trim().toLowerCase().slice(0, 160);
+    const patch: Partial<Rider> = stripUndefined({
+      status: 'offline',
+      suspendedUntil: suspendedUntilIso.slice(0, 40),
+      suspendedAt: nowIso,
+      suspensionReason: cleanReason,
+      suspendedByEmail: adminEmail,
+    });
+    setRiders((prev) => prev.map((r) => (r.id === riderId ? { ...r, ...patch } : r)));
+
+    if (isOwner) {
+      try {
+        await updateDoc(doc(db, 'riders', riderId), patch);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `riders/${riderId}`);
+      }
+      if (target.loginId) {
+        await syncAccessPass(
+          {
+            passId: target.loginId,
+            roleType: 'rider',
+            targetId: riderId,
+            label: target.name,
+            active: (target.approvalStatus || 'approved') === 'approved',
+            suspendedUntil: suspendedUntilIso.slice(0, 40),
+            suspensionReason: cleanReason,
+          },
+          target.email
+        );
+      }
+    }
+    pushNotification(
+      'Rider ID Suspended',
+      `${target.name} is paused from dispatches & login blocked until ${formatSuspensionUntilDate(suspendedUntilIso)}.`,
+      'status'
+    );
+  };
+
+  const handleLiftRiderSuspension = async (riderId: string) => {
+    const target = riders.find((r) => r.id === riderId);
+    if (!target) return;
+    setRiders((prev) =>
+      prev.map((r) =>
+        r.id === riderId
+          ? {
+              ...r,
+              status: 'available',
+              suspendedUntil: undefined,
+              suspendedAt: undefined,
+              suspensionReason: undefined,
+              suspendedByEmail: undefined,
+            }
+          : r
+      )
+    );
+
+    if (isOwner) {
+      try {
+        await updateDoc(doc(db, 'riders', riderId), {
+          status: 'available',
+          suspendedUntil: deleteField(),
+          suspendedAt: deleteField(),
+          suspensionReason: deleteField(),
+          suspendedByEmail: deleteField(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `riders/${riderId}`);
+      }
+      if (target.loginId) {
+        await syncAccessPass(
+          {
+            passId: target.loginId,
+            roleType: 'rider',
+            targetId: riderId,
+            label: target.name,
+            active: (target.approvalStatus || 'approved') === 'approved',
+          },
+          target.email
+        );
+      }
+    }
+    pushNotification(
+      'Rider Suspension Lifted',
+      `${target.name} is unlocked and available for delivery jobs again.`,
+      'status'
+    );
   };
 
   const handleDeleteRider = async (riderId: string) => {
@@ -3501,6 +4073,14 @@ export default function App() {
   };
 
   const handleAssignRiderToOrder = async (orderId: string, rider: Rider) => {
+    if (isAccountSuspended(rider)) {
+      pushNotification(
+        'Cannot Assign Suspended Rider',
+        `${rider.name} is temporarily suspended until ${formatSuspensionUntilDate(rider.suspendedUntil)}.`,
+        'status'
+      );
+      return;
+    }
     const nowIso = new Date().toISOString();
     const formattedName = `${rider.name} (${rider.vehiclePlate})`;
     const updates = {
@@ -4158,10 +4738,135 @@ export default function App() {
     return sessionGrant.role;
   }, [sessionGrant, isOwner]);
 
+  // Active-session temporary suspension watchdog (checks live Firestore accessPass + local state across devices)
+  const [sessionNowMs, setSessionNowMs] = useState<number>(() => Date.now());
+  const [remotePassSuspension, setRemotePassSuspension] = useState<{
+    passId: string;
+    roleType: 'rider' | 'business' | 'staff';
+    label?: string;
+    suspendedUntil?: string;
+    suspensionReason?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setSessionNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (isOwner) {
+      setRemotePassSuspension(null);
+      return;
+    }
+    if (
+      (effectiveRole !== 'rider' && effectiveRole !== 'business') ||
+      !sessionGrant.loginId
+    ) {
+      setRemotePassSuspension(null);
+      return;
+    }
+    const code = sessionGrant.loginId.trim().toUpperCase();
+    let cancelled = false;
+
+    const refreshPassSuspension = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'accessPasses', code));
+        if (cancelled) return;
+        if (snap.exists()) {
+          const pass = snap.data() as AccessPass;
+          setRemotePassSuspension({
+            passId: code,
+            roleType: pass.roleType,
+            label: pass.label,
+            suspendedUntil: pass.suspendedUntil,
+            suspensionReason: pass.suspensionReason,
+          });
+        } else {
+          setRemotePassSuspension(null);
+        }
+      } catch {
+        // Offline or unreadable — rely on local restaurants/riders state
+      }
+    };
+
+    void refreshPassSuspension();
+    const interval = window.setInterval(() => {
+      void refreshPassSuspension();
+    }, 45000);
+    const handleFocus = () => {
+      void refreshPassSuspension();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [isOwner, effectiveRole, sessionGrant.loginId]);
+
+  const activeBusinessSuspension = useMemo(() => {
+    if (isOwner || effectiveRole !== 'business') return null;
+    const localStore = sessionGrant.businessId
+      ? restaurants.find((r) => r.id === sessionGrant.businessId)
+      : undefined;
+    if (localStore && isAccountSuspended(localStore, sessionNowMs) && localStore.suspendedUntil) {
+      return {
+        accountName: localStore.name,
+        loginId: localStore.businessLoginId || sessionGrant.loginId,
+        suspendedUntil: localStore.suspendedUntil,
+        suspensionReason: localStore.suspensionReason,
+      };
+    }
+    if (
+      remotePassSuspension &&
+      remotePassSuspension.roleType === 'business' &&
+      isAccountSuspended(remotePassSuspension, sessionNowMs) &&
+      remotePassSuspension.suspendedUntil
+    ) {
+      return {
+        accountName: remotePassSuspension.label || localStore?.name || 'Business Store',
+        loginId: remotePassSuspension.passId || sessionGrant.loginId,
+        suspendedUntil: remotePassSuspension.suspendedUntil,
+        suspensionReason: remotePassSuspension.suspensionReason,
+      };
+    }
+    return null;
+  }, [isOwner, effectiveRole, sessionGrant.businessId, sessionGrant.loginId, restaurants, remotePassSuspension, sessionNowMs]);
+
+  const activeRiderSuspension = useMemo(() => {
+    if (isOwner || effectiveRole !== 'rider') return null;
+    const localRider = sessionGrant.riderId
+      ? riders.find((r) => r.id === sessionGrant.riderId)
+      : undefined;
+    if (localRider && isAccountSuspended(localRider, sessionNowMs) && localRider.suspendedUntil) {
+      return {
+        accountName: localRider.name,
+        loginId: localRider.loginId || sessionGrant.loginId,
+        suspendedUntil: localRider.suspendedUntil,
+        suspensionReason: localRider.suspensionReason,
+      };
+    }
+    if (
+      remotePassSuspension &&
+      remotePassSuspension.roleType === 'rider' &&
+      isAccountSuspended(remotePassSuspension, sessionNowMs) &&
+      remotePassSuspension.suspendedUntil
+    ) {
+      return {
+        accountName: remotePassSuspension.label || localRider?.name || 'HSP Rider',
+        loginId: remotePassSuspension.passId || sessionGrant.loginId,
+        suspendedUntil: remotePassSuspension.suspendedUntil,
+        suspensionReason: remotePassSuspension.suspensionReason,
+      };
+    }
+    return null;
+  }, [isOwner, effectiveRole, sessionGrant.riderId, sessionGrant.loginId, riders, remotePassSuspension, sessionNowMs]);
+
   // Step 2: Live unanswered store orders that must keep ringing every 15s for the Business Owner (even minimized)
-  // Excludes WhatsApp custom orders because Admin confirms those directly
+  // Excludes WhatsApp custom orders because Admin confirms those directly, and pauses if Business ID is suspended
   const pendingBusinessBellOrders = useMemo(() => {
     if (effectiveRole !== 'business' && effectiveRole !== 'admin') return [];
+    if (effectiveRole === 'business' && activeBusinessSuspension) return [];
     return orders.filter((o) => {
       if (o.status !== 'placed' || o.orderSource === 'whatsapp') {
         return false;
@@ -4171,32 +4876,74 @@ export default function App() {
       }
       return true;
     });
-  }, [orders, effectiveRole, sessionGrant.businessId]);
+  }, [orders, effectiveRole, sessionGrant.businessId, activeBusinessSuspension]);
 
-  // Auto-focus shared ?waOrder=<id> link when opened by Admin/Staff or Customer
+  // Seed any link-embedded WhatsApp order snapshot immediately on mount so links never open blank
+  useEffect(() => {
+    const hydrated = initialWaLink.hydratedOrder;
+    if (!hydrated) return;
+    hydratedWaOrdersRef.current.set(hydrated.id, hydrated);
+    setOrders((prev) => (prev.some((o) => o.id === hydrated.id) ? prev : [hydrated, ...prev]));
+  }, [initialWaLink]);
+
+  // Direct Firestore lookup whenever a ?waOrder=<id> link is active and user is signed in
+  useEffect(() => {
+    if (!highlightedWaOrderId || !user) {
+      setLoadingWaOrderLink(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingWaOrderLink(true);
+    void (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'orders', highlightedWaOrderId));
+        if (cancelled) return;
+        if (snap.exists()) {
+          const loaded = { ...(snap.data() as Omit<Order, 'id'>), id: snap.id } as Order;
+          hydratedWaOrdersRef.current.set(loaded.id, loaded);
+          setOrders((prev) => [loaded, ...prev.filter((o) => o.id !== loaded.id)]);
+        }
+      } catch {
+        // Non-owner or missing cloud doc — rely on link-embedded waData snapshot
+      } finally {
+        if (!cancelled) setLoadingWaOrderLink(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [highlightedWaOrderId, user]);
+
+  // Auto-focus shared ?waOrder=<id> link directly into the dedicated WhatsApp Orders tab for Admin & Staff
   useEffect(() => {
     if (!highlightedWaOrderId) return;
     if (effectiveRole === 'admin' || effectiveRole === 'staff') {
       setActiveTab('dashboard');
-    } else if (orders.some((o) => o.id === highlightedWaOrderId)) {
-      setSelectedOrderId(highlightedWaOrderId);
-      setActiveTab('track');
+      setRequestedDashSection('whatsapp');
     }
-  }, [highlightedWaOrderId, effectiveRole, orders]);
+  }, [highlightedWaOrderId, effectiveRole]);
+
+  const pendingWaOrdersCount = useMemo(
+    () => orders.filter((o) => o.orderSource === 'whatsapp' && o.status === 'placed').length,
+    [orders]
+  );
 
   // Step 3: Business-accepted unassigned orders that must keep ringing every 15s for ALL Available Riders
   const pendingRiderBellOrders = useMemo(() => {
     if (effectiveRole !== 'rider' && effectiveRole !== 'admin' && effectiveRole !== 'staff') {
       return [];
     }
-    if (effectiveRole === 'rider' && sessionGrant.riderId) {
-      const me = riders.find((r) => r.id === sessionGrant.riderId);
-      if (me && me.status === 'offline') return [];
+    if (effectiveRole === 'rider') {
+      if (activeRiderSuspension) return [];
+      if (sessionGrant.riderId) {
+        const me = riders.find((r) => r.id === sessionGrant.riderId);
+        if (me && (me.status === 'offline' || isAccountSuspended(me, sessionNowMs))) return [];
+      }
     }
     return orders.filter(
       (o) => !o.riderId && (o.status === 'confirmed' || o.status === 'preparing')
     );
-  }, [orders, riders, effectiveRole, sessionGrant.riderId]);
+  }, [orders, riders, effectiveRole, sessionGrant.riderId, activeRiderSuspension, sessionNowMs]);
 
   const pendingBusinessKey = pendingBusinessBellOrders.map((o) => o.id).join(',');
   const pendingRiderKey = pendingRiderBellOrders.map((o) => o.id).join(',');
@@ -4375,7 +5122,7 @@ export default function App() {
           {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
         </AnimatePresence>
 
-        <div className="min-h-screen flex flex-col bg-[#07070A] text-white bg-[radial-gradient(ellipse_at_top_left,_rgba(245,158,11,0.12),_transparent_45%),radial-gradient(ellipse_at_top_right,_rgba(250,204,21,0.09),_transparent_45%)]">
+        <div className="min-h-screen flex flex-col bg-[#061229] text-white bg-[radial-gradient(ellipse_at_top_left,_rgba(0,168,204,0.16),_transparent_48%),radial-gradient(ellipse_at_top_right,_rgba(0,56,147,0.26),_transparent_52%)]">
           {/* Mandatory Demo Key Quota Banner */}
           {mapsQuotaExceeded && (
             <div className="bg-amber-950/90 border-b border-amber-500/40 text-amber-200 px-4 py-2.5 text-xs md:text-sm font-semibold text-center sticky top-0 z-50 shadow-sm">
@@ -4396,7 +5143,7 @@ export default function App() {
 
           {/* Live Admin Announcement Banner */}
           {appSettings.announcementEnabled && appSettings.announcementText?.trim() && (
-            <div className="bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 text-zinc-950 px-4 py-2 text-xs sm:text-sm font-extrabold text-center shadow-sm no-print">
+            <div className="bg-gradient-to-r from-[#003893] via-[#00A8CC] to-[#E2B743] text-white px-4 py-2 text-xs sm:text-sm font-extrabold text-center shadow-sm no-print">
               <div className="max-w-7xl mx-auto flex items-center justify-center gap-2">
                 <BellRing className="w-3.5 h-3.5 shrink-0" />
                 <span>{appSettings.announcementText.trim()}</span>
@@ -4404,9 +5151,9 @@ export default function App() {
             </div>
           )}
 
-          {/* Flagship Black & Gold Top Navigation Bar */}
-          <header className="sticky top-0 z-30 bg-[#0B0B10]/95 backdrop-blur-xl border-b border-amber-500/25 shadow-[0_10px_35px_rgba(0,0,0,0.65)] no-print">
-            <div className="h-1 w-full bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500" />
+          {/* Flagship Royal Blue, Turquoise & Heritage Gold Top Navigation Bar */}
+          <header className="sticky top-0 z-30 bg-[#071530]/95 backdrop-blur-xl border-b border-[#00A8CC]/25 shadow-[0_10px_35px_rgba(3,10,24,0.75)] no-print">
+            <div className="h-1 w-full bg-gradient-to-r from-[#003893] via-[#00A8CC] to-[#E2B743]" />
             <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-2.5">
               {/* Row 1: Brand (HSP delivery) + Scoped Role Menu + Always-on-top Download App & Sign In */}
               <div className="flex items-center justify-between gap-3">
@@ -4416,15 +5163,17 @@ export default function App() {
                   onClick={() => handleSwitchTab(visibleTabs[0].id)}
                   className="inline-flex items-center gap-2.5 text-xl sm:text-2xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 font-display group"
                 >
-                  <img
-                    src="/pwa-192x192.png"
-                    alt="HSP delivery logo"
-                    referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-xl object-cover border border-amber-400/60 shadow-sm group-hover:scale-105 transition-transform"
-                  />
+                  <span className="w-10 h-10 rounded-xl bg-[#F9F9F6] p-0.5 border border-[#E2B743]/80 shadow-[0_0_16px_rgba(0,168,204,0.3)] flex items-center justify-center overflow-hidden group-hover:scale-105 transition-transform">
+                    <img
+                      src={HSP_APP_ICON_URL}
+                      alt="HSP delivery logo"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full rounded-[9px] object-contain"
+                    />
+                  </span>
                   <span>
                     HSP{' '}
-                    <span className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-300 bg-clip-text text-transparent">
+                    <span className="bg-gradient-to-r from-[#1DC4E9] via-[#5CE1FA] to-[#E2B743] bg-clip-text text-transparent">
                       delivery
                     </span>
                   </span>
@@ -4461,6 +5210,34 @@ export default function App() {
                       <MapPin className="w-3.5 h-3.5 text-yellow-400" />
                       {selectedCity.name}
                     </span>
+                  )}
+
+                  {(isOwner || effectiveRole === 'staff') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('dashboard');
+                        setRequestedDashSection('whatsapp');
+                        if (typeof window !== 'undefined') {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }
+                      }}
+                      title="Handle WhatsApp Orders"
+                      aria-label="Open WhatsApp Orders Panel"
+                      className={`relative inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold border transition-all whitespace-nowrap shrink-0 ${
+                        activeTab === 'dashboard' && requestedDashSection === 'whatsapp'
+                          ? 'bg-emerald-500 text-zinc-950 border-emerald-400 shadow-md shadow-emerald-500/25'
+                          : 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/25 hover:border-emerald-400'
+                      }`}
+                    >
+                      <MessageCircle className="w-4 h-4 shrink-0" />
+                      <span className="hidden sm:inline">WhatsApp</span>
+                      {pendingWaOrdersCount > 0 && (
+                        <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-400 text-zinc-950 text-[10px] font-black tabular-nums">
+                          {pendingWaOrdersCount}
+                        </span>
+                      )}
+                    </button>
                   )}
 
                   {effectiveRole !== 'customer' && effectiveRole !== 'admin' && (
@@ -4919,55 +5696,101 @@ export default function App() {
               )}
 
               {activeTab === 'restaurant' && (
-                <RestaurantPortal
-                  restaurants={restaurants}
-                  menuItems={menuItems}
-                  orders={orders}
-                  businessPayouts={businessPayouts}
-                  settlementHistory={settlementHistory}
-                  adCampaigns={adCampaigns}
-                  appSettings={appSettings}
-                  businessCategories={businessCategories}
-                  cancellationPolicies={cancellationPolicies}
-                  onOpenPolicy={() => openPolicyModal('business')}
-                  isAdmin={isOwner}
-                  lockedBusinessId={effectiveRole === 'business' ? sessionGrant.businessId : null}
-                  platformCommissionPercent={appSettings.platformCommissionPercent ?? 10}
-                  businessRegistrationEnabled={appSettings.businessRegistrationEnabled !== false}
-                  defaultOpenRegisterForm={openBusinessRegisterForm}
-                  soundMuted={soundMuted}
-                  businessBellCountdown={businessBellCountdown}
-                  onToggleMute={() => setSoundMuted((m) => !m)}
-                  onAcceptOrderByBusiness={handleBusinessAcceptOrder}
-                  onRejectOrderByBusiness={handleBusinessRejectOrder}
-                  onUpdateOrderStatus={handleUpdateOrderStatus}
-                  onAddMenuItem={handleAddMenuItem}
-                  onUpdateMenuItem={handleUpdateMenuItem}
-                  onAddRestaurant={handleAddRestaurant}
-                  onUpdateBusinessDetails={handleUpdateBusinessDetails}
-                  onCreateAdCampaign={handleCreateAdCampaign}
-                  onCancelPendingAdCampaign={handleDeleteAdCampaign}
-                  onNotify={(title, body) => pushNotification(title, body, 'status')}
-                />
+                activeBusinessSuspension ? (
+                  <SuspendedAccountLockout
+                    roleLabel="Business Owner"
+                    accountName={activeBusinessSuspension.accountName}
+                    loginId={activeBusinessSuspension.loginId}
+                    suspendedUntil={activeBusinessSuspension.suspendedUntil}
+                    suspensionReason={activeBusinessSuspension.suspensionReason}
+                    onAutoUnlocked={() => {
+                      setSessionNowMs(Date.now());
+                      setRemotePassSuspension(null);
+                    }}
+                    onSwitchToCustomer={() => {
+                      setSessionGrant({ role: 'customer' });
+                      setActiveTab('order');
+                    }}
+                    onSignOut={() => {
+                      setSessionGrant({ role: 'customer' });
+                      setActiveTab('order');
+                      void signOutUser().catch(() => {});
+                    }}
+                  />
+                ) : (
+                  <RestaurantPortal
+                    restaurants={restaurants}
+                    menuItems={menuItems}
+                    orders={orders}
+                    businessPayouts={businessPayouts}
+                    settlementHistory={settlementHistory}
+                    adCampaigns={adCampaigns}
+                    appSettings={appSettings}
+                    businessCategories={businessCategories}
+                    cancellationPolicies={cancellationPolicies}
+                    onOpenPolicy={() => openPolicyModal('business')}
+                    isAdmin={isOwner}
+                    lockedBusinessId={effectiveRole === 'business' ? sessionGrant.businessId : null}
+                    platformCommissionPercent={appSettings.platformCommissionPercent ?? 10}
+                    businessRegistrationEnabled={appSettings.businessRegistrationEnabled !== false}
+                    defaultOpenRegisterForm={openBusinessRegisterForm}
+                    soundMuted={soundMuted}
+                    businessBellCountdown={businessBellCountdown}
+                    onToggleMute={() => setSoundMuted((m) => !m)}
+                    onAcceptOrderByBusiness={handleBusinessAcceptOrder}
+                    onRejectOrderByBusiness={handleBusinessRejectOrder}
+                    onUpdateOrderStatus={handleUpdateOrderStatus}
+                    onAddMenuItem={handleAddMenuItem}
+                    onUpdateMenuItem={handleUpdateMenuItem}
+                    onAddRestaurant={handleAddRestaurant}
+                    onUpdateBusinessDetails={handleUpdateBusinessDetails}
+                    onCreateAdCampaign={handleCreateAdCampaign}
+                    onCancelPendingAdCampaign={handleDeleteAdCampaign}
+                    onNotify={(title, body) => pushNotification(title, body, 'status')}
+                  />
+                )
               )}
 
               {activeTab === 'rider' && (
-                <RiderNavigationView
-                  orders={orders}
-                  riders={riders}
-                  restaurants={restaurants}
-                  deliveryRates={deliveryRates}
-                  selectedOrderId={selectedOrderId}
-                  lockedRiderId={effectiveRole === 'rider' ? sessionGrant.riderId : null}
-                  riderBellCountdown={riderBellCountdown}
-                  onAcceptOrder={handleAcceptOrderByRider}
-                  onUpdateRiderLocation={handleUpdateRiderLocation}
-                  onUpdateOrderDistance={handleUpdateOrderDistance}
-                  onUpdateOrderStatus={handleUpdateOrderStatus}
-                  onCompleteDeliveryWithProof={handleCompleteDeliveryWithProof}
-                  onMarkPaidToOffice={handleMarkPaidToOffice}
-                  onMarkWhatsAppAmountAlreadyPaid={handleMarkWhatsAppAmountAlreadyPaid}
-                />
+                activeRiderSuspension ? (
+                  <SuspendedAccountLockout
+                    roleLabel="Delivery Rider"
+                    accountName={activeRiderSuspension.accountName}
+                    loginId={activeRiderSuspension.loginId}
+                    suspendedUntil={activeRiderSuspension.suspendedUntil}
+                    suspensionReason={activeRiderSuspension.suspensionReason}
+                    onAutoUnlocked={() => {
+                      setSessionNowMs(Date.now());
+                      setRemotePassSuspension(null);
+                    }}
+                    onSwitchToCustomer={() => {
+                      setSessionGrant({ role: 'customer' });
+                      setActiveTab('order');
+                    }}
+                    onSignOut={() => {
+                      setSessionGrant({ role: 'customer' });
+                      setActiveTab('order');
+                      void signOutUser().catch(() => {});
+                    }}
+                  />
+                ) : (
+                  <RiderNavigationView
+                    orders={orders}
+                    riders={riders}
+                    restaurants={restaurants}
+                    deliveryRates={deliveryRates}
+                    selectedOrderId={selectedOrderId}
+                    lockedRiderId={effectiveRole === 'rider' ? sessionGrant.riderId : null}
+                    riderBellCountdown={riderBellCountdown}
+                    onAcceptOrder={handleAcceptOrderByRider}
+                    onUpdateRiderLocation={handleUpdateRiderLocation}
+                    onUpdateOrderDistance={handleUpdateOrderDistance}
+                    onUpdateOrderStatus={handleUpdateOrderStatus}
+                    onCompleteDeliveryWithProof={handleCompleteDeliveryWithProof}
+                    onMarkPaidToOffice={handleMarkPaidToOffice}
+                    onMarkWhatsAppAmountAlreadyPaid={handleMarkWhatsAppAmountAlreadyPaid}
+                  />
+                )
               )}
 
               {activeTab === 'dashboard' && (isOwner || effectiveRole === 'staff') && (
@@ -4988,9 +5811,11 @@ export default function App() {
                   highlightedWaOrderId={highlightedWaOrderId}
                   onClearHighlightedWaOrder={() => {
                     setHighlightedWaOrderId(null);
+                    setWaLinkModalDismissed(true);
                     try {
                       const url = new URL(window.location.href);
                       url.searchParams.delete('waOrder');
+                      url.searchParams.delete('waData');
                       window.history.replaceState({}, '', url.toString());
                     } catch {
                       // ignore history errors
@@ -4998,10 +5823,18 @@ export default function App() {
                   }}
                   onConfirmWhatsAppOrder={handleConfirmWhatsAppOrder}
                   onRejectWhatsAppOrder={handleBusinessRejectOrder}
+                  onUpdateOrderStatus={handleUpdateOrderStatus}
+                  onMarkWhatsAppAmountAlreadyPaid={handleMarkWhatsAppAmountAlreadyPaid}
+                  onImportWhatsAppOrderLink={handleImportWhatsAppOrderLink}
+                  requestedSection={requestedDashSection}
+                  onClearRequestedSection={() => setRequestedDashSection(null)}
                   onAddRider={handleAddRider}
+                  onUpdateRiderApproval={handleUpdateRiderApproval}
                   onUpdateRiderStatus={handleUpdateRiderStatus}
                   onUpdateRiderCompensation={handleUpdateRiderCompensation}
                   onUpdateRiderDetails={handleUpdateRiderDetails}
+                  onSuspendRider={handleSuspendRider}
+                  onLiftRiderSuspension={handleLiftRiderSuspension}
                   onDeleteRider={handleDeleteRider}
                   onAssignRiderToOrder={handleAssignRiderToOrder}
                   onUpdateOrderRiderEarning={handleUpdateOrderRiderEarning}
@@ -5010,6 +5843,8 @@ export default function App() {
                   onPublishAllStores={() => handlePublishAllStores(false)}
                   onAssignBusinessLoginId={handleAssignBusinessLoginId}
                   onUpdateBusinessDetails={handleUpdateBusinessDetails}
+                  onSuspendBusiness={handleSuspendBusiness}
+                  onLiftBusinessSuspension={handleLiftBusinessSuspension}
                   onDeleteBusiness={handleDeleteBusiness}
                   onUpdateMenuItem={handleUpdateMenuItem}
                   onAddStaffMember={handleAddStaffMember}
@@ -5678,8 +6513,24 @@ export default function App() {
               setActiveTab('restaurant');
               setRoleModalOpen(false);
             }}
+            onOpenRiderRegister={() => {
+              setRoleModalOpen(false);
+              setRiderRegisterModalOpen(true);
+            }}
             onRequestGoogleSignIn={() => signInWithGoogle()}
             onClose={() => setRoleModalOpen(false)}
+          />
+
+          {/* Rider Self-Registration & Admin Verification Modal (CNIC + Front/Back ID + Mandatory Rider Policy) */}
+          <RiderRegistrationModal
+            open={riderRegisterModalOpen}
+            appSettings={appSettings}
+            userEmail={user?.email || sessionGrant.customerEmail}
+            isGoogleSignedIn={isVerifiedUser}
+            onRequestGoogleSignIn={() => signInWithGoogle()}
+            onOpenFullRiderPolicy={() => openPolicyModal('rider')}
+            onSubmitApplication={handleApplyAsRider}
+            onClose={() => setRiderRegisterModalOpen(false)}
           />
 
           {/* Instant Android / iOS App Install Screen (auto-opens on QR scan ?download=1) */}
@@ -5699,6 +6550,45 @@ export default function App() {
               if (!hasSavedGrant) {
                 setRolePromptReason('Welcome to HSP delivery · Choose Your Role');
                 setRoleModalOpen(true);
+              }
+            }}
+          />
+
+          {/* Instant WhatsApp Order Link Viewer (ensures ?waOrder= links never open blank) */}
+          <WhatsAppOrderLinkModal
+            open={
+              Boolean(highlightedWaOrderId) &&
+              !waLinkModalDismissed &&
+              !(activeTab === 'dashboard' && (isOwner || effectiveRole === 'staff'))
+            }
+            orderId={highlightedWaOrderId}
+            order={
+              highlightedWaOrderId
+                ? orders.find((o) => o.id === highlightedWaOrderId) ||
+                  hydratedWaOrdersRef.current.get(highlightedWaOrderId) ||
+                  null
+                : null
+            }
+            loading={loadingWaOrderLink}
+            canOpenAdminPanel={isOwner || effectiveRole === 'staff'}
+            onOpenAdminPanel={() => {
+              setActiveTab('dashboard');
+              setRequestedDashSection('whatsapp');
+            }}
+            onOpenRoleSignIn={() => {
+              setRolePromptReason('Sign in as Admin or Staff to handle this WhatsApp Order');
+              setRoleModalOpen(true);
+            }}
+            onClose={() => {
+              setWaLinkModalDismissed(true);
+              setHighlightedWaOrderId(null);
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('waOrder');
+                url.searchParams.delete('waData');
+                window.history.replaceState({}, '', url.toString());
+              } catch {
+                // ignore history errors
               }
             }}
           />

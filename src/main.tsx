@@ -5,7 +5,11 @@ import App from './App.tsx';
 import { AppUpdateGate } from './components/AppUpdateGate';
 import { PrintManagerProvider } from './context/PrintManagerContext';
 import { initGlobalPWAInstallListener } from './hooks/usePWAInstall';
+import { buildCacheBustedReloadUrl, cleanUpdateQueryParam } from './utils/appUpdater';
 import './index.css';
+
+// Strip any temporary cache-busting update token while keeping deep links intact
+cleanUpdateQueryParam();
 
 // Capture `beforeinstallprompt` & `appinstalled` immediately before React mounts
 initGlobalPWAInstallListener();
@@ -18,10 +22,11 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     let refreshing = false;
 
     navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (window.__hspApplyingUpdate) return;
       if (!hadController && !hasTriggeredUpdate) return;
       if (refreshing) return;
       refreshing = true;
-      window.location.reload();
+      window.location.replace(buildCacheBustedReloadUrl(`sw-${Date.now()}`));
     });
 
     const updateSW = registerSW({
@@ -34,8 +39,17 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       onRegisteredSW(_swUrl, registration) {
         if (!registration) return;
 
-        // Immediately check for updates on every SW registration
-        registration.update().catch(() => undefined);
+        // Immediately check for updates on every SW registration & when resuming on mobile
+        const checkRegUpdate = () => {
+          if (navigator.onLine) {
+            registration.update().catch(() => undefined);
+          }
+        };
+        checkRegUpdate();
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') checkRegUpdate();
+        });
+        window.addEventListener('pageshow', checkRegUpdate);
 
         // Register Periodic Background Sync when browser supports it
         const regWithPeriodic = registration as ServiceWorkerRegistration & {

@@ -1,11 +1,45 @@
 @import "tailwindcss";
 
+/* HSP Delivery Official Multani Archway Palette (Royal Blue, Turquoise & Heritage Gold) */
+@theme {
+  --color-zinc-950: #050f24;
+  --color-zinc-900: #0a1a3a;
+  --color-zinc-800: #142d5c;
+  --color-zinc-700: #1f417c;
+  --color-zinc-600: #4c6ca8;
+  --color-zinc-500: #d9b552;
+  --color-zinc-400: #ebd48e;
+  --color-zinc-300: #f9ecc7;
+  --color-zinc-200: #fffdf5;
+  --color-zinc-100: #ffffff;
+
+  --color-amber-950: #032836;
+  --color-amber-900: #053e52;
+  --color-amber-700: #007494;
+  --color-amber-600: #008eb3;
+  --color-amber-500: #00a8cc;
+  --color-amber-400: #1dc4e9;
+  --color-amber-300: #5ce1fa;
+  --color-amber-200: #a5eefc;
+  --color-amber-100: #d9f8fe;
+  --color-amber-50: #eefcff;
+
+  --color-yellow-500: #c9971f;
+  --color-yellow-400: #e2b743;
+  --color-yellow-300: #f2ca52;
+  --color-yellow-200: #fae296;
+}
+
 @layer base {
   :root {
-    --font-display: 'Poppins', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-display: 'Calibri', 'Carlito', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: 'Calibri', 'Carlito', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-    --font-urdu: 'Noto Nastaliq Urdu', 'Inter', sans-serif;
+    --font-urdu: 'Noto Nastaliq Urdu', 'Calibri', 'Carlito', sans-serif;
+    --hsp-royal-blue: #003893;
+    --hsp-turquoise: #00a8cc;
+    --hsp-heritage-gold: #e2b743;
+    --hsp-midnight: #061229;
   }
 
   html {
@@ -16,7 +50,7 @@
   body {
     font-family: var(--font-sans);
     font-weight: 500;
-    background-color: #07070a;
+    background-color: #061229;
     color: #f8fafc;
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
@@ -85,9 +119,90 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid #facc15;
+    outline: 2px solid #1dc4e9;
     outline-offset: 2px;
   }
+}
+
+/* Harmonize legacy dark card backgrounds seamlessly into the Royal Midnight Blue canvas */
+.bg-\[\#07070A\],
+.bg-\[\#07070a\],
+.bg-\[\#060608\] {
+  background-color: #061229 !important;
+}
+.bg-\[\#0B0B10\],
+.bg-\[\#0B0B11\],
+.bg-\[\#0B0B12\],
+.bg-\[\#0D0D14\] {
+  background-color: #081734 !important;
+}
+.bg-\[\#0E0E14\],
+.bg-\[\#0E0E15\],
+.bg-\[\#111118\],
+.bg-\[\#12121A\] {
+  background-color: #0b1d40 !important;
+}
+
+/* Global Yellow, White & Gold Writing Harmony across Royal Midnight Blue surfaces */
+.text-amber-50,
+.text-amber-100,
+.text-amber-200 {
+  color: #fef3c7 !important;
+}
+.text-amber-300 {
+  color: #fde047 !important;
+}
+.text-amber-400 {
+  color: #f2ca52 !important;
+}
+.text-amber-500 {
+  color: #e2b743 !important;
+}
+.text-yellow-200 {
+  color: #fef08a !important;
+}
+.text-yellow-300 {
+  color: #fde047 !important;
+}
+.text-yellow-400 {
+  color: #f2ca52 !important;
+}
+.text-emerald-200,
+.text-emerald-300,
+.text-sky-200,
+.text-sky-300,
+.text-cyan-200,
+.text-cyan-300,
+.text-blue-200,
+.text-blue-300,
+.text-indigo-200,
+.text-indigo-300,
+.text-rose-200,
+.text-rose-300 {
+  color: #fde68a !important;
+}
+.text-emerald-400,
+.text-emerald-500,
+.text-sky-400,
+.text-cyan-400,
+.text-blue-400,
+.text-indigo-400,
+.text-rose-400,
+.text-rose-500 {
+  color: #f2ca52 !important;
+}
+.text-slate-300,
+.text-gray-300 {
+  color: #fffdf5 !important;
+}
+.text-slate-400,
+.text-slate-500,
+.text-gray-400,
+.text-gray-500 {
+  color: #ebd48e !important;
+}
+::placeholder {
+  color: rgba(235, 212, 142, 0.72);
 }
 
 /* Tactile Touch Ripple Glow Overlay (Non-Clipping Host) */
@@ -109,8 +224,8 @@
   border-radius: 9999px;
   background: radial-gradient(
     circle,
-    rgba(254, 240, 138, 0.52) 0%,
-    rgba(250, 204, 21, 0.24) 45%,
+    rgba(92, 225, 250, 0.5) 0%,
+    rgba(226, 183, 67, 0.24) 45%,
     rgba(255, 255, 255, 0) 75%
   );
   transform: scale(0);
@@ -254,12 +369,11 @@
 .hsp-gold-border-flow {
   background-image: linear-gradient(
     115deg,
-    #b45309 0%,
-    #f59e0b 24%,
-    #fef08a 48%,
-    #facc15 68%,
-    #d97706 86%,
-    #b45309 100%
+    #003893 0%,
+    #00a8cc 26%,
+    #f2ca52 50%,
+    #1dc4e9 74%,
+    #003893 100%
   );
   background-size: 240% 100%;
   animation: hspGoldBorderSweep 2.6s linear infinite;
@@ -273,14 +387,14 @@
   animation: hspErrorShake 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
-/* Keep dark obsidian glass background cleanly intact when browser autofills email */
+/* Keep dark royal glass background cleanly intact when browser autofills email */
 input.hsp-obsidian-input:-webkit-autofill,
 input.hsp-obsidian-input:-webkit-autofill:hover,
 input.hsp-obsidian-input:-webkit-autofill:focus {
   -webkit-text-fill-color: #ffffff;
-  -webkit-box-shadow: 0 0 0px 1000px #09090f inset;
-  box-shadow: 0 0 0px 1000px #09090f inset;
-  caret-color: #facc15;
+  -webkit-box-shadow: 0 0 0px 1000px #081734 inset;
+  box-shadow: 0 0 0px 1000px #081734 inset;
+  caret-color: #f2ca52;
   transition: background-color 9999s ease-in-out 0s;
 }
 
@@ -306,20 +420,20 @@ input.hsp-obsidian-input:-webkit-autofill:focus {
   }
 }
 
-/* Gold Scrollbars on Pure Black */
+/* Turquoise & Gold Scrollbars on Royal Midnight Navy */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: #07070a;
+  background: #061229;
 }
 ::-webkit-scrollbar-thumb {
-  background: #3f3f46;
+  background: #1f417c;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #f59e0b;
+  background: #00a8cc;
 }
 
 .pb-safe {
@@ -341,6 +455,10 @@ input.hsp-obsidian-input:-webkit-autofill:focus {
   background: #ffffff;
   font-family: var(--font-sans);
   overflow-wrap: anywhere;
+}
+
+.hsp-print-doc * {
+  color: #0f172a !important;
 }
 
 .hsp-print-doc table {

@@ -89,11 +89,13 @@ service cloud.firestore {
           'coverImage', 'rating', 'reviewCount', 'deliveryTimeMin', 'deliveryFeePkr',
           'minOrderPkr', 'isOpen',
           'businessOpenTime', 'businessCloseTime', 'deliveryOpenTime', 'deliveryCloseTime',
-          'ownerId', 'ownerEmail', 'ownerPhone', 'businessLoginId',
+          'ownerId', 'ownerEmail', 'ownerPhone', 'ownerCnic', 'ownerIdFrontPhoto', 'ownerIdBackPhoto',
+          'businessLoginId',
           'approvalStatus',
           'payoutAccountMethod', 'payoutBankName', 'payoutAccountTitle', 'payoutAccountNumber',
           'freeDelivery', 'freeDeliveryMinOrderPkr',
           'useCustomDeliveryRates', 'customBaseKm', 'customBaseFeePkr', 'customExtraPerKmPkr',
+          'suspendedUntil', 'suspendedAt', 'suspensionReason', 'suspendedByEmail',
           'menuItems',
           'createdAt', 'updatedAt'
         ]) &&
@@ -107,8 +109,15 @@ service cloud.firestore {
         (!('urduName' in data) || (data.urduName is string && data.urduName.size() <= 120)) &&
         (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
         (!('ownerPhone' in data) || (data.ownerPhone is string && data.ownerPhone.size() <= 30)) &&
+        (!('ownerCnic' in data) || (data.ownerCnic is string && data.ownerCnic.size() <= 25)) &&
+        (!('ownerIdFrontPhoto' in data) || (data.ownerIdFrontPhoto is string && data.ownerIdFrontPhoto.size() <= 120000)) &&
+        (!('ownerIdBackPhoto' in data) || (data.ownerIdBackPhoto is string && data.ownerIdBackPhoto.size() <= 120000)) &&
         (!('businessLoginId' in data) || (data.businessLoginId is string && data.businessLoginId.size() <= 32)) &&
-        (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']);
+        (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
+        (!('suspendedUntil' in data) || (data.suspendedUntil is string && data.suspendedUntil.size() <= 40)) &&
+        (!('suspendedAt' in data) || (data.suspendedAt is string && data.suspendedAt.size() <= 40)) &&
+        (!('suspensionReason' in data) || (data.suspensionReason is string && data.suspensionReason.size() <= 240)) &&
+        (!('suspendedByEmail' in data) || (data.suspendedByEmail is string && data.suspendedByEmail.size() <= 160));
     }
 
     function isValidRestaurantDetails(data) {
@@ -288,9 +297,13 @@ service cloud.firestore {
     function isValidRider(data) {
       return data.keys().hasAll(['name', 'phone', 'city', 'vehicleType', 'vehiclePlate', 'status', 'createdAt']) &&
         data.keys().hasOnly([
-          'name', 'email', 'phone', 'cnic', 'city', 'vehicleType', 'vehiclePlate',
+          'name', 'email', 'phone', 'cnic', 'idFrontPhoto', 'idBackPhoto',
+          'approvalStatus', 'riderPolicyAccepted', 'riderPolicyAcceptedAt', 'applicantUid',
+          'city', 'vehicleType', 'vehiclePlate',
           'loginId', 'monthlySalaryPkr', 'walletBonusPkr',
-          'status', 'rating', 'completedDeliveries', 'createdAt'
+          'status', 'rating', 'completedDeliveries',
+          'suspendedUntil', 'suspendedAt', 'suspensionReason', 'suspendedByEmail',
+          'createdAt'
         ]) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
@@ -300,12 +313,22 @@ service cloud.firestore {
         data.vehiclePlate is string && data.vehiclePlate.size() >= 2 && data.vehiclePlate.size() <= 30 &&
         data.status in ['available', 'on_delivery', 'offline'] &&
         data.createdAt is string && data.createdAt.size() <= 40 &&
-        (!('cnic' in data) || (data.cnic is string && data.cnic.size() <= 20)) &&
+        (!('cnic' in data) || (data.cnic is string && data.cnic.size() <= 25)) &&
+        (!('idFrontPhoto' in data) || (data.idFrontPhoto is string && data.idFrontPhoto.size() <= 120000)) &&
+        (!('idBackPhoto' in data) || (data.idBackPhoto is string && data.idBackPhoto.size() <= 120000)) &&
+        (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
+        (!('riderPolicyAccepted' in data) || data.riderPolicyAccepted is bool) &&
+        (!('riderPolicyAcceptedAt' in data) || (data.riderPolicyAcceptedAt is string && data.riderPolicyAcceptedAt.size() <= 40)) &&
+        (!('applicantUid' in data) || (data.applicantUid is string && data.applicantUid.size() <= 128)) &&
         (!('loginId' in data) || (data.loginId is string && data.loginId.size() <= 32)) &&
         (!('monthlySalaryPkr' in data) || (data.monthlySalaryPkr is number && data.monthlySalaryPkr >= 0 && data.monthlySalaryPkr <= 500000)) &&
         (!('walletBonusPkr' in data) || (data.walletBonusPkr is number && data.walletBonusPkr >= -100000 && data.walletBonusPkr <= 200000)) &&
         (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
-        (!('completedDeliveries' in data) || (data.completedDeliveries is number && data.completedDeliveries >= 0));
+        (!('completedDeliveries' in data) || (data.completedDeliveries is number && data.completedDeliveries >= 0)) &&
+        (!('suspendedUntil' in data) || (data.suspendedUntil is string && data.suspendedUntil.size() <= 40)) &&
+        (!('suspendedAt' in data) || (data.suspendedAt is string && data.suspendedAt.size() <= 40)) &&
+        (!('suspensionReason' in data) || (data.suspensionReason is string && data.suspensionReason.size() <= 240)) &&
+        (!('suspendedByEmail' in data) || (data.suspendedByEmail is string && data.suspendedByEmail.size() <= 160));
     }
 
     function isValidStaffMember(data) {
@@ -346,13 +369,18 @@ service cloud.firestore {
 
     function isValidAccessPass(data) {
       return data.keys().hasAll(['passId', 'roleType', 'targetId', 'label', 'active']) &&
-        data.keys().hasOnly(['passId', 'roleType', 'targetId', 'label', 'emailHash', 'active', 'permissions']) &&
+        data.keys().hasOnly([
+          'passId', 'roleType', 'targetId', 'label', 'emailHash', 'active', 'permissions',
+          'suspendedUntil', 'suspensionReason'
+        ]) &&
         data.passId is string && data.passId.size() >= 3 && data.passId.size() <= 32 &&
         data.roleType in ['rider', 'business', 'staff'] &&
         data.targetId is string && data.targetId.size() <= 128 &&
         data.label is string && data.label.size() <= 120 &&
         (!('emailHash' in data) || (data.emailHash is string && data.emailHash.size() <= 64)) &&
         (!('permissions' in data) || data.permissions is map) &&
+        (!('suspendedUntil' in data) || (data.suspendedUntil is string && data.suspendedUntil.size() <= 40)) &&
+        (!('suspensionReason' in data) || (data.suspensionReason is string && data.suspensionReason.size() <= 240)) &&
         data.active is bool;
     }
 
@@ -383,6 +411,7 @@ service cloud.firestore {
           'businessMaxMonthlyCancellations',
           'businessCancelPenaltyPkr',
           'businessPolicyRules',
+          'riderPolicyRules',
           'playAndroidPackageName',
           'playSha256Fingerprint',
           'playDeveloperName',
@@ -589,7 +618,11 @@ service cloud.firestore {
             !('useCustomDeliveryRates' in incoming()) &&
             !('customBaseKm' in incoming()) &&
             !('customBaseFeePkr' in incoming()) &&
-            !('customExtraPerKmPkr' in incoming())
+            !('customExtraPerKmPkr' in incoming()) &&
+            !('suspendedUntil' in incoming()) &&
+            !('suspendedAt' in incoming()) &&
+            !('suspensionReason' in incoming()) &&
+            !('suspendedByEmail' in incoming())
           )
         );
       allow update: if isValidId(restaurantId) && isVerified() && isValidRestaurant(incoming()) && (
@@ -603,7 +636,8 @@ service cloud.firestore {
           !incoming().diff(existing()).affectedKeys().hasAny([
             'approvalStatus', 'businessLoginId', 'ownerEmail',
             'freeDelivery', 'freeDeliveryMinOrderPkr',
-            'useCustomDeliveryRates', 'customBaseKm', 'customBaseFeePkr', 'customExtraPerKmPkr'
+            'useCustomDeliveryRates', 'customBaseKm', 'customBaseFeePkr', 'customExtraPerKmPkr',
+            'suspendedUntil', 'suspendedAt', 'suspensionReason', 'suspendedByEmail'
           ])
         ) ||
         incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'reviewCount', 'updatedAt'])
@@ -774,11 +808,33 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 5. Riders Fleet Roster (PII isolated strictly to App Owners)
+    // 5. Riders Fleet Roster (PII isolated to App Owners; verified riders may submit pending registration with CNIC + policy acceptance)
     match /riders/{riderId} {
-      allow get: if isValidId(riderId) && isAdmin();
+      allow get: if isValidId(riderId) && (
+        isAdmin() ||
+        (isSignedIn() && 'applicantUid' in resource.data && resource.data.applicantUid == request.auth.uid)
+      );
       allow list: if isAdmin();
-      allow create: if isValidId(riderId) && isAdmin() && isValidRider(incoming());
+      allow create: if isValidId(riderId) && isValidRider(incoming()) && (
+        isAdmin() ||
+        (
+          isVerified() &&
+          'approvalStatus' in incoming() && incoming().approvalStatus == 'pending' &&
+          incoming().status == 'offline' &&
+          'riderPolicyAccepted' in incoming() && incoming().riderPolicyAccepted == true &&
+          'applicantUid' in incoming() && incoming().applicantUid == request.auth.uid &&
+          'cnic' in incoming() && incoming().cnic.size() >= 11 &&
+          'idFrontPhoto' in incoming() && incoming().idFrontPhoto.size() >= 20 &&
+          'idBackPhoto' in incoming() && incoming().idBackPhoto.size() >= 20 &&
+          !('loginId' in incoming()) &&
+          !('monthlySalaryPkr' in incoming()) &&
+          !('walletBonusPkr' in incoming()) &&
+          !('suspendedUntil' in incoming()) &&
+          !('suspendedAt' in incoming()) &&
+          !('suspensionReason' in incoming()) &&
+          !('suspendedByEmail' in incoming())
+        )
+      );
       allow update: if isValidId(riderId) && isAdmin() && isValidRider(incoming()) &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(riderId) && isAdmin();

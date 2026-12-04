@@ -8,15 +8,23 @@ import {
   ExternalLink,
   Megaphone,
   Power,
+  RefreshCw,
   Save,
   Scale,
   ShieldCheck,
   Sliders,
+  Smartphone,
   Trash2,
 } from 'lucide-react';
 import { AppSettings } from '../types';
 import { PolicyModalTab } from './CancellationPolicyModal';
 import { resolveAdvertisingConfig } from '../utils/advertising';
+import {
+  CURRENT_APP_BUILD_ID,
+  CURRENT_APP_RELEASE_VERSION,
+  checkForAppUpdate,
+  forceUpdateDeviceNow,
+} from '../utils/appUpdater';
 
 interface AdminAppControlPanelProps {
   appSettings: AppSettings;
@@ -126,6 +134,8 @@ export function AdminAppControlPanel({
   const [errorMsg, setErrorMsg] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateCheckStatus, setUpdateCheckStatus] = useState<string | null>(null);
 
   useEffect(() => {
     setMaintenanceMode(Boolean(appSettings.maintenanceMode));
@@ -354,6 +364,80 @@ export function AdminAppControlPanel({
           <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs font-bold text-emerald-300 flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             {savedNotice}
+          </div>
+        )}
+      </section>
+
+      {/* Installed Devices Auto-Update & Release Sync */}
+      <section className="p-5 sm:p-6 bg-[#0E0E14] border border-emerald-500/35 rounded-2xl shadow-xl space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 flex items-center justify-center shrink-0">
+              <Smartphone className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm sm:text-base font-extrabold text-white">
+                  Auto-Update for Already-Installed Devices
+                </h3>
+                <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300 tabular-nums">
+                  Release v{CURRENT_APP_RELEASE_VERSION}
+                </span>
+              </div>
+              <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
+                Every installed Android, iPhone, and Desktop app automatically checks for new
+                releases before opening and every 30 seconds while open, clears stale caches, and
+                updates without reinstalling. Build ID:{' '}
+                <span className="font-mono text-zinc-300">{CURRENT_APP_BUILD_ID}</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={async () => {
+                setCheckingUpdate(true);
+                setUpdateCheckStatus(null);
+                try {
+                  const res = await checkForAppUpdate({ timeoutMs: 3000 });
+                  if (res.updateRequired) {
+                    setUpdateCheckStatus('Newer version found — updating this device now...');
+                    await forceUpdateDeviceNow();
+                  } else {
+                    setUpdateCheckStatus(
+                      `This device is already running the latest release (v${CURRENT_APP_RELEASE_VERSION}).`
+                    );
+                  }
+                } catch {
+                  setUpdateCheckStatus('Could not reach update check — tap Force Refresh to reload.');
+                } finally {
+                  setCheckingUpdate(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-emerald-400 text-zinc-200 hover:text-emerald-200 text-xs font-bold transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+              {checkingUpdate ? 'Checking...' : 'Check for Update'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                void forceUpdateDeviceNow();
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-extrabold transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5 stroke-[2.5]" />
+              Purge Cache &amp; Refresh Now
+            </button>
+          </div>
+        </div>
+
+        {updateCheckStatus && (
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs font-semibold text-emerald-200">
+            {updateCheckStatus}
           </div>
         )}
       </section>

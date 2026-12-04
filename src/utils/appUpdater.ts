@@ -1,21 +1,50 @@
 declare const __HSP_BUILD_ID__: string | undefined;
+declare const __HSP_RELEASE_VERSION__: string | undefined;
 
 export const CURRENT_APP_BUILD_ID: string =
   typeof __HSP_BUILD_ID__ !== 'undefined' ? __HSP_BUILD_ID__ : 'dev';
 
-const APPLIED_BUILD_STORAGE_KEY = 'hsp_last_applied_build_v1';
-const APPLIED_AT_STORAGE_KEY = 'hsp_last_applied_at_v1';
+export const CURRENT_APP_RELEASE_VERSION: string =
+  typeof __HSP_RELEASE_VERSION__ !== 'undefined' ? __HSP_RELEASE_VERSION__ : '2.5.0';
+
+declare global {
+  interface Window {
+    __hspApplyingUpdate?: boolean;
+  }
+}
+
+const APPLIED_BUILD_STORAGE_KEY = 'hsp_last_applied_build_v2';
+const APPLIED_AT_STORAGE_KEY = 'hsp_last_applied_at_v2';
+const CACHE_BUST_QUERY_PARAM = '_hsp_u';
 
 export interface AppUpdateCheckResult {
   updateRequired: boolean;
-  reason: 'none' | 'new-build' | 'waiting-sw';
+  reason: 'none' | 'new-build' | 'waiting-sw' | 'manual-force';
   serverBuildId?: string;
+  serverReleaseVersion?: string;
   registration?: ServiceWorkerRegistration | null;
 }
 
 interface ServerVersionPayload {
+  releaseVersion?: string;
   buildId?: string;
   builtAt?: string;
+}
+
+/**
+ * Strips the temporary cache-busting `_hsp_u` parameter after reload while preserving
+ * all deep links (`?waOrder=`, `?waData=`, `?tab=`, hash, etc.).
+ */
+export function cleanUpdateQueryParam(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has(CACHE_BUST_QUERY_PARAM)) return;
+    url.searchParams.delete(CACHE_BUST_QUERY_PARAM);
+    window.history.replaceState({}, '', url.toString());
+  } catch {
+    // Ignore history API restrictions
+  }
 }
 
 function wasRecentlyApplied(targetId: string): boolean {
@@ -38,6 +67,20 @@ function markApplied(targetId: string): void {
     window.sessionStorage.setItem(APPLIED_AT_STORAGE_KEY, String(Date.now()));
   } catch {
     // Ignore storage errors
+  }
+}
+
+/**
+ * Builds a cache-busted reload URL so Android WebAPKs and iOS Safari Home Screen PWAs
+ * cannot satisfy the refresh from stale HTTP disk cache.
+ */
+export function buildCacheBustedReloadUrl(token: string): string {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set(CACHE_BUST_QUERY_PARAM, token);
+    return url.toString();
+  } catch {
+    return window.location.href;
   }
 }
 
@@ -158,6 +201,8 @@ export async function checkForAppUpdate(options?: {
   ]);
 
   const serverBuildId = serverVersion?.buildId;
+  const serverReleaseVersion = serverVersion?.releaseVersion;
+
   if (
     import.meta.env.PROD &&
     serverBuildId &&
@@ -168,6 +213,7 @@ export async function checkForAppUpdate(options?: {
       updateRequired: true,
       reason: 'new-build',
       serverBuildId,
+      serverReleaseVersion,
       registration: swResult.registration,
     };
   }
@@ -177,6 +223,7 @@ export async function checkForAppUpdate(options?: {
       updateRequired: true,
       reason: 'waiting-sw',
       serverBuildId: serverBuildId || `sw-${CURRENT_APP_BUILD_ID}`,
+      serverReleaseVersion,
       registration: swResult.registration,
     };
   }
@@ -185,36 +232,45 @@ export async function checkForAppUpdate(options?: {
     updateRequired: false,
     reason: 'none',
     serverBuildId,
+    serverReleaseVersion,
     registration: swResult.registration,
   };
 }
 
 /**
- * Activates any waiting Service Worker, purges stale cached bundles when a newer build
- * is confirmed, and reloads cleanly into the latest app version.
+ * Activates any waiting Service Worker, purges stale cached bundles, unregisters any stuck
+ * older Service Worker if a newer /version.json build was confirmed, and reloads cleanly
+ * with a cache-busting navigation so installed Android & iOS PWAs load the newest release.
  */
 export async function applyUpdateAndReload(result: AppUpdateCheckResult): Promise<void> {
-  const applyKey = result.serverBuildId || `sw-${CURRENT_APP_BUILD_ID}`;
+  if (typeof window !== 'undefined') {
+    window.__hspApplyingUpdate = true;
+  }
+  const applyKey = result.serverBuildId || `sw-${CURRENT_APP_BUILD_ID}-${Date.now()}`;
   markApplied(applyKey);
 
   try {
-    const registration =
+    let registration =
       result.registration ||
       ('serviceWorker' in navigator
         ? (await navigator.serviceWorker.getRegistration()) || null
         : null);
 
-    // 1. Tell waiting or active SW to skip waiting & clear stale navigation cache
-    if (registration?.waiting) {
-      registration.waiting.postMessage({ type: 'PURGE_AND_ACTIVATE' });
-      registration.waiting.postMessage({ type: 'SKIP_WAITING' });
-    } else if (registration?.active) {
-      registration.active.postMessage({ type: 'PURGE_AND_ACTIVATE' });
+    // 1. Trigger a fresh SW check so any newly uploaded sw.js becomes waiting immediately
+    if (registration && !registration.waiting) {
+      try {
+        await registration.update();
+      } catch {
+        // Ignore network/SW update check errors
+      }
+      registration = (await navigator.serviceWorker.getRegistration()) || registration;
     }
 
-    // 2. When /version.json confirmed a newer build, purge old Cache Storage entries
-    //    so Android Chrome & iOS Safari cannot serve stale HTML/JS from disk cache.
-    if (result.reason === 'new-build' && 'caches' in window) {
+    // 2. Purge stale Cache Storage entries (keep fonts) so old HTML/JS cannot be served
+    if (
+      (result.reason === 'new-build' || result.reason === 'manual-force') &&
+      'caches' in window
+    ) {
       const cacheNames = await window.caches.keys();
       await Promise.all(
         cacheNames
@@ -223,24 +279,50 @@ export async function applyUpdateAndReload(result: AppUpdateCheckResult): Promis
       );
     }
 
-    // 3. Give the waiting worker a brief moment to take control before reloading
-    if (registration?.waiting && 'serviceWorker' in navigator) {
-      await new Promise<void>((resolve) => {
-        const done = () => resolve();
-        const timer = window.setTimeout(done, 700);
-        navigator.serviceWorker.addEventListener(
-          'controllerchange',
-          () => {
-            window.clearTimeout(timer);
-            done();
-          },
-          { once: true }
-        );
-      });
+    // 3. Activate waiting SW OR unregister stale SW that did not pick up the new release yet
+    if (registration?.waiting) {
+      registration.waiting.postMessage({ type: 'PURGE_AND_ACTIVATE' });
+      registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+
+      if ('serviceWorker' in navigator) {
+        await new Promise<void>((resolve) => {
+          const done = () => resolve();
+          const timer = window.setTimeout(done, 900);
+          navigator.serviceWorker.addEventListener(
+            'controllerchange',
+            () => {
+              window.clearTimeout(timer);
+              done();
+            },
+            { once: true }
+          );
+        });
+      }
+    } else if (
+      (result.reason === 'new-build' || result.reason === 'manual-force') &&
+      'serviceWorker' in navigator
+    ) {
+      // Unregister stale SW so the reload fetches fresh index.html + fresh sw.js from network
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+    } else if (registration?.active) {
+      registration.active.postMessage({ type: 'PURGE_AND_ACTIVATE' });
     }
   } catch {
     // Proceed to reload even if cache/SW messaging throws
   }
 
-  window.location.reload();
+  const bustToken = String(result.serverBuildId || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '');
+  window.location.replace(buildCacheBustedReloadUrl(bustToken));
+}
+
+/**
+ * Forces an immediate cache clear, Service Worker refresh, and reload on the current device.
+ */
+export async function forceUpdateDeviceNow(): Promise<void> {
+  await applyUpdateAndReload({
+    updateRequired: true,
+    reason: 'manual-force',
+    serverBuildId: `manual-${Date.now()}`,
+  });
 }

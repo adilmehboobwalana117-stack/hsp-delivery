@@ -55,8 +55,15 @@ export interface Restaurant {
   ownerId: string;
   ownerEmail?: string;
   ownerPhone?: string;
+  ownerCnic?: string;
+  ownerIdFrontPhoto?: string;
+  ownerIdBackPhoto?: string;
   businessLoginId?: string;
   approvalStatus?: BusinessApprovalStatus;
+  suspendedUntil?: string;
+  suspendedAt?: string;
+  suspensionReason?: string;
+  suspendedByEmail?: string;
   payoutAccountMethod?: 'BANK' | 'JAZZCASH' | 'EASYPAISA';
   payoutBankName?: string;
   payoutAccountTitle?: string;
@@ -233,6 +240,12 @@ export interface Rider {
   email?: string;
   phone: string;
   cnic?: string;
+  idFrontPhoto?: string;
+  idBackPhoto?: string;
+  approvalStatus?: BusinessApprovalStatus;
+  riderPolicyAccepted?: boolean;
+  riderPolicyAcceptedAt?: string;
+  applicantUid?: string;
   city: string;
   vehicleType: RiderVehicleType;
   vehiclePlate: string;
@@ -240,6 +253,10 @@ export interface Rider {
   monthlySalaryPkr?: number;
   walletBonusPkr?: number;
   status: RiderStatus;
+  suspendedUntil?: string;
+  suspendedAt?: string;
+  suspensionReason?: string;
+  suspendedByEmail?: string;
   rating: number;
   completedDeliveries: number;
   createdAt: string;
@@ -291,6 +308,8 @@ export interface AccessPass {
   label: string;
   emailHash?: string;
   active: boolean;
+  suspendedUntil?: string;
+  suspensionReason?: string;
   permissions?: StaffPermissions;
 }
 
@@ -312,6 +331,7 @@ export interface CancellationPolicies {
   businessMaxMonthlyCancellations: number;
   businessCancelPenaltyPkr: number;
   businessPolicyRules: string;
+  riderPolicyRules?: string;
 }
 
 export interface AppSettings {
@@ -334,6 +354,7 @@ export interface AppSettings {
   businessMaxMonthlyCancellations?: number;
   businessCancelPenaltyPkr?: number;
   businessPolicyRules?: string;
+  riderPolicyRules?: string;
   playAndroidPackageName?: string;
   playSha256Fingerprint?: string;
   playDeveloperName?: string;

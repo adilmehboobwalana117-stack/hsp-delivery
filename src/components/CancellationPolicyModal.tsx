@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Bike,
   Check,
   CheckCircle2,
   Clock,
@@ -18,7 +19,7 @@ import { AppSettings, CancellationPolicies } from '../types';
 import { formatPkr } from '../data/pakistanData';
 import { resolveCancellationPolicies, splitPolicyLines } from '../utils/policies';
 
-export type PolicyModalTab = 'customer' | 'business' | 'privacy' | 'terms' | 'deletion';
+export type PolicyModalTab = 'customer' | 'business' | 'rider' | 'privacy' | 'terms' | 'deletion';
 
 const DEFAULT_TERMS_RULES = [
   'HSP delivery acts as a local ordering and delivery coordination marketplace connecting customers with independent merchants and riders.',
@@ -92,6 +93,7 @@ export function CancellationPolicyModal({
   const resolved = resolveCancellationPolicies(policies);
   const customerLines = splitPolicyLines(resolved.customerPolicyRules);
   const businessLines = splitPolicyLines(resolved.businessPolicyRules);
+  const riderLines = splitPolicyLines(resolved.riderPolicyRules || '');
   const termsLines = splitPolicyLines(appSettings?.termsOfServiceRules || DEFAULT_TERMS_RULES);
   const resolvedSupportEmail = supportEmail || appSettings?.playSupportEmail || 'adilmehboobwalana117@gmail.com';
   const legalEntityName =
@@ -189,6 +191,18 @@ export function CancellationPolicyModal({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('rider')}
+            className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition-all inline-flex items-center gap-1.5 ${
+              activeTab === 'rider'
+                ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 border-yellow-300 shadow-sm'
+                : 'bg-zinc-900 text-zinc-300 border-zinc-700 hover:border-amber-400/60'
+            }`}
+          >
+            <Bike className="w-3.5 h-3.5" />
+            Rider Policy
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('terms')}
             className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition-all inline-flex items-center gap-1.5 ${
               activeTab === 'terms'
@@ -227,6 +241,55 @@ export function CancellationPolicyModal({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {activeTab === 'rider' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35">
+                  <p className="text-[11px] font-bold text-amber-300 uppercase tracking-wider">
+                    Identity Verification
+                  </p>
+                  <p className="text-sm font-extrabold text-white mt-1 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-yellow-400 shrink-0" />
+                    CNIC + Front/Back Photo
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35">
+                  <p className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider">
+                    Activation Process
+                  </p>
+                  <p className="text-sm font-extrabold text-white mt-1 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    Admin Verification &amp; ID
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-zinc-900 border border-zinc-700">
+                  <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
+                    Conduct &amp; COD Rules
+                  </p>
+                  <p className="text-sm font-extrabold text-white mt-1 flex items-center gap-1.5">
+                    <Bike className="w-4 h-4 text-amber-400 shrink-0" />
+                    Strict Zero-Tampering
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 space-y-3">
+                <h3 className="text-sm font-extrabold text-yellow-300 flex items-center gap-2">
+                  <Bike className="w-4 h-4" />
+                  Official HSP delivery Rider Policy &amp; Code of Conduct
+                </h3>
+                <ul className="space-y-2.5 text-xs sm:text-sm text-zinc-200 leading-relaxed">
+                  {riderLines.map((line, i) => (
+                    <li key={i} className="flex items-start gap-2.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>{line}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </>
+          )}
+
           {activeTab === 'customer' && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

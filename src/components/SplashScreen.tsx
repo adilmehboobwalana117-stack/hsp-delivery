@@ -1,4 +1,5 @@
 import { motion } from 'motion/react';
+import { HSP_APP_ICON_URL } from '../utils/appDownload';
 
 interface SplashScreenProps {
   onFinish: () => void;
@@ -11,14 +12,14 @@ export function SplashScreen({ onFinish }: SplashScreenProps) {
       initial={{ opacity: 1 }}
       exit={{ opacity: 0, scale: 1.04 }}
       transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-      className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#060608] text-white overflow-hidden select-none"
+      className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#061229] text-white overflow-hidden select-none"
     >
-      {/* Subtle Gold Ambient Glow */}
+      {/* Royal Blue, Turquoise & Gold Ambient Glow */}
       <motion.div
         initial={{ opacity: 0, scale: 0.7 }}
         animate={{ opacity: 1, scale: 1.15 }}
         transition={{ duration: 1.1, ease: 'easeOut' }}
-        className="pointer-events-none absolute w-[380px] h-[380px] rounded-full bg-[radial-gradient(circle,_rgba(245,158,11,0.28)_0%,_rgba(250,204,21,0.14)_45%,_transparent_72%)] blur-2xl"
+        className="pointer-events-none absolute w-[420px] h-[420px] rounded-full bg-[radial-gradient(circle,_rgba(0,168,204,0.34)_0%,_rgba(0,56,147,0.28)_44%,_rgba(226,183,67,0.12)_68%,_transparent_80%)] blur-2xl"
       />
 
       {/* Logo Fade-In & Scale-Up */}
@@ -35,13 +36,15 @@ export function SplashScreen({ onFinish }: SplashScreenProps) {
           initial={{ scale: 0.88 }}
           animate={{ scale: 1 }}
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-          className="relative p-1.5 rounded-3xl bg-gradient-to-br from-amber-500 via-yellow-400 to-amber-300 shadow-[0_0_45px_rgba(250,204,21,0.35)]"
+          className="relative p-1.5 rounded-3xl bg-gradient-to-br from-[#00A8CC] via-[#E2B743] to-[#003893] shadow-[0_0_52px_rgba(0,168,204,0.36)]"
         >
-          <img
-            src="/pwa-512x512.png"
-            alt="HSP delivery logo"
-            className="w-24 h-24 sm:w-28 sm:h-28 rounded-[20px] object-cover block"
-          />
+          <div className="rounded-[20px] bg-[#F9F9F6] p-1 overflow-hidden">
+            <img
+              src={HSP_APP_ICON_URL}
+              alt="HSP delivery logo"
+              className="w-28 h-28 sm:w-32 sm:h-32 rounded-[16px] object-contain block"
+            />
+          </div>
         </motion.div>
 
         <motion.h1
@@ -51,7 +54,7 @@ export function SplashScreen({ onFinish }: SplashScreenProps) {
           className="mt-5 text-3xl sm:text-4xl font-display font-extrabold tracking-tight text-white"
         >
           HSP{' '}
-          <span className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 bg-clip-text text-transparent">
+          <span className="bg-gradient-to-r from-[#22D3EE] via-[#F2CA52] to-[#00A8CC] bg-clip-text text-transparent">
             delivery
           </span>
         </motion.h1>
@@ -60,25 +63,25 @@ export function SplashScreen({ onFinish }: SplashScreenProps) {
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.25, duration: 0.35, ease: 'easeOut' }}
-          className="mt-1.5 text-xs sm:text-sm font-semibold text-zinc-400 tracking-wide"
+          className="mt-1.5 text-xs sm:text-sm font-semibold text-sky-200/80 tracking-wide"
         >
-          Hasilpur & Pakistan Multi-Store Express Delivery
+          Hasilpur &amp; Pakistan Multi-Store Express Delivery
         </motion.p>
 
-        {/* Smooth Gold Progress Bar */}
-        <div className="mt-6 w-44 h-1.5 rounded-full bg-zinc-900 border border-amber-500/20 overflow-hidden">
+        {/* Smooth Turquoise & Gold Progress Bar */}
+        <div className="mt-6 w-44 h-1.5 rounded-full bg-[#0A1A3A] border border-[#00A8CC]/30 overflow-hidden">
           <motion.div
             initial={{ width: '0%' }}
             animate={{ width: '100%' }}
             transition={{ duration: 0.75, ease: [0.22, 1, 0.36, 1] }}
-            className="h-full rounded-full bg-gradient-to-r from-amber-500 via-yellow-400 to-yellow-300"
+            className="h-full rounded-full bg-gradient-to-r from-[#003893] via-[#00A8CC] to-[#F2CA52]"
           />
         </div>
 
         <button
           type="button"
           onClick={onFinish}
-          className="mt-6 text-[11px] font-semibold text-zinc-500 hover:text-amber-300 transition-colors"
+          className="mt-6 text-[11px] font-semibold text-sky-300/70 hover:text-[#F2CA52] transition-colors"
         >
           Tap to enter
         </button>

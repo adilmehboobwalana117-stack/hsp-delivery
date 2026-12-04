@@ -59,28 +59,28 @@ export const ObsidianAnimatedInput: React.FC<ObsidianAnimatedInputProps> = ({
   const outerRingClass = hasError
     ? 'bg-gradient-to-r from-rose-500/85 via-rose-400/85 to-rose-500/85 shadow-[0_0_24px_rgba(244,63,94,0.22)]'
     : isFocused
-      ? 'hsp-gold-border-flow shadow-[0_0_28px_rgba(250,204,21,0.22)]'
+      ? 'hsp-gold-border-flow shadow-[0_0_28px_rgba(0,168,204,0.28)]'
       : isValid
-        ? 'bg-gradient-to-r from-emerald-500/50 via-amber-400/45 to-emerald-500/50 shadow-[0_0_16px_rgba(16,185,129,0.12)]'
-        : 'bg-gradient-to-b from-zinc-700/75 via-zinc-800/80 to-zinc-800/55 hover:from-amber-500/45 hover:via-zinc-700/80 hover:to-zinc-800/65';
+        ? 'bg-gradient-to-r from-[#00A8CC]/60 via-[#E2B743]/55 to-emerald-400/55 shadow-[0_0_16px_rgba(0,168,204,0.16)]'
+        : 'bg-gradient-to-b from-[#1E3E75]/85 via-[#132B56]/85 to-[#0D2044]/65 hover:from-[#00A8CC]/55 hover:via-[#1E3E75]/85 hover:to-[#0D2044]/75';
 
   const iconColorClass = hasError
     ? 'text-rose-400'
     : isFocused
-      ? 'text-amber-400 scale-105'
+      ? 'text-[#22D3EE] scale-105'
       : isValid
         ? 'text-emerald-400'
-        : 'text-zinc-500';
+        : 'text-sky-300/60';
 
   const labelColorClass = hasError
     ? 'text-rose-300'
     : isFocused
-      ? 'text-amber-300'
+      ? 'text-[#F2CA52]'
       : isValid && isFloating
         ? 'text-emerald-300'
         : isFloating
-          ? 'text-zinc-400'
-          : 'text-zinc-400';
+          ? 'text-sky-200/75'
+          : 'text-sky-200/70';
 
   return (
     <div
@@ -88,14 +88,14 @@ export const ObsidianAnimatedInput: React.FC<ObsidianAnimatedInputProps> = ({
         disabled ? 'opacity-60' : ''
       }`}
     >
-      {/* Inner Luxury Obsidian Glass Surface */}
-      <div className="relative flex items-center min-h-[58px] rounded-[14.5px] bg-[#09090F]/95 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] overflow-hidden">
-        {/* Subtle Gold Glint Sweep on Focus */}
+      {/* Inner Royal Midnight Glass Surface */}
+      <div className="relative flex items-center min-h-[58px] rounded-[14.5px] bg-[#081734]/95 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] overflow-hidden">
+        {/* Subtle Turquoise-Gold Glint Sweep on Focus */}
         {isFocused && focusGlintNonce > 0 && (
           <span
             key={focusGlintNonce}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-amber-300/12 to-transparent hsp-field-glint"
+            className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-[#22D3EE]/16 to-transparent hsp-field-glint"
           />
         )}
 

@@ -293,3 +293,96 @@ export async function uploadOrderAssetImage(
     640
   );
 }
+
+/**
+ * Compresses and uploads Business Owner or Rider CNIC / National ID front & back photos.
+ * Keeps fallback data URLs compact (<= 75KB each) so both front & back photos easily fit
+ * inside a single Firestore document along with store or rider details.
+ */
+export async function uploadKycIdImage(
+  file: File,
+  roleScope: 'business-kyc' | 'rider-kyc',
+  side: 'front' | 'back'
+): Promise<string> {
+  return uploadCompressedBlob(
+    file,
+    `kyc-documents/${roleScope}`,
+    `id-${side}`,
+    900,
+    0.78,
+    72000,
+    620
+  );
+}
+
+/**
+ * Creates a compact URL-safe data-URI thumbnail (<= 3,600 chars) from any uploaded
+ * WhatsApp item photo so the shareable WhatsApp order link ALWAYS renders the attached
+ * item photo in Admin & Staff panels even if the customer was not signed in with Google.
+ */
+export async function createCompactWhatsAppPhotoThumbnail(
+  sourceUrl: string,
+  maxChars = 3600
+): Promise<string | undefined> {
+  if (!sourceUrl) return undefined;
+  if (/^https?:\/\//i.test(sourceUrl)) {
+    return sourceUrl;
+  }
+  if (!/^data:image\/(webp|jpeg|jpg|png);base64,/i.test(sourceUrl)) {
+    return undefined;
+  }
+  if (sourceUrl.length <= maxChars) {
+    return sourceUrl;
+  }
+  if (typeof document === 'undefined') {
+    return undefined;
+  }
+
+  return new Promise<string | undefined>((resolve) => {
+    const img = new Image();
+    img.onerror = () => resolve(undefined);
+    img.onload = () => {
+      try {
+        const attempts: Array<{ maxDim: number; quality: number }> = [
+          { maxDim: 220, quality: 0.56 },
+          { maxDim: 180, quality: 0.48 },
+          { maxDim: 150, quality: 0.42 },
+          { maxDim: 120, quality: 0.36 },
+          { maxDim: 96, quality: 0.32 },
+        ];
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(undefined);
+          return;
+        }
+        for (const attempt of attempts) {
+          const longest = Math.max(img.width, img.height, 1);
+          const scale = Math.min(1, attempt.maxDim / longest);
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          canvas.width = w;
+          canvas.height = h;
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+
+          // Try WebP first (smallest), then JPEG
+          const webp = canvas.toDataURL('image/webp', attempt.quality);
+          if (webp.startsWith('data:image/webp') && webp.length <= maxChars) {
+            resolve(webp);
+            return;
+          }
+          const jpeg = canvas.toDataURL('image/jpeg', attempt.quality);
+          if (jpeg.length <= maxChars) {
+            resolve(jpeg);
+            return;
+          }
+        }
+        resolve(undefined);
+      } catch {
+        resolve(undefined);
+      }
+    };
+    img.src = sourceUrl;
+  });
+}

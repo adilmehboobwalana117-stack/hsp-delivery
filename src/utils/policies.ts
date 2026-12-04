@@ -21,6 +21,14 @@ export const DEFAULT_CANCELLATION_POLICIES: CancellationPolicies = {
     '4. Post-Acceptance Cancellation Restriction: Once an order is accepted, businesses should not cancel unless there is a genuine emergency and strictly before rider pickup. Unjustified cancellations after acceptance may incur a partner penalty deducted from monthly payouts.',
     '5. Monthly Threshold & Account Review: Exceeding the monthly cancellation/rejection allowance may result in reduced marketplace visibility or temporary store pause pending Admin review.',
   ].join('\n'),
+  riderPolicyRules: [
+    '1. Genuine CNIC & Identity Verification: Every delivery rider must provide an authentic Pakistani CNIC / National ID number along with clear Front and Back photos of their ID card. Accounts only activate after HSP Admin Office verification.',
+    '2. Valid Vehicle & Safe Riding: Riders must operate a road-worthy motorbike, car, or bicycle with valid number plate registration and follow all local traffic and safety laws (including wearing a helmet).',
+    '3. Order Integrity & Zero Tampering: Riders must handle all food, pharmacy, grocery, and parcel orders cleanly and never open, tamper with, or consume any customer item.',
+    '4. Honest Cash-on-Delivery (COD) Settlement: Riders must collect the exact PKR order total shown in the HSP delivery app and settle collected COD cash transparently with the HSP Admin Office as scheduled.',
+    '5. Live GPS & Timely Delivery: Keep GPS location enabled while on active deliveries, accept assigned dispatches promptly, capture delivery photo proof when required, and communicate politely with customers and store staff.',
+    '6. Zero Misconduct & Admin Enforcement: Any fraud, false ID submission, customer harassment, or unreturned COD cash will result in immediate Rider ID suspension and legal/admin action by HSP delivery.',
+  ].join('\n'),
 };
 
 export const CUSTOMER_CANCEL_REASONS: string[] = [
@@ -59,6 +67,12 @@ export function resolveCancellationPolicies(
       ? settings.businessPolicyRules.trim()
       : DEFAULT_CANCELLATION_POLICIES.businessPolicyRules;
 
+  const riderRules =
+    typeof settings?.riderPolicyRules === 'string' &&
+    settings.riderPolicyRules.trim().length >= 10
+      ? settings.riderPolicyRules.trim()
+      : DEFAULT_CANCELLATION_POLICIES.riderPolicyRules || '';
+
   return {
     customerFreeCancelBeforeAccept:
       typeof settings?.customerFreeCancelBeforeAccept === 'boolean'
@@ -96,6 +110,7 @@ export function resolveCancellationPolicies(
       10000
     ),
     businessPolicyRules: businessRules,
+    riderPolicyRules: riderRules,
   };
 }
 

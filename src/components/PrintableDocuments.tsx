@@ -472,7 +472,7 @@ export function PrintableQRPoster({ downloadUrl }: { downloadUrl: string }) {
           HSP delivery · Hasilpur &amp; Pakistan
         </p>
         <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-          Scan QR to Install HSP delivery App
+          Scan QR for 1-Click HSP delivery Download
         </h1>
         <p className="text-xs text-slate-600">
           Fast local delivery for Restaurants, Groceries, Bakery &amp; Pharmacy
@@ -487,20 +487,19 @@ export function PrintableQRPoster({ downloadUrl }: { downloadUrl: string }) {
 
       <div className="space-y-2.5 max-w-md mx-auto text-xs text-slate-700">
         <p className="font-bold text-slate-900">
-          Point your phone camera at this HSP delivery QR code to install directly.
+          Point your phone camera at this HSP delivery QR code to open the 1-Click Installer immediately.
         </p>
         <div className="grid grid-cols-2 gap-2 text-left border border-slate-300 rounded-xl p-2.5 bg-slate-50">
           <div>
             <p className="font-extrabold text-slate-900 text-[11px]">Android Phones</p>
             <p className="text-[11px] text-slate-600">
-              Scan with Camera or Google Lens, open in Chrome, and tap <strong>Install</strong>.
+              Scan with Camera or Google Lens and tap <strong>1-Click Install</strong> directly in Chrome.
             </p>
           </div>
           <div>
             <p className="font-extrabold text-slate-900 text-[11px]">iPhone / iPad (iOS)</p>
             <p className="text-[11px] text-slate-600">
-              Scan in Camera, open in Safari, tap <strong>Share</strong> →{' '}
-              <strong>Add to Home Screen</strong>.
+              Scan in Camera to open in Safari, then tap <strong>1-Click Install</strong> (or Share → Add to Home Screen).
             </p>
           </div>
         </div>

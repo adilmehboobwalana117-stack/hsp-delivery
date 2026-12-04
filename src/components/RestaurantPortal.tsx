@@ -54,7 +54,7 @@ import {
   formatPkr,
 } from '../data/pakistanData';
 import { playOrderReceivedSound } from '../utils/sound';
-import { uploadMenuImage } from '../utils/storageUpload';
+import { uploadKycIdImage, uploadMenuImage } from '../utils/storageUpload';
 import { downloadCsv } from '../utils/exportPrint';
 import { usePrintManager } from '../context/PrintManagerContext';
 import { PrintableKitchenSlip, PrintableStoreCatalog } from './PrintableDocuments';
@@ -297,6 +297,12 @@ export function RestaurantPortal({
   const [restPayoutAccountTitle, setRestPayoutAccountTitle] = useState('');
   const [restPayoutAccountNumber, setRestPayoutAccountNumber] = useState('');
   const [restPayoutError, setRestPayoutError] = useState('');
+  const [restOwnerCnic, setRestOwnerCnic] = useState('');
+  const [restOwnerIdFront, setRestOwnerIdFront] = useState('');
+  const [restOwnerIdBack, setRestOwnerIdBack] = useState('');
+  const [uploadingBizIdFront, setUploadingBizIdFront] = useState(false);
+  const [uploadingBizIdBack, setUploadingBizIdBack] = useState(false);
+  const [restKycError, setRestKycError] = useState('');
   const [restBizOpen, setRestBizOpen] = useState('09:00');
   const [restBizClose, setRestBizClose] = useState('23:00');
   const [restDelOpen, setRestDelOpen] = useState('10:00');
@@ -891,6 +897,30 @@ export function RestaurantPortal({
     );
   };
 
+  const handleBizIdUpload = async (
+    side: 'front' | 'back',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setRestKycError('');
+    if (side === 'front') setUploadingBizIdFront(true);
+    else setUploadingBizIdBack(true);
+    try {
+      const url = await uploadKycIdImage(file, 'business-kyc', side);
+      if (side === 'front') setRestOwnerIdFront(url);
+      else setRestOwnerIdBack(url);
+    } catch (err) {
+      setRestKycError(
+        err instanceof Error ? err.message : `Could not process ID ${side} photo. Try another image.`
+      );
+    } finally {
+      if (side === 'front') setUploadingBizIdFront(false);
+      else setUploadingBizIdBack(false);
+      e.target.value = '';
+    }
+  };
+
   const handleCreateRestaurant = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!restName.trim() || !restAddress.trim()) return;
@@ -905,6 +935,16 @@ export function RestaurantPortal({
       setRestPayoutError('Please attach your payout account title and bank / JazzCash / EasyPaisa account number to receive order settlements.');
       return;
     }
+    const cleanOwnerCnic = restOwnerCnic.trim();
+    const ownerCnicDigits = cleanOwnerCnic.replace(/\D/g, '');
+    if (ownerCnicDigits.length < 11 || cleanOwnerCnic.length > 25) {
+      setRestKycError('Please enter a valid Business Owner CNIC / National ID number (e.g., 31203-1234567-1).');
+      return;
+    }
+    if (!restOwnerIdFront || !restOwnerIdBack) {
+      setRestKycError('Please attach clear photos of BOTH the Front and Back of the Business Owner CNIC / ID card.');
+      return;
+    }
     if (!restLocationPinned) {
       setRestLocationError('Please attach your exact store GPS location on the map before submitting registration.');
       return;
@@ -913,6 +953,7 @@ export function RestaurantPortal({
     setSavingRest(true);
     setRestLocationError('');
     setRestPayoutError('');
+    setRestKycError('');
     try {
       const cleanedPhone = restOwnerPhone.trim();
       const cleanedEmail = restOwnerEmail.trim().toLowerCase();
@@ -925,6 +966,9 @@ export function RestaurantPortal({
         address: restAddress.trim(),
         ...(cleanedEmail.includes('@') ? { ownerEmail: cleanedEmail } : {}),
         ...(cleanedPhone.length > 6 ? { ownerPhone: cleanedPhone } : {}),
+        ownerCnic: cleanOwnerCnic,
+        ownerIdFrontPhoto: restOwnerIdFront,
+        ownerIdBackPhoto: restOwnerIdBack,
         payoutAccountMethod: restPayoutMethod,
         ...(restPayoutMethod === 'BANK' && cleanBankName ? { payoutBankName: cleanBankName } : {}),
         payoutAccountTitle: cleanPayoutTitle,
@@ -945,6 +989,10 @@ export function RestaurantPortal({
       setRestAddress('');
       setRestOwnerEmail('');
       setRestOwnerPhone('+92 300 ');
+      setRestOwnerCnic('');
+      setRestOwnerIdFront('');
+      setRestOwnerIdBack('');
+      setRestKycError('');
       setRestPayoutMethod('BANK');
       setRestPayoutBankName('');
       setRestPayoutAccountTitle('');
@@ -1552,6 +1600,112 @@ export function RestaurantPortal({
                 <p className="text-xs font-bold text-rose-400 flex items-center gap-1.5">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   {restPayoutError}
+                </p>
+              )}
+            </div>
+
+            {/* Required Owner Identity Verification (CNIC / ID Number + Front & Back Photos) */}
+            <div className="p-4 rounded-xl bg-zinc-900/90 border border-amber-500/35 space-y-3">
+              <div>
+                <p className="text-xs font-extrabold text-yellow-300 flex items-center gap-1.5">
+                  <CreditCard className="w-4 h-4 text-yellow-400" />
+                  Owner Identity Verification — CNIC / National ID (Required)
+                </p>
+                <p className="text-[11px] font-medium text-zinc-400">
+                  Enter the business owner&apos;s CNIC / ID number and upload clear photos of both the Front and Back of the ID card for HSP Admin verification.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                  Business Owner CNIC / National ID Number *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={25}
+                  value={restOwnerCnic}
+                  onChange={(e) => {
+                    setRestOwnerCnic(e.target.value);
+                    setRestKycError('');
+                  }}
+                  placeholder="e.g., 31203-1234567-1"
+                  className="w-full sm:max-w-sm px-3 py-2.5 text-xs font-mono-tabular font-bold bg-zinc-950 text-yellow-300 placeholder:text-zinc-500 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block p-3 rounded-xl bg-zinc-950 border border-dashed border-amber-500/45 hover:border-yellow-400 cursor-pointer transition-colors">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleBizIdUpload('front', e)}
+                    className="hidden"
+                  />
+                  {restOwnerIdFront ? (
+                    <div className="space-y-2">
+                      <img
+                        src={restOwnerIdFront}
+                        alt="Business owner ID front"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-28 object-cover rounded-lg border border-emerald-500/45"
+                      />
+                      <p className="text-[11px] font-extrabold text-emerald-300 flex items-center justify-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        ID Front Attached · Tap to replace
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="h-28 flex flex-col items-center justify-center gap-1.5 text-center">
+                      <ImagePlus className="w-5 h-5 text-amber-400" />
+                      <p className="text-xs font-extrabold text-white">
+                        {uploadingBizIdFront ? 'Optimizing Front Photo...' : 'Attach ID Front Photo *'}
+                      </p>
+                      <p className="text-[10px] font-medium text-zinc-400">
+                        Front side of CNIC / National ID
+                      </p>
+                    </div>
+                  )}
+                </label>
+
+                <label className="block p-3 rounded-xl bg-zinc-950 border border-dashed border-amber-500/45 hover:border-yellow-400 cursor-pointer transition-colors">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleBizIdUpload('back', e)}
+                    className="hidden"
+                  />
+                  {restOwnerIdBack ? (
+                    <div className="space-y-2">
+                      <img
+                        src={restOwnerIdBack}
+                        alt="Business owner ID back"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-28 object-cover rounded-lg border border-emerald-500/45"
+                      />
+                      <p className="text-[11px] font-extrabold text-emerald-300 flex items-center justify-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        ID Back Attached · Tap to replace
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="h-28 flex flex-col items-center justify-center gap-1.5 text-center">
+                      <ImagePlus className="w-5 h-5 text-amber-400" />
+                      <p className="text-xs font-extrabold text-white">
+                        {uploadingBizIdBack ? 'Optimizing Back Photo...' : 'Attach ID Back Photo *'}
+                      </p>
+                      <p className="text-[10px] font-medium text-zinc-400">
+                        Back side of CNIC / National ID
+                      </p>
+                    </div>
+                  )}
+                </label>
+              </div>
+
+              {restKycError && (
+                <p className="text-xs font-bold text-rose-400 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  {restKycError}
                 </p>
               )}
             </div>

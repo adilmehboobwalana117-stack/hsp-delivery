@@ -6,8 +6,10 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const APP_RELEASE_VERSION = '2.7.0';
   const APP_BUILD_ID = String(Date.now());
   const versionPayload = JSON.stringify({
+    releaseVersion: APP_RELEASE_VERSION,
     buildId: APP_BUILD_ID,
     builtAt: new Date().toISOString(),
   });
@@ -15,6 +17,7 @@ export default defineConfig(() => {
   return {
     define: {
       __HSP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
+      __HSP_RELEASE_VERSION__: JSON.stringify(APP_RELEASE_VERSION),
     },
     plugins: [
       react(),
@@ -26,6 +29,10 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: [
           'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'assets/aistudio/1795374818957_53dbc34d.png',
           'icon.svg',
           'privacy-policy.html',
           'delete-account.html',
@@ -44,8 +51,8 @@ export default defineConfig(() => {
           dir: 'ltr',
           orientation: 'portrait',
           categories: ['food', 'shopping', 'lifestyle'],
-          theme_color: '#07070A',
-          background_color: '#07070A',
+          theme_color: '#061229',
+          background_color: '#F9F9F6',
           display: 'standalone',
           start_url: '/',
           scope: '/',

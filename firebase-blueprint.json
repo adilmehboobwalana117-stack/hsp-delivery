@@ -48,6 +48,9 @@
         "ownerId": { "type": "string", "maxLength": 128 },
         "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
         "ownerPhone": { "type": "string", "maxLength": 30 },
+        "ownerCnic": { "type": "string", "maxLength": 25 },
+        "ownerIdFrontPhoto": { "type": "string", "maxLength": 120000 },
+        "ownerIdBackPhoto": { "type": "string", "maxLength": 120000 },
         "businessLoginId": { "type": "string", "maxLength": 32 },
         "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "payoutAccountMethod": { "type": "string", "enum": ["BANK", "JAZZCASH", "EASYPAISA"] },
@@ -60,6 +63,10 @@
         "customBaseKm": { "type": "number", "description": "Custom base distance in km for this business" },
         "customBaseFeePkr": { "type": "number", "description": "Custom base delivery fee in PKR for this business" },
         "customExtraPerKmPkr": { "type": "number", "description": "Custom extra charge per additional km in PKR for this business" },
+        "suspendedUntil": { "type": "string", "format": "date-time", "maxLength": 40, "description": "Admin-set ISO timestamp until which this business ID is temporarily suspended" },
+        "suspendedAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "suspensionReason": { "type": "string", "maxLength": 240 },
+        "suspendedByEmail": { "type": "string", "format": "email", "maxLength": 160 },
         "menuItems": {
           "type": "array",
           "description": "Embedded array of up to 120 store products/menu items stored directly on the restaurant document for single-read menu loading"
@@ -205,7 +212,13 @@
         "name": { "type": "string", "maxLength": 100 },
         "email": { "type": "string", "format": "email", "maxLength": 160 },
         "phone": { "type": "string", "maxLength": 30 },
-        "cnic": { "type": "string", "maxLength": 20 },
+        "cnic": { "type": "string", "maxLength": 25 },
+        "idFrontPhoto": { "type": "string", "maxLength": 120000 },
+        "idBackPhoto": { "type": "string", "maxLength": 120000 },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "riderPolicyAccepted": { "type": "boolean" },
+        "riderPolicyAcceptedAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "applicantUid": { "type": "string", "maxLength": 128 },
         "city": { "type": "string", "maxLength": 60 },
         "vehicleType": { "type": "string", "enum": ["motorbike", "car", "bicycle"] },
         "vehiclePlate": { "type": "string", "maxLength": 30 },
@@ -215,6 +228,10 @@
         "status": { "type": "string", "enum": ["available", "on_delivery", "offline"] },
         "rating": { "type": "number" },
         "completedDeliveries": { "type": "number" },
+        "suspendedUntil": { "type": "string", "format": "date-time", "maxLength": 40, "description": "Admin-set ISO timestamp until which this rider ID is temporarily suspended" },
+        "suspendedAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "suspensionReason": { "type": "string", "maxLength": 240 },
+        "suspendedByEmail": { "type": "string", "format": "email", "maxLength": 160 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "phone", "city", "vehicleType", "vehiclePlate", "status", "createdAt"]
@@ -268,7 +285,9 @@
         "label": { "type": "string", "maxLength": 120 },
         "emailHash": { "type": "string", "maxLength": 64 },
         "active": { "type": "boolean" },
-        "permissions": { "type": "object" }
+        "permissions": { "type": "object" },
+        "suspendedUntil": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "suspensionReason": { "type": "string", "maxLength": 240 }
       },
       "required": ["passId", "roleType", "targetId", "label", "active"]
     },
@@ -301,6 +320,7 @@
         "businessMaxMonthlyCancellations": { "type": "number", "description": "Monthly allowance of store rejections/cancellations before review" },
         "businessCancelPenaltyPkr": { "type": "number", "description": "Penalty in PKR for unjustified post-acceptance store cancellations" },
         "businessPolicyRules": { "type": "string", "maxLength": 4000, "description": "Admin-editable Business Owner Order Cancellation & Rejection Policy rules" },
+        "riderPolicyRules": { "type": "string", "maxLength": 4000, "description": "Admin-editable Delivery Rider Registration & Conduct Policy rules" },
         "playAndroidPackageName": { "type": "string", "maxLength": 120, "description": "Android applicationId / package name for Google Play Console" },
         "playSha256Fingerprint": { "type": "string", "maxLength": 120, "description": "Google Play App Signing SHA-256 certificate fingerprint for assetlinks.json" },
         "playDeveloperName": { "type": "string", "maxLength": 100, "description": "Google Play Console developer / publisher display name" },
