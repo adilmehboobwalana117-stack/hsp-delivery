@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Smartphone,
   Terminal,
+  Upload,
 } from 'lucide-react';
 import { AppSettings } from '../types';
 import {
@@ -18,6 +19,10 @@ import {
   isValidAndroidPackageName,
   isValidSha256Fingerprint,
 } from '../utils/policies';
+import {
+  ExtractedUploadCertificate,
+  extractUploadCertificateFromBundle,
+} from '../utils/aabCertificate';
 import { AppScreenshotsGallery } from './AppScreenshotsGallery';
 
 interface PlayConsolePublishingPanelProps {
@@ -47,6 +52,12 @@ export function PlayConsolePublishingPanel({
   const [errorMsg, setErrorMsg] = useState('');
   const [savedMsg, setSavedMsg] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [extractingCert, setExtractingCert] = useState(false);
+  const [certError, setCertError] = useState('');
+  const [extractedCert, setExtractedCert] = useState<ExtractedUploadCertificate | null>(null);
+  const [extractedFileName, setExtractedFileName] = useState('');
+  const [keystoreB64Status, setKeystoreB64Status] = useState('');
+  const [keystoreB64Text, setKeystoreB64Text] = useState('');
 
   useEffect(() => {
     setPackageName(appSettings.playAndroidPackageName || 'addeliverypk.com');
@@ -90,6 +101,46 @@ export function PlayConsolePublishingPanel({
 
   const handleDownloadAssetLinks = () => {
     downloadTextFile('assetlinks.json', assetLinksJson, 'application/json;charset=utf-8');
+  };
+
+  const handleExtractPemFromAab = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setCertError('');
+    setExtractedCert(null);
+    setExtractedFileName(file.name);
+    setExtractingCert(true);
+    try {
+      const result = await extractUploadCertificateFromBundle(file);
+      setExtractedCert(result);
+      downloadTextFile('upload_certificate.pem', result.pem, 'application/x-pem-file;charset=utf-8');
+    } catch (err) {
+      setCertError(
+        err instanceof Error
+          ? err.message
+          : 'Could not read signing certificate from that file. Please select your signed .aab file.'
+      );
+    } finally {
+      setExtractingCert(false);
+    }
+  };
+
+  const handleConvertKeystoreToBase64 = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setKeystoreB64Status('');
+    try {
+      const b64 = await blobToBase64(file);
+      setKeystoreB64Text(b64);
+      await copyText('keystoreB64', b64);
+      setKeystoreB64Status(
+        `Copied "${file.name}"! Now paste it into GitHub Secret: ANDROID_KEYSTORE_BASE64`
+      );
+    } catch {
+      setKeystoreB64Status('Could not read that keystore file. Please try again.');
+    }
   };
 
   const handleDownloadTwaManifest = () => {
@@ -583,6 +634,124 @@ main().catch((err) => {
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
+        </div>
+
+        {/* 1-Click Wrong Signing Key Fix (No Commands Needed) */}
+        <div className="p-4 sm:p-5 rounded-2xl bg-zinc-950 border border-yellow-400/45 space-y-3.5 shadow-lg">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <p className="text-xs sm:text-sm font-extrabold text-yellow-300 flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-yellow-300 shrink-0" />
+                <span>Fix &ldquo;Signed with the Wrong Key&rdquo; Error (1-Click — No Commands Needed)</span>
+              </p>
+              <p className="text-xs text-zinc-200 leading-relaxed">
+                Lost your old keystore? Pick your <strong>new .aab file</strong> below and this tool will automatically create and download <strong>upload_certificate.pem</strong> for Google Play Console.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <label className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold shadow-md cursor-pointer hover:brightness-105 transition-all">
+                <Copy className="w-4 h-4" />
+                <span>Copy .Keystore for GitHub</span>
+                <input
+                  type="file"
+                  accept=".keystore,.jks,application/octet-stream"
+                  onChange={handleConvertKeystoreToBase64}
+                  className="sr-only"
+                />
+              </label>
+
+              <label
+                className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-yellow-400/50 text-yellow-300 text-xs font-extrabold cursor-pointer hover:bg-zinc-800 transition-all ${
+                  extractingCert ? 'opacity-60 pointer-events-none' : ''
+                }`}
+              >
+                <Upload className="w-4 h-4" />
+                <span>{extractingCert ? 'Reading .AAB...' : 'Get .PEM from .AAB'}</span>
+                <input
+                  type="file"
+                  accept=".aab,.apk,application/octet-stream"
+                  onChange={handleExtractPemFromAab}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+          </div>
+
+          {keystoreB64Status && (
+            <div className="p-3 rounded-xl bg-emerald-500/12 border border-emerald-500/40 flex flex-wrap items-center justify-between gap-2 text-xs text-yellow-200 font-semibold">
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-yellow-300 shrink-0" />
+                {keystoreB64Status}
+              </span>
+              {keystoreB64Text && (
+                <button
+                  type="button"
+                  onClick={() => copyText('keystoreB64', keystoreB64Text)}
+                  className="px-3 py-1 rounded-lg bg-zinc-900 border border-yellow-400/50 text-yellow-300 text-xs font-bold hover:bg-zinc-800"
+                >
+                  {copiedKey === 'keystoreB64' ? 'Copied!' : 'Copy Again'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {certError && (
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-yellow-200 font-semibold">
+              {certError}
+            </div>
+          )}
+
+          {extractedCert && (
+            <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/40 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-yellow-300 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-yellow-300 shrink-0" />
+                  <span>upload_certificate.pem downloaded from {extractedFileName}!</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile(
+                      'upload_certificate.pem',
+                      extractedCert.pem,
+                      'application/x-pem-file;charset=utf-8'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 border border-yellow-400/50 text-yellow-300 text-xs font-bold hover:bg-zinc-800"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download .PEM Again
+                </button>
+              </div>
+              <div className="text-[11px] space-y-1 text-zinc-200">
+                <p>
+                  <span className="text-zinc-400 font-bold">Detected SHA-1: </span>
+                  <span className="font-mono-tabular font-bold text-white break-all select-all">
+                    {extractedCert.sha1}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-zinc-400 font-bold">Detected SHA-256: </span>
+                  <span className="font-mono-tabular font-bold text-white break-all select-all">
+                    {extractedCert.sha256}
+                  </span>
+                </p>
+              </div>
+            </div>
+          )}
+
+          <ol className="text-xs text-zinc-200 space-y-1.5 list-decimal list-inside pt-1">
+            <li>
+              Click <strong className="text-yellow-300">Select Your New .AAB File</strong> above — your computer will immediately save <code className="text-yellow-300 font-bold">upload_certificate.pem</code>.
+            </li>
+            <li>
+              Open <strong className="text-white">Google Play Console → Your App → Test and release (or Setup) → App integrity → Play App Signing → Request upload key reset</strong>.
+            </li>
+            <li>
+              Upload that <code className="text-yellow-300 font-bold">upload_certificate.pem</code> file and submit. After Google approves it (about 48 hours), upload your new <code className="text-white">.aab</code> and save your new keystore file safely!
+            </li>
+          </ol>
         </div>
 
         {/* PWABuilder Fetch Troubleshooting Tip */}

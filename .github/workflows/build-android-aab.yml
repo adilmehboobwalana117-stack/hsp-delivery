@@ -14,11 +14,11 @@ on:
       version_code:
         description: 'Android Version Code (increment for every Play Console upload)'
         required: true
-        default: '1'
+        default: '2'
       version_name:
         description: 'Android Version Name'
         required: true
-        default: '1.1.1'
+        default: '2.7.0'
 
 jobs:
   build-android-bundle:
@@ -88,9 +88,9 @@ jobs:
           KEY_ALIAS_SECRET: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           if [ -n "${KEYSTORE_BASE64:-}" ]; then
-            STORE_PASS="${KEYSTORE_PASSWORD:-}"
+            STORE_PASS="${KEYSTORE_PASSWORD:-HspDelivery2026!}"
             KEY_PASS="${KEY_PASSWORD:-$STORE_PASS}"
-            echo "$KEYSTORE_BASE64" | base64 -d > hsp-delivery-release.keystore
+            echo "$KEYSTORE_BASE64" | tr -d ' \n\r\t' | base64 -d > hsp-delivery-release.keystore
             if [ -n "${KEY_ALIAS_SECRET:-}" ]; then
               KEY_ALIAS="$KEY_ALIAS_SECRET"
             else
@@ -110,6 +110,9 @@ jobs:
               -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
               -dname "CN=HSP delivery, OU=Operations, O=HSP delivery, L=Hasilpur, S=Punjab, C=PK"
           fi
+
+          # Save single-line base64 text so it can be pasted directly into GitHub Secret ANDROID_KEYSTORE_BASE64
+          base64 -w 0 hsp-delivery-release.keystore > keystore_base64.txt
 
           echo "::add-mask::$STORE_PASS"
           echo "::add-mask::$KEY_PASS"
@@ -262,5 +265,6 @@ jobs:
             android-twa/app-release-signed.apk
             android-twa/assetlinks.json
             android-twa/hsp-delivery-release.keystore
+            android-twa/keystore_base64.txt
             android-twa/upload_certificate.pem
           retention-days: 30
