@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   Compass,
+  CreditCard,
   Loader2,
   Lock,
   MapPin,
@@ -37,6 +38,7 @@ import {
 import { uploadOrderAssetImage } from '../utils/storageUpload';
 import { LiveTrackingMap, RouteMetrics } from './DeliveryMap';
 import { RiderEarningsTab } from './RiderEarningsTab';
+import { RiderIdCard } from './RiderIdCard';
 
 interface RiderNavigationViewProps {
   orders: Order[];
@@ -75,7 +77,7 @@ export function RiderNavigationView({
   onMarkWhatsAppAmountAlreadyPaid,
 }: RiderNavigationViewProps) {
   const rates = resolveDeliveryRates(deliveryRates);
-  const [riderSubTab, setRiderSubTab] = useState<'dispatch' | 'earnings'>('dispatch');
+  const [riderSubTab, setRiderSubTab] = useState<'dispatch' | 'card' | 'earnings'>('dispatch');
   const [settlingOrderId, setSettlingOrderId] = useState<string | null>(null);
   const [markingWaPaidOrderId, setMarkingWaPaidOrderId] = useState<string | null>(null);
   const [proofDraft, setProofDraft] = useState<{ photoDataUrl: string; capturedAt: string } | null>(
@@ -504,8 +506,21 @@ export function RiderNavigationView({
 
           <button
             type="button"
+            onClick={() => setRiderSubTab('card')}
+            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition-all cursor-pointer ${
+              riderSubTab === 'card'
+                ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-md shadow-amber-500/20'
+                : 'bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
+            }`}
+          >
+            <CreditCard className="w-4 h-4 stroke-[2.5]" />
+            My HSP Rider Card
+          </button>
+
+          <button
+            type="button"
             onClick={() => setRiderSubTab('earnings')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition-all ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition-all cursor-pointer ${
               riderSubTab === 'earnings'
                 ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-md shadow-amber-500/20'
                 : 'bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-amber-400/50 hover:text-yellow-300'
@@ -536,8 +551,33 @@ export function RiderNavigationView({
           onMarkPaidToOffice={handleMarkOfficeSettled}
           onMarkWhatsAppAmountAlreadyPaid={handleMarkWaAlreadyPaid}
         />
+      ) : riderSubTab === 'card' && activeRider ? (
+        <div className="max-w-2xl mx-auto space-y-4">
+          <RiderIdCard
+            rider={activeRider}
+            activeOrderCode={currentJob?.orderCode || null}
+            canDownload={false}
+            verifiedByStore={Boolean(currentJob?.riderCardVerifiedByBusiness)}
+            verifiedAt={currentJob?.riderCardVerifiedAt}
+          />
+          <p className="text-xs text-center text-[#fde68a]/85">
+            Show this live Official HSP Rider Card to the Store Owner before order handover. The accepted Order Number updates automatically every time you accept a new order.
+          </p>
+        </div>
       ) : (
         <>
+          {/* Compact Live HSP Rider Card Strip — Always ready to show at Store Handover */}
+          {activeRider && (
+            <RiderIdCard
+              rider={activeRider}
+              activeOrderCode={currentJob?.orderCode || null}
+              canDownload={false}
+              compact
+              verifiedByStore={Boolean(currentJob?.riderCardVerifiedByBusiness)}
+              verifiedAt={currentJob?.riderCardVerifiedAt}
+            />
+          )}
+
           {/* Incoming Rider Broadcast Queue */}
           {unassignedOrders.length > 0 && (
             <section className="bg-[#0E0E14] border border-amber-500/35 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl">

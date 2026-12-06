@@ -19,17 +19,26 @@ import {
   LocateFixed,
   MapPin,
   Megaphone,
+  MessageCircle,
   Phone,
   Plus,
   Printer,
   Receipt,
   Save,
   Search,
+  Settings,
   ShieldAlert,
+  ShieldCheck,
   Store,
   Tag,
+  Trash2,
+  TrendingUp,
+  User,
+  UserPlus,
+  Users,
   Volume2,
   VolumeX,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -44,7 +53,10 @@ import {
   Order,
   OrderStatus,
   Restaurant,
+  Rider,
   SettlementHistoryRecord,
+  StoreStaffAccount,
+  StoreStaffPermissions,
 } from '../types';
 import {
   BUSINESS_TYPES,
@@ -78,11 +90,18 @@ import { getPendingPayoutDeductionAdsForStore, isAdCampaignCurrentlyLive } from 
 import { BusinessSettlementHistoryPanel } from './BusinessSettlementHistoryPanel';
 import { BusinessAdvertisingPanel } from './BusinessAdvertisingPanel';
 import { EditableCategoryInput } from './EditableCategoryInput';
+import {
+  buildStoreDayClosingWhatsAppMessage,
+  buildWhatsAppUrl,
+  computeStoreDayClosingSummary,
+  getPakistanNow,
+} from '../utils/whatsappReports';
 
 interface RestaurantPortalProps {
   restaurants: Restaurant[];
   menuItems: MenuItem[];
   orders: Order[];
+  riders?: Rider[];
   businessPayouts?: BusinessPayout[];
   settlementHistory?: SettlementHistoryRecord[];
   adCampaigns?: AdCampaign[];
@@ -94,6 +113,7 @@ interface RestaurantPortalProps {
   onOpenPolicy?: () => void;
   isAdmin: boolean;
   lockedBusinessId?: string | null;
+  activeStoreStaff?: StoreStaffAccount | null;
   defaultOpenRegisterForm?: boolean;
   soundMuted: boolean;
   businessBellCountdown?: number | null;
@@ -101,6 +121,7 @@ interface RestaurantPortalProps {
   onAcceptOrderByBusiness: (orderId: string) => Promise<void>;
   onRejectOrderByBusiness: (orderId: string, reason: string) => Promise<void>;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  onVerifyRiderCardForOrder?: (orderId: string, verifierName?: string) => Promise<void>;
   onAddMenuItem: (item: Omit<MenuItem, 'id' | 'ownerId'>) => Promise<void>;
   onUpdateMenuItem: (itemId: string, updates: Partial<MenuItem>) => Promise<void>;
   onAddRestaurant: (
@@ -167,6 +188,7 @@ export function RestaurantPortal({
   restaurants,
   menuItems,
   orders,
+  riders = [],
   businessPayouts = [],
   settlementHistory = [],
   adCampaigns = [],
@@ -178,6 +200,7 @@ export function RestaurantPortal({
   onOpenPolicy,
   isAdmin,
   lockedBusinessId,
+  activeStoreStaff = null,
   defaultOpenRegisterForm = false,
   soundMuted,
   businessBellCountdown = null,
@@ -185,6 +208,7 @@ export function RestaurantPortal({
   onAcceptOrderByBusiness,
   onRejectOrderByBusiness,
   onUpdateOrderStatus,
+  onVerifyRiderCardForOrder,
   onAddMenuItem,
   onUpdateMenuItem,
   onAddRestaurant,
@@ -202,14 +226,32 @@ export function RestaurantPortal({
     ? restaurants.filter((r) => r.id === lockedBusinessId)
     : restaurants;
 
+  // Store Staff Granular Permissions (Store Owner & Admin always have full store access)
+  const isStaffSession = Boolean(activeStoreStaff && !isAdmin);
+  const staffPerms: StoreStaffPermissions = isStaffSession && activeStoreStaff
+    ? activeStoreStaff.permissions
+    : {
+        canManageOrders: true,
+        canVerifyRiderHandover: true,
+        canManageMenu: true,
+        canViewTodayIncome: true,
+        canManageStoreSettings: true,
+        canViewPayouts: true,
+      };
+  const allowStoreStaffFeature = appSettings?.allowStoreOwnerStaff !== false;
+  const requireRiderCardCheck = appSettings?.requireRiderCardCheckBeforeHandover !== false;
+
   const { openPrintJob } = usePrintManager();
-  const [portalTab, setPortalTab] = useState<'operations' | 'settlements' | 'advertising'>('operations');
+  const [portalTab, setPortalTab] = useState<
+    'orders' | 'catalog' | 'staff' | 'settings' | 'reports' | 'settlements' | 'advertising'
+  >('orders');
   const [selectedRestaurantId, setSelectedRestaurantId] = useState(
     lockedBusinessId || accessibleBusinesses[0]?.id || restaurants[0]?.id || ''
   );
   const [showNewRestaurantForm, setShowNewRestaurantForm] = useState(defaultOpenRegisterForm);
   const [agreedBusinessPolicy, setAgreedBusinessPolicy] = useState(true);
   const [proofPreviewOrder, setProofPreviewOrder] = useState<Order | null>(null);
+  const [verifyingCardOrderId, setVerifyingCardOrderId] = useState<string | null>(null);
   const [reportMode, setReportMode] = useState<'daily' | 'monthly' | 'all'>('monthly');
   const [reportDate, setReportDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [reportMonth, setReportMonth] = useState<string>(new Date().toISOString().slice(0, 7));
@@ -223,6 +265,24 @@ export function RestaurantPortal({
   const [emergencyAckChecked, setEmergencyAckChecked] = useState(false);
   const [emergencyError, setEmergencyError] = useState('');
   const [processingOrderId, setProcessingOrderId] = useState<string | null>(null);
+
+  // Store Owner 1-Staff Member Form State
+  const [staffName, setStaffName] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffPhone, setStaffPhone] = useState('+92 300 ');
+  const [staffLoginId, setStaffLoginId] = useState('');
+  const [staffActive, setStaffActive] = useState(true);
+  const [staffPermsDraft, setStaffPermsDraft] = useState<StoreStaffPermissions>({
+    canManageOrders: true,
+    canVerifyRiderHandover: true,
+    canManageMenu: false,
+    canViewTodayIncome: false,
+    canManageStoreSettings: false,
+    canViewPayouts: false,
+  });
+  const [savingStaff, setSavingStaff] = useState(false);
+  const [staffNotice, setStaffNotice] = useState('');
+  const [staffError, setStaffError] = useState('');
 
   const currentMonthIso = new Date().toISOString().slice(0, 7);
   const monthlyBusinessCancellations = orders.filter((o) => {
@@ -370,6 +430,107 @@ export function RestaurantPortal({
     selectedBusiness?.payoutAccountNumber,
   ]);
 
+  // Sync Store Owner's 1 Staff Member form whenever selectedBusiness changes
+  useEffect(() => {
+    const existing = selectedBusiness?.storeStaff;
+    if (existing) {
+      setStaffName(existing.name || '');
+      setStaffEmail(existing.email || '');
+      setStaffPhone(existing.phone || '+92 300 ');
+      setStaffLoginId(existing.loginId || '');
+      setStaffActive(existing.active !== false);
+      setStaffPermsDraft({
+        canManageOrders: Boolean(existing.permissions?.canManageOrders),
+        canVerifyRiderHandover: Boolean(existing.permissions?.canVerifyRiderHandover),
+        canManageMenu: Boolean(existing.permissions?.canManageMenu),
+        canViewTodayIncome: Boolean(existing.permissions?.canViewTodayIncome),
+        canManageStoreSettings: Boolean(existing.permissions?.canManageStoreSettings),
+        canViewPayouts: Boolean(existing.permissions?.canViewPayouts),
+      });
+    } else {
+      const codeSeed = (selectedBusiness?.businessLoginId || selectedBusiness?.id || '101')
+        .replace(/[^A-Z0-9]/gi, '')
+        .slice(-4)
+        .toUpperCase();
+      setStaffName('');
+      setStaffEmail('');
+      setStaffPhone('+92 300 ');
+      setStaffLoginId(`BSTF-${codeSeed || '101'}`);
+      setStaffActive(true);
+      setStaffPermsDraft({
+        canManageOrders: true,
+        canVerifyRiderHandover: true,
+        canManageMenu: false,
+        canViewTodayIncome: false,
+        canManageStoreSettings: false,
+        canViewPayouts: false,
+      });
+    }
+    setStaffNotice('');
+    setStaffError('');
+  }, [selectedBusiness?.id, selectedBusiness?.storeStaff, selectedBusiness?.businessLoginId]);
+
+  const handleSaveStoreStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBusiness || !onUpdateBusinessDetails || isStaffSession) return;
+    setStaffError('');
+    setStaffNotice('');
+    const cleanName = staffName.trim();
+    const cleanEmail = staffEmail.trim().toLowerCase();
+    const cleanPhone = staffPhone.trim();
+    const cleanLogin = staffLoginId.trim().toUpperCase();
+    if (cleanName.length < 2) {
+      setStaffError('Please enter staff full name.');
+      return;
+    }
+    if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+      setStaffError('Please enter a valid staff email address.');
+      return;
+    }
+    if (cleanLogin.length < 4) {
+      setStaffError('Staff Login ID must be at least 4 characters (e.g. BSTF-101).');
+      return;
+    }
+    setSavingStaff(true);
+    try {
+      const nextStaff: StoreStaffAccount = {
+        name: cleanName.slice(0, 80),
+        email: cleanEmail.slice(0, 120),
+        phone: cleanPhone.slice(0, 30),
+        loginId: cleanLogin.slice(0, 30),
+        active: staffActive,
+        permissions: staffPermsDraft,
+        createdAt: selectedBusiness.storeStaff?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      await onUpdateBusinessDetails(selectedBusiness.id, { storeStaff: nextStaff });
+      setStaffNotice(
+        `Store Staff saved! Share Email (${cleanEmail}) and Staff Login ID (${cleanLogin}) with your staff member.`
+      );
+      onNotify?.('Store Staff Updated', `${cleanName} (${cleanLogin}) permissions saved.`);
+    } catch (err) {
+      setStaffError(err instanceof Error ? err.message : 'Could not save store staff.');
+    } finally {
+      setSavingStaff(false);
+    }
+  };
+
+  const handleRemoveStoreStaff = async () => {
+    if (!selectedBusiness || !onUpdateBusinessDetails || isStaffSession) return;
+    setSavingStaff(true);
+    setStaffError('');
+    setStaffNotice('');
+    try {
+      await onUpdateBusinessDetails(selectedBusiness.id, { storeStaff: null });
+      setStaffNotice('Store staff member removed. You can add 1 new staff member anytime.');
+      onNotify?.('Store Staff Removed', 'Store staff access has been revoked.');
+    } catch (err) {
+      setStaffError(err instanceof Error ? err.message : 'Could not remove store staff.');
+    } finally {
+      setSavingStaff(false);
+    }
+  };
+
   // Edit Existing Product / Menu Item inline state
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editItemName, setEditItemName] = useState('');
@@ -388,8 +549,32 @@ export function RestaurantPortal({
   const activeOrders = orders.filter((o) => {
     if (o.status === 'delivered' || o.status === 'cancelled') return false;
     if (lockedBusinessId && o.restaurantId !== lockedBusinessId) return false;
+    if (!lockedBusinessId && selectedRestaurantId && o.restaurantId !== selectedRestaurantId) return false;
     return true;
   });
+
+  // Today's Orders & Today's Income (Local Date YYYY-MM-DD)
+  const todayLocalIso = (() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  })();
+
+  const todayStoreOrders = orders.filter((o) => {
+    if (selectedRestaurantId && o.restaurantId !== selectedRestaurantId) return false;
+    if (o.status === 'cancelled') return false;
+    const orderDate = new Date(o.createdAt);
+    const localKey = Number.isNaN(orderDate.getTime())
+      ? (o.createdAt || '').slice(0, 10)
+      : `${orderDate.getFullYear()}-${String(orderDate.getMonth() + 1).padStart(2, '0')}-${String(orderDate.getDate()).padStart(2, '0')}`;
+    return localKey === todayLocalIso;
+  });
+
+  const todayDeliveredOrders = todayStoreOrders.filter((o) => o.status === 'delivered');
+  const todayIncomeSummary = calculateOrdersFeeSummary(todayDeliveredOrders, activeFeePercent);
+  const todayGrossOrderValuePkr = todayStoreOrders.reduce((sum, o) => sum + o.subtotalPkr, 0);
 
   const businessPeriodOrders = orders.filter((o) => {
     if (selectedRestaurantId && o.restaurantId !== selectedRestaurantId) return false;
@@ -504,6 +689,41 @@ export function RestaurantPortal({
     selectedRestaurantId ? c.restaurantId === selectedRestaurantId : true
   );
   const storeLiveAdsCount = storeAdCampaigns.filter((c) => isAdCampaignCurrentlyLive(c)).length;
+
+  // Store Owner Wallet: Lifetime Delivered Net Income minus Already Settled & Pending Ad Charges
+  const allStoreDeliveredOrders = orders.filter(
+    (o) =>
+      (!selectedRestaurantId || o.restaurantId === selectedRestaurantId) &&
+      o.status === 'delivered'
+  );
+  const allStoreDeliveredSummary = calculateOrdersFeeSummary(
+    allStoreDeliveredOrders,
+    activeFeePercent
+  );
+  const totalPendingAdChargesPkr = storePendingAdDeductions.reduce(
+    (sum, ad) => sum + ad.totalChargePkr,
+    0
+  );
+  const storeWalletPendingBalancePkr = Math.max(
+    0,
+    allStoreDeliveredSummary.autoNetPayoutPkr - totalPendingAdChargesPkr - totalPaidByAdminPkr
+  );
+  const todayPktDateKey = getPakistanNow().dateKey;
+  const todayClosingReportSummary = selectedBusiness
+    ? computeStoreDayClosingSummary(
+        selectedBusiness,
+        orders,
+        todayPktDateKey,
+        activeFeePercent,
+        totalPendingAdChargesPkr
+      )
+    : null;
+  const todayClosingWhatsAppText = todayClosingReportSummary
+    ? buildStoreDayClosingWhatsAppMessage(
+        todayClosingReportSummary,
+        appSettings?.whatsappNumber || '+92 300 0000000'
+      )
+    : '';
 
   const selectedMenu = menuItems.filter((m) => m.restaurantId === selectedRestaurantId);
 
@@ -1042,224 +1262,492 @@ export function RestaurantPortal({
   };
 
   return (
-    <div className="space-y-8 pb-24">
-      <div className="space-y-8">
-        {/* Header Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-4 bg-[#0E0E14] border border-amber-500/30 rounded-2xl p-5 sm:p-6 shadow-xl no-print">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-yellow-400">
-                Hasilpur &amp; Pakistan Multi-Business Partner Hub
-              </p>
-              {selectedBusiness?.businessLoginId && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 font-mono-tabular text-[10px] font-extrabold text-amber-300">
-                  <KeyRound className="w-3 h-3" />
-                  ID: {selectedBusiness.businessLoginId}
+    <div className="space-y-6 pb-28">
+      <div className="space-y-6">
+        {/* Clean Minimal Store Top Header — Main Focus: Store Name, Today's Orders & Today's Income */}
+        <div className="bg-[#081734] border border-[#d4af37]/35 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4 no-print">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#fde68a]">
+                <span className="font-bold text-yellow-300">
+                  {selectedBusiness?.name || 'Store Owner Portal'}
                 </span>
+                {selectedBusiness?.businessLoginId && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono text-yellow-200">
+                      ID {selectedBusiness.businessLoginId}
+                    </span>
+                  </>
+                )}
+                {isStaffSession && activeStoreStaff && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-bold text-yellow-300">
+                      Staff: {activeStoreStaff.name}
+                    </span>
+                  </>
+                )}
+              </div>
+              <h1 className="text-xl sm:text-2xl font-extrabold text-white mt-0.5">
+                {portalTab === 'orders'
+                  ? "Today's Orders & Income"
+                  : portalTab === 'catalog'
+                    ? 'Menu & Products'
+                    : portalTab === 'staff'
+                      ? 'Store Staff (Max 1 Staff)'
+                      : portalTab === 'settings'
+                        ? 'Store Settings, Timings & Policy'
+                        : portalTab === 'reports'
+                          ? 'Sales & Order Reports'
+                          : portalTab === 'settlements'
+                            ? 'Past Daily Settlements'
+                            : 'Promote & Ads'}
+              </h1>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!lockedBusinessId && restaurants.length > 1 && (
+                <select
+                  value={selectedRestaurantId}
+                  onChange={(e) => handleBusinessSelectChange(e.target.value)}
+                  className="px-3 py-2 text-xs font-bold rounded-xl border border-[#d4af37]/40 bg-[#040d21] text-yellow-300 focus:outline-none focus:border-yellow-400"
+                >
+                  {restaurants.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} ({r.city})
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                  soundMuted
+                    ? 'bg-[#040d21] text-[#fde68a]/70 border-[#d4af37]/25'
+                    : 'bg-yellow-400/15 text-yellow-300 border-[#d4af37]/45'
+                }`}
+              >
+                {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                <span>{soundMuted ? 'Alert Muted' : 'Alert On'}</span>
+              </button>
+              {portalTab !== 'orders' && (
+                <button
+                  type="button"
+                  onClick={() => setPortalTab('orders')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 text-xs font-extrabold cursor-pointer"
+                >
+                  <ChefHat className="w-4 h-4" />
+                  <span>Back to Today&apos;s Orders</span>
+                </button>
               )}
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white mt-0.5">
-              Business &amp; Store Owner Portal
-            </h1>
-            <p className="text-sm font-semibold text-zinc-400 mt-1">
-              Register any store or restaurant (subject to HSP Admin Office approval &amp; Login ID), upload products in WebP, and manage live orders.
-            </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {onOpenPolicy && (
-              <button
-                type="button"
-                onClick={onOpenPolicy}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] rounded-xl bg-amber-500/12 border border-amber-500/40 text-xs font-extrabold text-yellow-300 hover:bg-amber-500/20 transition-colors"
-              >
-                <FileText className="w-4 h-4 text-yellow-400" />
-                Business Policy
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => playOrderReceivedSound(false)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-200 hover:border-amber-400 hover:text-yellow-300 transition-colors"
-            >
-              <Volume2 className="w-4 h-4 text-yellow-400" />
-              Test Order Sound
-            </button>
-            <button
-              type="button"
-              onClick={onToggleMute}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] rounded-xl text-xs font-bold border transition-colors ${
-                soundMuted
-                  ? 'bg-zinc-900 text-zinc-400 border-zinc-700'
-                  : 'bg-amber-500/15 text-yellow-300 border-amber-500/35'
-              }`}
-            >
-              {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              {soundMuted ? 'Sound Muted' : 'Order Alert Sound On'}
-            </button>
-            {canSelfRegisterBusiness ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setPortalTab('operations');
-                  setShowNewRestaurantForm((v) => !v);
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 transition-all shadow-lg shadow-amber-500/20"
-              >
-                <Store className="w-4 h-4" />
-                {showNewRestaurantForm ? 'Close Form' : 'Add Business / Store'}
-              </button>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-[11px] font-bold text-zinc-400">
-                New Business Registration Paused by Admin
-              </span>
-            )}
+
+          {/* PRIMARY HIGHLIGHT STRIP: TODAY'S ORDERS, TODAY'S INCOME & STORE WALLET */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-4 rounded-xl bg-[#040d21] border border-[#d4af37]/40">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#fde68a]">Today&apos;s Net Income</p>
+                <TrendingUp className="w-4 h-4 text-yellow-400" />
+              </div>
+              {staffPerms.canViewTodayIncome ? (
+                <>
+                  <p className="mt-1.5 text-2xl sm:text-3xl font-mono font-black text-yellow-300 tabular-nums">
+                    {formatPkr(todayIncomeSummary.autoNetPayoutPkr)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#fde68a]/80 tabular-nums">
+                    Delivered: {formatPkr(todayIncomeSummary.grossSubtotalPkr)} · Today Orders Value:{' '}
+                    {formatPkr(todayGrossOrderValuePkr)}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-2 text-xs font-bold text-[#fde68a]/75">
+                  Hidden by Store Owner permission
+                </p>
+              )}
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#040d21] border border-emerald-400/40">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-emerald-300">Store Wallet (Pending)</p>
+                <Wallet className="w-4 h-4 text-emerald-300" />
+              </div>
+              {staffPerms.canViewPayouts ? (
+                <>
+                  <p className="mt-1.5 text-2xl sm:text-3xl font-mono font-black text-emerald-300 tabular-nums">
+                    {formatPkr(storeWalletPendingBalancePkr)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#fde68a]/80 tabular-nums">
+                    Paid Total: {formatPkr(totalPaidByAdminPkr)} ·{' '}
+                    {selectedBusiness?.payoutAccountMethod || 'BANK'}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-2 text-xs font-bold text-[#fde68a]/75">
+                  Hidden by Store Owner permission
+                </p>
+              )}
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#040d21] border border-[#d4af37]/30">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#fde68a]">Today&apos;s Orders</p>
+                <Receipt className="w-4 h-4 text-yellow-400" />
+              </div>
+              <p className="mt-1.5 text-2xl sm:text-3xl font-mono font-black text-white tabular-nums">
+                {todayStoreOrders.length}
+              </p>
+              <p className="mt-1 text-[11px] text-[#fde68a]/80 tabular-nums">
+                {todayDeliveredOrders.length} Delivered · {activeOrders.length} Live Now
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#040d21] border border-[#d4af37]/30">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#fde68a]">Live Incoming Queue</p>
+                <BellRing className="w-4 h-4 text-yellow-400" />
+              </div>
+              <p className="mt-1.5 text-2xl sm:text-3xl font-mono font-black text-yellow-300 tabular-nums">
+                {activeOrders.length}
+              </p>
+              <p className="mt-1 text-[11px] text-[#fde68a]/80">
+                {activeOrders.filter((o) => o.status === 'placed').length} waiting for your response
+              </p>
+            </div>
           </div>
         </div>
 
-        {/* Portal Workspace Sub-Navigation Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0E0E14] border border-zinc-800 rounded-2xl p-2.5 no-print">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPortalTab('operations')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-all ${
-                portalTab === 'operations'
-                  ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm'
-                  : 'text-zinc-300 hover:bg-zinc-900 hover:text-yellow-300'
-              }`}
-            >
-              <ChefHat className="w-4 h-4" />
-              Live Orders &amp; Catalog
-              {activeOrders.length > 0 && (
-                <span className="font-mono-tabular px-1.5 py-0.5 rounded bg-black/20 text-[10px]">
-                  {activeOrders.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPortalTab('settlements')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-all ${
-                portalTab === 'settlements'
-                  ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm'
-                  : 'text-zinc-300 hover:bg-zinc-900 hover:text-yellow-300'
-              }`}
-            >
-              <Receipt className="w-4 h-4" />
-              Past Daily Settlements
-              {storeSettlementHistory.length > 0 && (
-                <span className="font-mono-tabular px-1.5 py-0.5 rounded bg-black/20 text-[10px]">
-                  {storeSettlementHistory.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPortalTab('advertising')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-all ${
-                portalTab === 'advertising'
-                  ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 shadow-sm'
-                  : 'text-zinc-300 hover:bg-zinc-900 hover:text-yellow-300'
-              }`}
-            >
-              <Megaphone className="w-4 h-4" />
-              Promote &amp; Ads
-              {storeLiveAdsCount > 0 && (
-                <span className="font-mono-tabular px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[10px]">
-                  {storeLiveAdsCount} Live
-                </span>
-              )}
-            </button>
-          </div>
-          {!lockedBusinessId && restaurants.length > 1 && (
-            <select
-              value={selectedRestaurantId}
-              onChange={(e) => handleBusinessSelectChange(e.target.value)}
-              className="px-3 py-2 text-xs font-bold rounded-xl border border-amber-500/35 bg-zinc-900 text-yellow-300 focus:outline-none focus:border-amber-400"
-            >
-              {restaurants.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name} ({r.city})
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+        {/* Dedicated Tab: Store Wallet, Day-Closing Report & Past Daily Settlement Reports */}
+        {portalTab === 'settlements' && staffPerms.canViewPayouts && (
+          <div className="space-y-5">
+            {selectedBusiness && todayClosingReportSummary && (
+              <section className="p-5 sm:p-6 bg-[#081734] border border-[#d4af37]/40 rounded-2xl space-y-4 shadow-xl no-print">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-yellow-300 flex items-center gap-1.5">
+                      <Wallet className="w-4 h-4" />
+                      Store Owner Wallet &amp; Daily Closing Report
+                    </p>
+                    <h2 className="text-lg font-extrabold text-white mt-0.5">
+                      Pending Payable Balance: {formatPkr(storeWalletPendingBalancePkr)}
+                    </h2>
+                    <p className="text-xs text-[#fde68a]/85 mt-1">
+                      Registered Payout: {selectedBusiness.payoutAccountMethod || 'BANK'}
+                      {selectedBusiness.payoutBankName ? ` (${selectedBusiness.payoutBankName})` : ''} ·{' '}
+                      {selectedBusiness.payoutAccountTitle || selectedBusiness.name} ·{' '}
+                      <span className="font-mono text-white">
+                        {selectedBusiness.payoutAccountNumber || 'Update in Settings'}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-emerald-300 font-bold mt-1">
+                      Delivery Closing Time: {selectedBusiness.deliveryCloseTime || '22:30'} PKT ·
+                      Auto WhatsApp Report to {selectedBusiness.ownerPhone || 'Owner Mobile'}
+                      {selectedBusiness.lastClosingReportSentAt
+                        ? ` · Last sent: ${new Date(selectedBusiness.lastClosingReportSentAt).toLocaleString('en-PK')}`
+                        : ''}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={buildWhatsAppUrl(
+                        selectedBusiness.ownerPhone || appSettings?.whatsappNumber,
+                        todayClosingWhatsAppText
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-green-400 text-zinc-950 text-xs font-extrabold hover:brightness-105"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      Open Today&apos;s Closing Report on WhatsApp
+                    </a>
+                  </div>
+                </div>
 
-        {/* Dedicated Tab: Past Daily Settlement Reports */}
-        {portalTab === 'settlements' && (
-          <BusinessSettlementHistoryPanel
-            records={storeSettlementHistory}
-            storeName={selectedBusiness?.name}
-          />
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-xl bg-[#040d21] border border-[#d4af37]/25">
+                    <p className="text-[11px] font-bold text-[#fde68a]/80">Today&apos;s Orders</p>
+                    <p className="text-lg font-mono font-black text-white mt-0.5">
+                      {todayClosingReportSummary.totalOrdersCount}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#040d21] border border-[#d4af37]/25">
+                    <p className="text-[11px] font-bold text-[#fde68a]/80">Today Gross Sales</p>
+                    <p className="text-lg font-mono font-black text-yellow-300 mt-0.5">
+                      {formatPkr(todayClosingReportSummary.grossSubtotalPkr)}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#040d21] border border-rose-500/30">
+                    <p className="text-[11px] font-bold text-rose-300">
+                      Platform Fee ({activeFeePercent}%)
+                    </p>
+                    <p className="text-lg font-mono font-black text-rose-300 mt-0.5">
+                      -{formatPkr(todayClosingReportSummary.platformFeeCutPkr)}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#040d21] border border-emerald-400/35">
+                    <p className="text-[11px] font-bold text-emerald-300">Today Net Payable</p>
+                    <p className="text-lg font-mono font-black text-emerald-300 mt-0.5">
+                      {formatPkr(todayClosingReportSummary.netPayablePkr)}
+                    </p>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <BusinessSettlementHistoryPanel
+              records={storeSettlementHistory}
+              storeName={selectedBusiness?.name}
+            />
+          </div>
         )}
 
         {/* Dedicated Tab: Business Owner Advertising Studio */}
-        {portalTab === 'advertising' && selectedBusiness && onCreateAdCampaign && onCancelPendingAdCampaign && (
-          <BusinessAdvertisingPanel
-            restaurant={selectedBusiness}
-            menuItems={selectedMenu}
-            campaigns={storeAdCampaigns}
-            appSettings={appSettings}
-            pendingPayoutBalancePkr={reportSummary.netPayablePkr}
-            onCreateCampaign={onCreateAdCampaign}
-            onCancelPendingCampaign={onCancelPendingAdCampaign}
-          />
+        {portalTab === 'advertising' &&
+          !isStaffSession &&
+          selectedBusiness &&
+          onCreateAdCampaign &&
+          onCancelPendingAdCampaign && (
+            <BusinessAdvertisingPanel
+              restaurant={selectedBusiness}
+              menuItems={selectedMenu}
+              campaigns={storeAdCampaigns}
+              appSettings={appSettings}
+              pendingPayoutBalancePkr={reportSummary.netPayablePkr}
+              onCreateCampaign={onCreateAdCampaign}
+              onCancelPendingCampaign={onCancelPendingAdCampaign}
+            />
+          )}
+
+        {/* Dedicated Tab: Store Owner 1-Staff Member & Permissions */}
+        {portalTab === 'staff' && !isStaffSession && allowStoreStaffFeature && selectedBusiness && (
+          <section className="p-5 sm:p-6 bg-[#081734] border border-[#d4af37]/35 rounded-2xl space-y-5 shadow-xl no-print">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-yellow-400/15 border border-[#d4af37]/40 text-yellow-300 flex items-center justify-center shrink-0">
+                  <UserPlus className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-white">
+                    Store Staff Account (Maximum 1 Staff Member)
+                  </h2>
+                  <p className="text-xs text-[#fde68a]/85">
+                    Add 1 trusted staff member for {selectedBusiness.name} and choose exactly what they can access.
+                  </p>
+                </div>
+              </div>
+              {selectedBusiness.storeStaff && (
+                <button
+                  type="button"
+                  disabled={savingStaff}
+                  onClick={handleRemoveStoreStaff}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#040d21] border border-yellow-400/40 text-xs font-bold text-yellow-300 hover:bg-yellow-400/15 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Remove Staff
+                </button>
+              )}
+            </div>
+
+            <form onSubmit={handleSaveStoreStaff} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-[#fde68a] mb-1">
+                    Staff Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={staffName}
+                    onChange={(e) => setStaffName(e.target.value)}
+                    placeholder="e.g., Bilal Ahmed"
+                    className="w-full px-3.5 py-2.5 text-sm font-semibold bg-[#040d21] text-white rounded-xl border border-[#d4af37]/35 focus:outline-none focus:border-yellow-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#fde68a] mb-1">
+                    Staff Login Email *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    maxLength={120}
+                    value={staffEmail}
+                    onChange={(e) => setStaffEmail(e.target.value)}
+                    placeholder="staff@gmail.com"
+                    className="w-full px-3.5 py-2.5 text-sm font-semibold bg-[#040d21] text-white rounded-xl border border-[#d4af37]/35 focus:outline-none focus:border-yellow-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#fde68a] mb-1">
+                    Staff Mobile Number
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={30}
+                    value={staffPhone}
+                    onChange={(e) => setStaffPhone(e.target.value)}
+                    placeholder="+92 300 1234567"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono font-semibold bg-[#040d21] text-white rounded-xl border border-[#d4af37]/35 focus:outline-none focus:border-yellow-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#fde68a] mb-1">
+                    Staff Login ID (Used in Business Portal Login) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={30}
+                    value={staffLoginId}
+                    onChange={(e) => setStaffLoginId(e.target.value.toUpperCase())}
+                    placeholder="BSTF-101"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono font-bold uppercase bg-[#040d21] text-yellow-300 rounded-xl border border-[#d4af37]/45 focus:outline-none focus:border-yellow-400"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#040d21] border border-[#d4af37]/30 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={staffActive}
+                  onChange={(e) => setStaffActive(e.target.checked)}
+                  className="accent-yellow-400 w-4 h-4"
+                />
+                <span className="text-xs font-bold text-white">
+                  Staff Login Active (uncheck to temporarily block this staff member without deleting)
+                </span>
+              </label>
+
+              <div className="space-y-2.5">
+                <p className="text-xs font-extrabold text-yellow-300">
+                  Grant Store Permissions to This Staff Member
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      {
+                        key: 'canManageOrders',
+                        label: 'Accept, Reject & Prepare Live Orders',
+                      },
+                      {
+                        key: 'canVerifyRiderHandover',
+                        label: 'Check Rider HSP Card & Hand Off Orders',
+                      },
+                      {
+                        key: 'canManageMenu',
+                        label: 'Add / Edit Products & Stock Availability',
+                      },
+                      {
+                        key: 'canViewTodayIncome',
+                        label: "View Today's Income & Order Amounts",
+                      },
+                      {
+                        key: 'canManageStoreSettings',
+                        label: 'Edit Store Open/Close & Timings',
+                      },
+                      {
+                        key: 'canViewPayouts',
+                        label: 'View Sales Reports & Daily Settlements',
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <label
+                      key={item.key}
+                      className="flex items-center gap-2.5 p-3 rounded-xl bg-[#040d21] border border-[#d4af37]/25 hover:border-yellow-400/50 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={staffPermsDraft[item.key]}
+                        onChange={(e) =>
+                          setStaffPermsDraft((prev) => ({
+                            ...prev,
+                            [item.key]: e.target.checked,
+                          }))
+                        }
+                        className="accent-yellow-400 w-4 h-4 shrink-0"
+                      />
+                      <span className="text-xs font-semibold text-white">{item.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {staffError && (
+                <p className="text-xs font-bold text-yellow-200 bg-yellow-400/15 border border-yellow-400/40 rounded-xl px-3 py-2">
+                  {staffError}
+                </p>
+              )}
+              {staffNotice && (
+                <p className="text-xs font-bold text-yellow-300 bg-yellow-400/15 border border-[#d4af37]/45 rounded-xl px-3 py-2">
+                  {staffNotice}
+                </p>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingStaff}
+                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  {savingStaff
+                    ? 'Saving Staff...'
+                    : selectedBusiness.storeStaff
+                      ? 'Update Staff & Permissions'
+                      : 'Add Store Staff Member'}
+                </button>
+              </div>
+            </form>
+          </section>
         )}
 
-        {portalTab === 'operations' && (
-        <>
-
-        {/* Business Owner Cancellation & Rejection Policy Compliance Strip */}
-        <div className="p-4 sm:p-5 rounded-2xl bg-[#0E0E14] border border-amber-500/25 shadow-lg space-y-3 no-print">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-yellow-400 shrink-0" />
-              <h2 className="text-xs sm:text-sm font-extrabold text-white">
-                Business Owner Order Cancellation &amp; Rejection Policy
-              </h2>
+        {/* Store Policy Compliance Strip (Inside Settings View so Top Stays Ultra-Clean) */}
+        {portalTab === 'settings' && (
+          <div className="p-4 sm:p-5 rounded-2xl bg-[#081734] border border-[#d4af37]/30 shadow-lg space-y-3 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-yellow-400 shrink-0" />
+                <h2 className="text-xs sm:text-sm font-extrabold text-white">
+                  Store Owner Policy Compliance (English &amp; اردو)
+                </h2>
+              </div>
+              {onOpenPolicy && (
+                <button
+                  type="button"
+                  onClick={onOpenPolicy}
+                  className="text-xs font-extrabold text-yellow-300 hover:text-yellow-200 underline underline-offset-2 cursor-pointer"
+                >
+                  Read Full Policy (EN / اردو)
+                </button>
+              )}
             </div>
-            {onOpenPolicy && (
-              <button
-                type="button"
-                onClick={onOpenPolicy}
-                className="text-xs font-extrabold text-yellow-400 hover:text-yellow-300 underline underline-offset-2"
-              >
-                Read Full Partner Policy
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-            <div className="px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2">
-              <span className="text-zinc-400 font-semibold">Response SLA</span>
-              <span className="font-mono-tabular font-extrabold text-yellow-300">
-                Within {policy.businessResponseSlaMinutes} min
-              </span>
-            </div>
-            <div className="px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2">
-              <span className="text-zinc-400 font-semibold">This Month Cancellations</span>
-              <span
-                className={`font-mono-tabular font-extrabold ${
-                  monthlyBusinessCancellations > policy.businessMaxMonthlyCancellations
-                    ? 'text-rose-400'
-                    : monthlyBusinessCancellations >= policy.businessMaxMonthlyCancellations
-                      ? 'text-amber-300'
-                      : 'text-emerald-400'
-                }`}
-              >
-                {monthlyBusinessCancellations} / {policy.businessMaxMonthlyCancellations}
-              </span>
-            </div>
-            <div className="px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2">
-              <span className="text-zinc-400 font-semibold">Post-Accept Penalty</span>
-              <span className="font-mono-tabular font-extrabold text-rose-300">
-                {policy.businessCancelPenaltyPkr > 0
-                  ? `${formatPkr(policy.businessCancelPenaltyPkr)} / order`
-                  : 'Admin Warning'}
-              </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div className="px-3.5 py-2.5 rounded-xl bg-[#040d21] border border-[#d4af37]/25 flex items-center justify-between gap-2">
+                <span className="text-[#fde68a] font-semibold">Response SLA</span>
+                <span className="font-mono font-extrabold text-yellow-300 tabular-nums">
+                  Within {policy.businessResponseSlaMinutes} min
+                </span>
+              </div>
+              <div className="px-3.5 py-2.5 rounded-xl bg-[#040d21] border border-[#d4af37]/25 flex items-center justify-between gap-2">
+                <span className="text-[#fde68a] font-semibold">This Month Cancellations</span>
+                <span className="font-mono font-extrabold text-yellow-300 tabular-nums">
+                  {monthlyBusinessCancellations} / {policy.businessMaxMonthlyCancellations}
+                </span>
+              </div>
+              <div className="px-3.5 py-2.5 rounded-xl bg-[#040d21] border border-[#d4af37]/25 flex items-center justify-between gap-2">
+                <span className="text-[#fde68a] font-semibold">Post-Accept Penalty</span>
+                <span className="font-mono font-extrabold text-yellow-300 tabular-nums">
+                  {policy.businessCancelPenaltyPkr > 0
+                    ? `${formatPkr(policy.businessCancelPenaltyPkr)} / order`
+                    : 'Admin Warning'}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Selected Business Approval Banner */}
         {selectedBusiness?.approvalStatus === 'pending' && (
@@ -1834,7 +2322,7 @@ export function RestaurantPortal({
         )}
 
         {/* Business Profile (Auto-Save Store Photo & Category) + Opening / Closing Timings */}
-        {selectedBusiness && onUpdateBusinessDetails && (
+        {portalTab === 'settings' && staffPerms.canManageStoreSettings && selectedBusiness && onUpdateBusinessDetails && (
           <form
             onSubmit={handleSaveBusinessSchedule}
             className="p-5 sm:p-6 bg-[#0E0E14] border border-amber-500/30 rounded-2xl space-y-4 shadow-xl no-print"
@@ -2085,14 +2573,13 @@ export function RestaurantPortal({
           </form>
         )}
 
-        {/* Split Layout: Incoming Store Queue + Product & Image Manager */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Incoming Orders Queue */}
-          <section className="lg:col-span-5 space-y-4">
+        {/* Clean Dedicated Orders Queue (Primary Default View) */}
+        {portalTab === 'orders' && (
+          <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-extrabold text-white flex items-center gap-2">
                 <ChefHat className="w-5 h-5 text-yellow-400" />
-                Incoming Orders ({activeOrders.length})
+                Live Incoming &amp; Active Orders ({activeOrders.length})
               </h2>
               {businessBellCountdown !== null && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-yellow-300 font-mono-tabular">
@@ -2103,11 +2590,11 @@ export function RestaurantPortal({
             </div>
 
             {activeOrders.length === 0 ? (
-              <div className="p-8 bg-[#0E0E14] border border-zinc-800 rounded-2xl text-center text-sm font-semibold text-zinc-400">
+              <div className="p-8 bg-[#081734] border border-[#d4af37]/25 rounded-2xl text-center text-sm font-semibold text-[#fde68a]">
                 No active store orders right now. New customer orders ring every 15s until you accept or reject.
               </div>
             ) : (
-              <div className="space-y-3.5">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {activeOrders.map((ord) => {
                   const isAwaitingResponse = ord.status === 'placed';
                   const isRejectFormOpen = rejectingOrderId === ord.id;
@@ -2199,35 +2686,108 @@ export function RestaurantPortal({
                         </div>
                       )}
 
-                      {/* Step 3 / Step 4 Rider Dispatch Status inside Store Queue */}
+                      {/* Step 3 / Step 4: Mandatory HSP Rider ID Card Handover Verification */}
                       {!isAwaitingResponse && (
-                        ord.riderId && ord.riderName ? (
-                          <div className="px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 flex items-center justify-between gap-2 text-xs">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <Bike className="w-4 h-4 text-emerald-400 shrink-0" />
-                              <div className="min-w-0">
-                                <p className="font-extrabold text-emerald-300 truncate">
-                                  Rider Accepted: {ord.riderName}
-                                </p>
+                        ord.riderId && ord.riderName ? (() => {
+                          const matchedRider = riders.find((r) => r.id === ord.riderId);
+                          const riderPhoto = ord.riderPhoto || matchedRider?.selfiePhoto;
+                          const riderLoginId = ord.riderLoginId || matchedRider?.loginId || 'Pending ID';
+                          const isVerified = Boolean(ord.riderCardVerifiedByBusiness);
+                          const isVerifying = verifyingCardOrderId === ord.id;
+                          return (
+                            <div className="p-3.5 rounded-xl bg-[#040d21] border border-[#d4af37]/45 space-y-3 text-xs">
+                              <div className="flex items-start justify-between gap-2.5">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-14 h-14 rounded-xl overflow-hidden border-2 border-yellow-400/70 bg-[#0b204a] shrink-0 flex items-center justify-center">
+                                    {riderPhoto ? (
+                                      <img
+                                        src={riderPhoto}
+                                        alt={`${ord.riderName} photo`}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <User className="w-6 h-6 text-yellow-300/80" />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 space-y-0.5">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-yellow-300">
+                                      Check HSP Rider Card Before Handover
+                                    </p>
+                                    <p className="text-sm font-extrabold text-white truncate">
+                                      {ord.riderName}
+                                    </p>
+                                    <p className="font-mono text-[11px] text-[#fde68a] tabular-nums">
+                                      HSP App ID: <strong className="text-yellow-300">{riderLoginId}</strong> · Order{' '}
+                                      <strong className="text-white">#{ord.orderCode}</strong>
+                                    </p>
+                                    {ord.riderPhone && (
+                                      <p className="font-mono text-[11px] text-white/85 tabular-nums">
+                                        {ord.riderPhone}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
                                 {ord.riderPhone && (
-                                  <p className="font-mono-tabular text-[11px] text-zinc-300">
-                                    {ord.riderPhone}
-                                  </p>
+                                  <a
+                                    href={`tel:${ord.riderPhone.replace(/\s+/g, '')}`}
+                                    className="p-2 rounded-lg bg-yellow-400/15 border border-[#d4af37]/40 text-yellow-300 hover:bg-yellow-400 hover:text-zinc-950 transition-colors shrink-0"
+                                    aria-label="Call assigned rider"
+                                  >
+                                    <Phone className="w-3.5 h-3.5" />
+                                  </a>
                                 )}
                               </div>
+
+                              {/* Mandatory Rider Card Verification Checkbox / Button */}
+                              {(ord.status === 'confirmed' || ord.status === 'preparing') && (
+                                isVerified ? (
+                                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-yellow-400/15 border border-yellow-400/50 text-yellow-200 font-bold">
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <ShieldCheck className="w-4 h-4 text-yellow-300 shrink-0" />
+                                      HSP Rider Card Checked (Photo, App ID &amp; Order # Verified)
+                                    </span>
+                                    {ord.riderCardVerifiedByName && (
+                                      <span className="text-[10px] text-[#fde68a] shrink-0">
+                                        by {ord.riderCardVerifiedByName}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      isVerifying ||
+                                      !onVerifyRiderCardForOrder ||
+                                      !staffPerms.canVerifyRiderHandover
+                                    }
+                                    onClick={async () => {
+                                      if (!onVerifyRiderCardForOrder) return;
+                                      setVerifyingCardOrderId(ord.id);
+                                      try {
+                                        const verifier =
+                                          isStaffSession && activeStoreStaff
+                                            ? `${activeStoreStaff.name} (Staff)`
+                                            : selectedBusiness?.name || 'Store Owner';
+                                        await onVerifyRiderCardForOrder(ord.id, verifier);
+                                      } finally {
+                                        setVerifyingCardOrderId(null);
+                                      }
+                                    }}
+                                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-yellow-400/15 hover:bg-yellow-400/25 border border-yellow-400/60 text-yellow-200 font-extrabold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="w-4 h-4 text-yellow-300 shrink-0" />
+                                    {isVerifying
+                                      ? 'Confirming Rider Card Check...'
+                                      : !staffPerms.canVerifyRiderHandover
+                                        ? 'Rider Card Check Requires Permission'
+                                        : "Mark Rider's HSP Card Checked (ID, Photo & Order # Matched)"}
+                                  </button>
+                                )
+                              )}
                             </div>
-                            {ord.riderPhone && (
-                              <a
-                                href={`tel:${ord.riderPhone.replace(/\s+/g, '')}`}
-                                className="p-2 rounded-lg bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950 transition-colors shrink-0"
-                                aria-label="Call assigned rider"
-                              >
-                                <Phone className="w-3.5 h-3.5" />
-                              </a>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="px-3 py-2 rounded-xl bg-zinc-900 border border-amber-500/30 text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                          );
+                        })() : (
+                          <div className="px-3 py-2 rounded-xl bg-[#040d21] border border-[#d4af37]/30 text-xs font-semibold text-yellow-300 flex items-center gap-1.5">
                             <BellRing className="w-3.5 h-3.5 shrink-0" />
                             Notifying all available riders every 15s until accepted...
                           </div>
@@ -2327,7 +2887,7 @@ export function RestaurantPortal({
                       )}
 
                       <div className="flex flex-wrap gap-2 pt-1">
-                        {isAwaitingResponse && !isRejectFormOpen && (
+                        {isAwaitingResponse && !isRejectFormOpen && staffPerms.canManageOrders && (
                           <>
                             <button
                               type="button"
@@ -2340,7 +2900,7 @@ export function RestaurantPortal({
                                   setProcessingOrderId(null);
                                 }
                               }}
-                              className="flex-1 min-h-[44px] py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-50 transition-all"
+                              className="flex-1 min-h-[44px] py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-50 transition-all cursor-pointer"
                             >
                               {isBusy ? 'Accepting...' : 'Accept & Alert Riders'}
                             </button>
@@ -2352,17 +2912,17 @@ export function RestaurantPortal({
                                 setRejectionReasonText('');
                                 setRejectionError('');
                               }}
-                              className="min-h-[44px] py-2.5 px-4 rounded-xl bg-rose-500/15 border border-rose-500/45 text-rose-300 text-xs font-extrabold hover:bg-rose-500 hover:text-white disabled:opacity-50 transition-colors"
+                              className="min-h-[44px] py-2.5 px-4 rounded-xl bg-[#040d21] border border-yellow-400/45 text-yellow-200 text-xs font-extrabold hover:bg-yellow-400/20 disabled:opacity-50 transition-colors cursor-pointer"
                             >
                               Reject
                             </button>
                           </>
                         )}
-                        {ord.status === 'confirmed' && (
+                        {ord.status === 'confirmed' && staffPerms.canManageOrders && (
                           <button
                             type="button"
                             onClick={() => onUpdateOrderStatus(ord.id, 'preparing')}
-                            className="flex-1 min-h-[42px] py-2.5 px-3 rounded-xl bg-zinc-900 border border-amber-500/40 text-amber-300 text-xs font-extrabold hover:bg-amber-500/15 transition-colors"
+                            className="flex-1 min-h-[42px] py-2.5 px-3 rounded-xl bg-[#040d21] border border-[#d4af37]/45 text-yellow-300 text-xs font-extrabold hover:bg-yellow-400/15 transition-colors cursor-pointer"
                           >
                             Start Preparing
                           </button>
@@ -2370,14 +2930,26 @@ export function RestaurantPortal({
                         {(ord.status === 'confirmed' || ord.status === 'preparing') && ord.riderId && (
                           <button
                             type="button"
+                            disabled={
+                              !staffPerms.canVerifyRiderHandover ||
+                              (requireRiderCardCheck && !ord.riderCardVerifiedByBusiness)
+                            }
                             onClick={() => onUpdateOrderStatus(ord.id, 'picked_up')}
-                            className="flex-1 min-h-[42px] py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 inline-flex items-center justify-center gap-1.5 transition-all"
+                            className="flex-1 min-h-[42px] py-2.5 px-3 rounded-xl bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                            title={
+                              requireRiderCardCheck && !ord.riderCardVerifiedByBusiness
+                                ? "Check and mark the Rider's HSP Card verified before handing over the order"
+                                : 'Hand off order to verified HSP Rider'
+                            }
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            Hand Off to Rider (Picked Up)
+                            {requireRiderCardCheck && !ord.riderCardVerifiedByBusiness
+                              ? 'Check Rider Card First to Hand Off'
+                              : 'Hand Off to Rider (Picked Up)'}
                           </button>
                         )}
                         {(ord.status === 'confirmed' || ord.status === 'preparing') &&
+                          staffPerms.canManageOrders &&
                           emergencyCancelOrderId !== ord.id && (
                             <button
                               type="button"
@@ -2387,7 +2959,7 @@ export function RestaurantPortal({
                                 setEmergencyAckChecked(false);
                                 setEmergencyError('');
                               }}
-                              className="min-h-[42px] py-2 px-3 rounded-xl bg-zinc-900 border border-rose-500/35 text-rose-300 text-xs font-bold hover:bg-rose-500/15 transition-colors"
+                              className="min-h-[42px] py-2 px-3 rounded-xl bg-[#040d21] border border-[#d4af37]/30 text-[#fde68a] text-xs font-bold hover:border-yellow-400 transition-colors cursor-pointer"
                             >
                               Emergency Cancel
                             </button>
@@ -2506,9 +3078,11 @@ export function RestaurantPortal({
               </div>
             )}
           </section>
+        )}
 
-          {/* Product Catalog Builder & Image Uploader */}
-          <section className="lg:col-span-7 space-y-5">
+        {/* Dedicated Extra Option View: Product Catalog & Menu Manager */}
+        {portalTab === 'catalog' && staffPerms.canManageMenu && (
+          <section className="space-y-5">
             <div className="p-6 bg-[#0E0E14] border border-zinc-800 rounded-2xl space-y-5 shadow-xl no-print">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -3018,9 +3592,10 @@ export function RestaurantPortal({
               </div>
             </div>
           </section>
-        </div>
+        )}
 
-        {/* Business Sale Orders & Daily / Monthly Reports Section */}
+        {/* Dedicated Extra Option View: Business Sale Orders & Daily / Monthly Reports */}
+        {portalTab === 'reports' && staffPerms.canViewPayouts && (
         <section className="bg-[#0E0E14] border border-amber-500/30 rounded-2xl overflow-hidden shadow-xl no-print">
           <div className="p-5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -3367,8 +3942,164 @@ export function RestaurantPortal({
             </div>
           )}
         </section>
-        </>
         )}
+
+        {/* ALL EXTRA STORE OWNER OPTIONS — NEATLY ORGANIZED AT BOTTOM OF THE STORE APP */}
+        <section className="p-4 sm:p-5 rounded-2xl bg-[#081734] border border-[#d4af37]/35 shadow-xl space-y-3.5 no-print">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-yellow-300">
+                Store Options &amp; Extra Tools
+              </h2>
+              <p className="text-xs text-[#fde68a]/80">
+                Quickly switch between Today&apos;s Orders, Menu, 1-Staff Permissions, Settings, Reports, Settlements &amp; Policies.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => playOrderReceivedSound(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#040d21] border border-[#d4af37]/30 text-xs font-bold text-yellow-200 hover:border-yellow-400 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-yellow-400" />
+              Test Alert Sound
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setPortalTab('orders')}
+              className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                portalTab === 'orders'
+                  ? 'bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 border-yellow-300 font-extrabold'
+                  : 'bg-[#040d21] text-white border-[#d4af37]/25 hover:border-yellow-400/60 font-bold'
+              }`}
+            >
+              <ChefHat className="w-4 h-4 shrink-0" />
+              <span className="text-xs truncate">Today &amp; Orders ({activeOrders.length})</span>
+            </button>
+
+            {staffPerms.canManageMenu && (
+              <button
+                type="button"
+                onClick={() => setPortalTab('catalog')}
+                className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  portalTab === 'catalog'
+                    ? 'bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 border-yellow-300 font-extrabold'
+                    : 'bg-[#040d21] text-white border-[#d4af37]/25 hover:border-yellow-400/60 font-bold'
+                }`}
+              >
+                <Tag className="w-4 h-4 shrink-0" />
+                <span className="text-xs truncate">Menu &amp; Products ({selectedMenu.length})</span>
+              </button>
+            )}
+
+            {!isStaffSession && allowStoreStaffFeature && (
+              <button
+                type="button"
+                onClick={() => setPortalTab('staff')}
+                className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  portalTab === 'staff'
+                    ? 'bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 border-yellow-300 font-extrabold'
+                    : 'bg-[#040d21] text-white border-[#d4af37]/25 hover:border-yellow-400/60 font-bold'
+                }`}
+              >
+                <Users className="w-4 h-4 shrink-0" />
+                <span className="text-xs truncate">
+                  Store Staff ({selectedBusiness?.storeStaff ? '1/1' : '0/1'})
+                </span>
+              </button>
+            )}
+
+            {staffPerms.canManageStoreSettings && (
+              <button
+                type="button"
+                onClick={() => setPortalTab('settings')}
+                className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  portalTab === 'settings'
+                    ? 'bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 border-yellow-300 font-extrabold'
+                    : 'bg-[#040d21] text-white border-[#d4af37]/25 hover:border-yellow-400/60 font-bold'
+                }`}
+              >
+                <Settings className="w-4 h-4 shrink-0" />
+                <span className="text-xs truncate">Store Settings &amp; Timings</span>
+              </button>
+            )}
+
+            {staffPerms.canViewPayouts && (
+              <button
+                type="button"
+                onClick={() => setPortalTab('reports')}
+                className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  portalTab === 'reports'
+                    ? 'bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 border-yellow-300 font-extrabold'
+                    : 'bg-[#040d21] text-white border-[#d4af37]/25 hover:border-yellow-400/60 font-bold'
+                }`}
+              >
+                <Receipt className="w-4 h-4 shrink-0" />
+                <span className="text-xs truncate">Sales Reports</span>
+              </button>
+            )}
+
+            {staffPerms.canViewPayouts && (
+              <button
+                type="button"
+                onClick={() => setPortalTab('settlements')}
+                className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  portalTab === 'settlements'
+                    ? 'bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 border-yellow-300 font-extrabold'
+                    : 'bg-[#040d21] text-white border-[#d4af37]/25 hover:border-yellow-400/60 font-bold'
+                }`}
+              >
+                <Banknote className="w-4 h-4 shrink-0" />
+                <span className="text-xs truncate">
+                  Settlements ({storeSettlementHistory.length})
+                </span>
+              </button>
+            )}
+
+            {!isStaffSession && (
+              <button
+                type="button"
+                onClick={() => setPortalTab('advertising')}
+                className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  portalTab === 'advertising'
+                    ? 'bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 border-yellow-300 font-extrabold'
+                    : 'bg-[#040d21] text-white border-[#d4af37]/25 hover:border-yellow-400/60 font-bold'
+                }`}
+              >
+                <Megaphone className="w-4 h-4 shrink-0" />
+                <span className="text-xs truncate">
+                  Promote &amp; Ads {storeLiveAdsCount > 0 ? `(${storeLiveAdsCount})` : ''}
+                </span>
+              </button>
+            )}
+
+            {onOpenPolicy && (
+              <button
+                type="button"
+                onClick={onOpenPolicy}
+                className="flex items-center gap-2.5 p-3 rounded-xl border bg-[#040d21] text-yellow-200 border-[#d4af37]/30 hover:border-yellow-400 font-bold text-left cursor-pointer"
+              >
+                <FileText className="w-4 h-4 shrink-0 text-yellow-400" />
+                <span className="text-xs truncate">Store Policy (EN / اردو)</span>
+              </button>
+            )}
+
+            {!isStaffSession && canSelfRegisterBusiness && (
+              <button
+                type="button"
+                onClick={() => setShowNewRestaurantForm((v) => !v)}
+                className="flex items-center gap-2.5 p-3 rounded-xl border bg-[#040d21] text-yellow-300 border-[#d4af37]/35 hover:border-yellow-400 font-bold text-left cursor-pointer"
+              >
+                <Store className="w-4 h-4 shrink-0 text-yellow-400" />
+                <span className="text-xs truncate">
+                  {showNewRestaurantForm ? 'Close Add Store Form' : 'Register New Store'}
+                </span>
+              </button>
+            )}
+          </div>
+        </section>
       </div>
 
       {/* Customer Payment Proof Screenshot Verification Modal */}

@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Smartphone,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -60,6 +61,8 @@ interface CheckoutDrawerProps {
   appSettings?: AppSettings;
   savedAddresses?: SavedAddress[];
   defaultCustomerPhone?: string;
+  customerCode?: string;
+  walletBalancePkr?: number;
   onOpenPolicy?: () => void;
   onUpdateQty: (menuItemId: string, delta: number) => void;
   onClearCart: () => void;
@@ -74,6 +77,8 @@ interface CheckoutDrawerProps {
     deliveryFeePkr: number;
     tipPkr: number;
     riderEarningPkr: number;
+    walletUsedPkr?: number;
+    cashDueAfterWalletPkr?: number;
     paymentMethod: PaymentMethod;
     paymentRef?: string;
     paymentProofImage?: string;
@@ -97,6 +102,8 @@ export function CheckoutDrawer({
   appSettings,
   savedAddresses = [],
   defaultCustomerPhone,
+  customerCode,
+  walletBalancePkr = 0,
   onOpenPolicy,
   onUpdateQty,
   onClearCart,
@@ -130,6 +137,7 @@ export function CheckoutDrawer({
   const [customTip, setCustomTip] = useState<string>('');
 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
+  const [useWalletBalance, setUseWalletBalance] = useState<boolean>(false);
   const [walletNumber, setWalletNumber] = useState('03001234567');
   const [cardLast4, setCardLast4] = useState('4242');
   const [paymentRefInput, setPaymentRefInput] = useState('');
@@ -204,6 +212,10 @@ export function CheckoutDrawer({
   const riderEarningPkr = calculateRiderDeliveryEarningPkr(distanceKm, rates);
   const safeTip = Math.max(0, Math.round(tipPkr || 0));
   const total = subtotal + deliveryFee + safeTip;
+  const availableWalletPkr = Math.max(0, Math.floor(walletBalancePkr || 0));
+  const walletUsedPkr = useWalletBalance && availableWalletPkr > 0 ? Math.min(availableWalletPkr, total) : 0;
+  const payableAfterWallet = Math.max(0, total - walletUsedPkr);
+  const isFullyCoveredByWallet = walletUsedPkr > 0 && payableAfterWallet === 0;
 
   const handlePinChange = (coords: LatLng) => {
     setPinnedLocation(coords);
@@ -277,14 +289,16 @@ export function CheckoutDrawer({
       setError('Please enter your name, phone number, and delivery address.');
       return;
     }
+    const effectivePaymentMethod: PaymentMethod = isFullyCoveredByWallet ? 'WALLET' : paymentMethod;
     if (
-      (paymentMethod === 'JAZZCASH' || paymentMethod === 'EASYPAISA') &&
+      !isFullyCoveredByWallet &&
+      (effectivePaymentMethod === 'JAZZCASH' || effectivePaymentMethod === 'EASYPAISA') &&
       walletNumber.replace(/\D/g, '').length < 11
     ) {
       setError('Enter a valid 11-digit Pakistani mobile wallet number (03XXXXXXXXX).');
       return;
     }
-    if (paymentMethod !== 'COD' && !paymentProofImage) {
+    if (!isFullyCoveredByWallet && effectivePaymentMethod !== 'COD' && !paymentProofImage) {
       setError(
         'Please attach your payment proof screenshot after transferring to the official HSP delivery account.'
       );
@@ -295,14 +309,16 @@ export function CheckoutDrawer({
     try {
       const cleanedRef = paymentRefInput.trim().slice(0, 80);
       const paymentRef =
-        paymentMethod === 'COD'
-          ? undefined
-          : cleanedRef ||
-            (paymentMethod === 'JAZZCASH'
-              ? `JC-${Date.now().toString().slice(-8)}`
-              : paymentMethod === 'EASYPAISA'
-                ? `EP-${Date.now().toString().slice(-8)}`
-                : `BANK-${cardLast4 || 'TRF'}-${Date.now().toString().slice(-4)}`);
+        effectivePaymentMethod === 'WALLET'
+          ? `WALLET-${Date.now().toString().slice(-6)}`
+          : effectivePaymentMethod === 'COD'
+            ? undefined
+            : cleanedRef ||
+              (effectivePaymentMethod === 'JAZZCASH'
+                ? `JC-${Date.now().toString().slice(-8)}`
+                : effectivePaymentMethod === 'EASYPAISA'
+                  ? `EP-${Date.now().toString().slice(-8)}`
+                  : `BANK-${cardLast4 || 'TRF'}-${Date.now().toString().slice(-4)}`);
 
       await onPlaceOrder({
         customerName: customerName.trim(),
@@ -315,9 +331,14 @@ export function CheckoutDrawer({
         deliveryFeePkr: deliveryFee,
         tipPkr: safeTip,
         riderEarningPkr,
-        paymentMethod,
+        walletUsedPkr,
+        cashDueAfterWalletPkr: payableAfterWallet,
+        paymentMethod: effectivePaymentMethod,
         paymentRef,
-        paymentProofImage: paymentMethod !== 'COD' ? paymentProofImage : undefined,
+        paymentProofImage:
+          !isFullyCoveredByWallet && effectivePaymentMethod !== 'COD'
+            ? paymentProofImage
+            : undefined,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to place order. Please try again.');
@@ -335,6 +356,7 @@ export function CheckoutDrawer({
             <h2 className="text-lg font-extrabold text-white">Checkout · {restaurant.name}</h2>
             <p className="text-xs font-bold text-amber-400">
               {cityConfig.name} · Distance: {distanceKm.toFixed(1)} km · Est. {restaurant.deliveryTimeMin} mins
+              {customerCode ? ` · ID: ${customerCode}` : ''}
             </p>
           </div>
           <button
@@ -511,16 +533,67 @@ export function CheckoutDrawer({
             </div>
           </section>
 
+          {/* HSP App Wallet Credit Toggle */}
+          {availableWalletPkr > 0 && (
+            <section className="p-4 rounded-2xl bg-emerald-950/35 border border-emerald-400/40 space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-400/20 text-emerald-300 flex items-center justify-center shrink-0">
+                    <Wallet className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-extrabold text-emerald-300">
+                      Use HSP Wallet Balance
+                    </p>
+                    <p className="text-xs text-slate-300">
+                      Available credit: <strong className="text-amber-300">{formatPkr(availableWalletPkr)}</strong>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUseWalletBalance((prev) => !prev)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all ${
+                    useWalletBalance
+                      ? 'bg-emerald-400 text-zinc-950 shadow-sm'
+                      : 'bg-zinc-900 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/15'
+                  }`}
+                >
+                  {useWalletBalance ? 'Applied ✓' : 'Apply Wallet'}
+                </button>
+              </div>
+              {useWalletBalance && (
+                <div className="px-3 py-2 rounded-xl bg-black/40 border border-emerald-400/25 text-xs flex items-center justify-between">
+                  <span className="text-emerald-200 font-semibold">
+                    {isFullyCoveredByWallet
+                      ? 'Your HSP Wallet covers 100% of this order!'
+                      : `Wallet deducts ${formatPkr(walletUsedPkr)} — remaining payable:`}
+                  </span>
+                  <span className="font-mono-tabular font-extrabold text-amber-300">
+                    {isFullyCoveredByWallet ? 'Rs. 0 Due' : formatPkr(payableAfterWallet)}
+                  </span>
+                </div>
+              )}
+            </section>
+          )}
+
           {/* Payment Method */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-extrabold text-white">2. Payment Method</h3>
+              <h3 className="text-sm font-extrabold text-white">
+                2. {isFullyCoveredByWallet ? 'Payment Covered by HSP Wallet' : 'Payment Method'}
+              </h3>
               <span className="text-xs text-yellow-400 font-bold inline-flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 Verified Gateway
               </span>
             </div>
 
+            {isFullyCoveredByWallet ? (
+              <div className="p-4 rounded-xl border border-emerald-400/50 bg-emerald-950/30 text-xs text-emerald-200 font-semibold">
+                Full bill of <strong className="text-amber-300">{formatPkr(total)}</strong> will be paid automatically from your HSP App Wallet. No cash or screenshot needed!
+              </div>
+            ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {enabledPaymentMethods.includes('COD') && (
                 <button
@@ -598,8 +671,9 @@ export function CheckoutDrawer({
                 </button>
               )}
             </div>
+            )}
 
-            {paymentMethod !== 'COD' && (
+            {!isFullyCoveredByWallet && paymentMethod !== 'COD' && (
               <div className="p-4 rounded-2xl bg-[#12121A] border border-amber-500/40 space-y-3.5">
                 <div className="space-y-1">
                   <p className="text-xs font-extrabold text-yellow-300 flex items-center gap-1.5">
@@ -607,8 +681,8 @@ export function CheckoutDrawer({
                     Official HSP delivery Receiving Account ({paymentMethod === 'CARD' ? 'Bank / Card Transfer' : paymentMethod})
                   </p>
                   <p className="text-[11px] text-zinc-400">
-                    Transfer exact total{' '}
-                    <span className="font-mono-tabular font-bold text-white">{formatPkr(total)}</span>{' '}
+                    Transfer exact payable{' '}
+                    <span className="font-mono-tabular font-bold text-white">{formatPkr(payableAfterWallet)}</span>{' '}
                     to the account below, then attach your payment screenshot (required).
                   </p>
                 </div>
@@ -891,9 +965,21 @@ export function CheckoutDrawer({
                   <span className="font-mono-tabular">+{formatPkr(safeTip)}</span>
                 </div>
               )}
+              {walletUsedPkr > 0 && (
+                <div className="flex justify-between text-emerald-300 font-bold">
+                  <span>HSP App Wallet Applied</span>
+                  <span className="font-mono-tabular">-{formatPkr(walletUsedPkr)}</span>
+                </div>
+              )}
               <div className="pt-2.5 border-t border-amber-500/25 flex justify-between font-extrabold text-white text-base">
-                <span>Total Payable ({paymentMethod})</span>
-                <span className="font-mono-tabular text-yellow-400">{formatPkr(total)}</span>
+                <span>
+                  {isFullyCoveredByWallet
+                    ? 'Total Payable (Paid via HSP Wallet)'
+                    : `Total Payable (${paymentMethod})`}
+                </span>
+                <span className="font-mono-tabular text-yellow-400">
+                  {formatPkr(payableAfterWallet)}
+                </span>
               </div>
             </div>
           </section>
@@ -946,7 +1032,9 @@ export function CheckoutDrawer({
             <CheckCircle2 className="w-4 h-4 stroke-[2.5]" />
             {submitting
               ? 'Placing Order...'
-              : `Confirm ${paymentMethod === 'COD' ? 'Cash on Delivery' : paymentMethod} Order · ${formatPkr(total)}`}
+              : isFullyCoveredByWallet
+                ? `Confirm HSP Wallet Order · ${formatPkr(total)} Paid`
+                : `Confirm ${paymentMethod === 'COD' ? 'Cash on Delivery' : paymentMethod} Order · ${formatPkr(payableAfterWallet)}`}
           </button>
         </div>
       </div>

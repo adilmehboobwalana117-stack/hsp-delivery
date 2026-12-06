@@ -44,20 +44,32 @@ service cloud.firestore {
       );
     }
 
+    function isWalletOperator() {
+      return isAdmin() || (
+        isVerified() &&
+        request.auth.token.email is string &&
+        exists(/databases/$(database)/documents/walletOperators/$(request.auth.token.email.lower())) &&
+        get(/databases/$(database)/documents/walletOperators/$(request.auth.token.email.lower())).data.active == true
+      );
+    }
+
     // Validation Blueprints
-    function isValidUserProfile(data) {
+    function isValidUserProfile(data, targetUid) {
       return data.keys().hasAll(['uid', 'displayName', 'city', 'language', 'role']) &&
         data.keys().hasOnly([
-          'uid', 'displayName', 'email', 'phone', 'city', 'language', 'role',
+          'uid', 'displayName', 'email', 'phone', 'customerCode', 'walletBalancePkr',
+          'city', 'language', 'role',
           'savedAddresses', 'createdAt', 'updatedAt'
         ]) &&
-        data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128 &&
+        data.uid is string && data.uid == targetUid && data.uid.size() <= 128 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
         data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
         data.language in ['en', 'ur'] &&
         data.role in ['customer', 'restaurant', 'rider', 'staff', 'admin'] &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('customerCode' in data) || (data.customerCode is string && data.customerCode.size() >= 4 && data.customerCode.size() <= 32)) &&
+        (!('walletBalancePkr' in data) || (data.walletBalancePkr is number && data.walletBalancePkr >= 0 && data.walletBalancePkr <= 5000000)) &&
         (!('savedAddresses' in data) || (
           data.savedAddresses is list &&
           data.savedAddresses.size() <= 10 &&
@@ -96,6 +108,7 @@ service cloud.firestore {
           'freeDelivery', 'freeDeliveryMinOrderPkr',
           'useCustomDeliveryRates', 'customBaseKm', 'customBaseFeePkr', 'customExtraPerKmPkr',
           'suspendedUntil', 'suspendedAt', 'suspensionReason', 'suspendedByEmail',
+          'storeStaff', 'lastClosingReportDate', 'lastClosingReportSentAt',
           'menuItems',
           'createdAt', 'updatedAt'
         ]) &&
@@ -142,6 +155,14 @@ service cloud.firestore {
         (!('businessCloseTime' in data) || isValidTimeHHMM(data.businessCloseTime)) &&
         (!('deliveryOpenTime' in data) || isValidTimeHHMM(data.deliveryOpenTime)) &&
         (!('deliveryCloseTime' in data) || isValidTimeHHMM(data.deliveryCloseTime)) &&
+        (!('storeStaff' in data) || data.storeStaff == null || (
+          data.storeStaff is map &&
+          data.storeStaff.name is string && data.storeStaff.name.size() >= 2 && data.storeStaff.name.size() <= 100 &&
+          data.storeStaff.email is string && data.storeStaff.email.size() >= 5 && data.storeStaff.email.size() <= 160 &&
+          data.storeStaff.loginId is string && data.storeStaff.loginId.size() >= 3 && data.storeStaff.loginId.size() <= 32 &&
+          data.storeStaff.active is bool &&
+          data.storeStaff.permissions is map
+        )) &&
         (!('menuItems' in data) || (
           data.menuItems is list &&
           data.menuItems.size() <= 120 &&
@@ -160,6 +181,8 @@ service cloud.firestore {
             )
           )
         )) &&
+        (!('lastClosingReportDate' in data) || (data.lastClosingReportDate is string && data.lastClosingReportDate.size() <= 20)) &&
+        (!('lastClosingReportSentAt' in data) || (data.lastClosingReportSentAt is string && data.lastClosingReportSentAt.size() <= 40)) &&
         (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
@@ -222,16 +245,19 @@ service cloud.firestore {
           'deliveryAddress', 'deliveryLat', 'deliveryLng'
         ]) &&
         data.keys().hasOnly([
-          'orderCode', 'customerId', 'customerName', 'customerPhone',
+          'orderCode', 'customerId', 'customerCode', 'customerName', 'customerPhone',
           'restaurantId', 'restaurantName', 'restaurantOwnerId', 'restaurantOwnerEmail',
           'restaurantLat', 'restaurantLng',
           'city', 'items', 'subtotalPkr', 'deliveryFeePkr', 'tipPkr', 'riderEarningPkr', 'totalPkr',
+          'walletUsedPkr', 'cashDueAfterWalletPkr', 'cancelledRefundCreditedToWallet', 'cancelledRefundAmountPkr',
           'paymentMethod', 'paymentStatus', 'paymentRef', 'paymentProofImage', 'status',
           'awaitingRiderDispatch', 'acceptedByBusinessAt', 'rejectedByBusinessAt', 'rejectionReason',
           'cancelledBy', 'cancelledAt', 'cancellationReason',
           'riderAcceptedAt', 'pickedUpAt',
           'deliveryAddress', 'deliveryNotes', 'deliveryLat', 'deliveryLng',
-          'riderId', 'riderName', 'riderPhone', 'riderEmail', 'riderLat', 'riderLng',
+          'riderId', 'riderName', 'riderPhone', 'riderEmail', 'riderPhoto', 'riderLoginId', 'riderCnic',
+          'riderCardVerifiedByBusiness', 'riderCardVerifiedAt', 'riderCardVerifiedByName',
+          'riderLat', 'riderLng',
           'etaMinutes', 'distanceKm', 'driverRating', 'driverReview', 'driverTags',
           'officeSettled', 'officeSettledAt',
           'orderSource', 'whatsappItemPhoto', 'whatsappItemNote', 'whatsappOrderLink',
@@ -241,6 +267,7 @@ service cloud.firestore {
         ]) &&
         data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 32 &&
         data.customerId is string && data.customerId.size() <= 128 &&
+        (!('customerCode' in data) || (data.customerCode is string && data.customerCode.size() <= 32)) &&
         data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
         data.restaurantId is string && data.restaurantId.size() <= 128 &&
         data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 120 &&
@@ -254,8 +281,12 @@ service cloud.firestore {
         (!('deliveryFeePkr' in data) || (data.deliveryFeePkr is number && data.deliveryFeePkr >= 0 && data.deliveryFeePkr <= 50000)) &&
         (!('tipPkr' in data) || (data.tipPkr is number && data.tipPkr >= 0 && data.tipPkr <= 50000)) &&
         (!('riderEarningPkr' in data) || (data.riderEarningPkr is number && data.riderEarningPkr >= 0 && data.riderEarningPkr <= 50000)) &&
+        (!('walletUsedPkr' in data) || (data.walletUsedPkr is number && data.walletUsedPkr >= 0 && data.walletUsedPkr <= 500000)) &&
+        (!('cashDueAfterWalletPkr' in data) || (data.cashDueAfterWalletPkr is number && data.cashDueAfterWalletPkr >= 0 && data.cashDueAfterWalletPkr <= 500000)) &&
+        (!('cancelledRefundCreditedToWallet' in data) || data.cancelledRefundCreditedToWallet is bool) &&
+        (!('cancelledRefundAmountPkr' in data) || (data.cancelledRefundAmountPkr is number && data.cancelledRefundAmountPkr >= 0 && data.cancelledRefundAmountPkr <= 500000)) &&
         data.totalPkr is number && data.totalPkr > 0 && data.totalPkr <= 500000 &&
-        data.paymentMethod in ['COD', 'JAZZCASH', 'EASYPAISA', 'CARD'] &&
+        data.paymentMethod in ['COD', 'JAZZCASH', 'EASYPAISA', 'CARD', 'WALLET'] &&
         (!('paymentStatus' in data) || data.paymentStatus in ['pending_cod', 'paid', 'refunded']) &&
         data.status in ['placed', 'confirmed', 'preparing', 'picked_up', 'on_the_way', 'delivered', 'cancelled'] &&
         (!('cancelledBy' in data) || data.cancelledBy in ['customer', 'business', 'admin']) &&
@@ -264,6 +295,12 @@ service cloud.firestore {
         data.deliveryLat is number && data.deliveryLng is number &&
         (!('paymentProofImage' in data) || (data.paymentProofImage is string && data.paymentProofImage.size() <= 120000)) &&
         (!('whatsappItemPhoto' in data) || (data.whatsappItemPhoto is string && data.whatsappItemPhoto.size() <= 120000)) &&
+        (!('riderPhoto' in data) || (data.riderPhoto is string && data.riderPhoto.size() <= 120000)) &&
+        (!('riderLoginId' in data) || (data.riderLoginId is string && data.riderLoginId.size() <= 32)) &&
+        (!('riderCnic' in data) || (data.riderCnic is string && data.riderCnic.size() <= 25)) &&
+        (!('riderCardVerifiedByBusiness' in data) || data.riderCardVerifiedByBusiness is bool) &&
+        (!('riderCardVerifiedAt' in data) || (data.riderCardVerifiedAt is string && data.riderCardVerifiedAt.size() <= 40)) &&
+        (!('riderCardVerifiedByName' in data) || (data.riderCardVerifiedByName is string && data.riderCardVerifiedByName.size() <= 100)) &&
         (!('driverRating' in data) || (data.driverRating is number && data.driverRating >= 1 && data.driverRating <= 5)) &&
         (!('driverTags' in data) || (data.driverTags is list && data.driverTags.size() <= 8));
     }
@@ -285,8 +322,9 @@ service cloud.firestore {
 
     function isValidSupportMessage(data) {
       return data.keys().hasAll(['userId', 'senderName', 'senderRole', 'text', 'createdAt']) &&
-        data.keys().hasOnly(['userId', 'senderName', 'senderRole', 'orderCode', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'customerCode', 'senderName', 'senderRole', 'orderCode', 'text', 'createdAt']) &&
         data.userId is string && data.userId.size() <= 128 &&
+        (!('customerCode' in data) || (data.customerCode is string && data.customerCode.size() <= 32)) &&
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
         data.senderRole in ['customer', 'support'] &&
         data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
@@ -294,10 +332,32 @@ service cloud.firestore {
         (!('orderCode' in data) || (data.orderCode is string && data.orderCode.size() <= 32));
     }
 
+    function isValidWalletTransaction(data) {
+      return data.keys().hasAll([
+          'userId', 'customerCode', 'customerName', 'type', 'amountPkr',
+          'balanceAfterPkr', 'reason', 'performedByName', 'performedByRole', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'customerCode', 'customerName', 'type', 'amountPkr',
+          'balanceAfterPkr', 'reason', 'orderCode', 'performedByName', 'performedByRole', 'createdAt'
+        ]) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.customerCode is string && data.customerCode.size() >= 4 && data.customerCode.size() <= 32 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+        data.type in ['credit', 'debit'] &&
+        data.amountPkr is number && data.amountPkr > 0 && data.amountPkr <= 500000 &&
+        data.balanceAfterPkr is number && data.balanceAfterPkr >= 0 && data.balanceAfterPkr <= 5000000 &&
+        data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 200 &&
+        (!('orderCode' in data) || (data.orderCode is string && data.orderCode.size() <= 32)) &&
+        data.performedByName is string && data.performedByName.size() >= 1 && data.performedByName.size() <= 100 &&
+        data.performedByRole in ['admin', 'accountant', 'customer'] &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
     function isValidRider(data) {
       return data.keys().hasAll(['name', 'phone', 'city', 'vehicleType', 'vehiclePlate', 'status', 'createdAt']) &&
         data.keys().hasOnly([
-          'name', 'email', 'phone', 'cnic', 'idFrontPhoto', 'idBackPhoto',
+          'name', 'email', 'phone', 'cnic', 'selfiePhoto', 'idFrontPhoto', 'idBackPhoto',
           'approvalStatus', 'riderPolicyAccepted', 'riderPolicyAcceptedAt', 'applicantUid',
           'city', 'vehicleType', 'vehiclePlate',
           'loginId', 'monthlySalaryPkr', 'walletBonusPkr',
@@ -314,6 +374,7 @@ service cloud.firestore {
         data.status in ['available', 'on_delivery', 'offline'] &&
         data.createdAt is string && data.createdAt.size() <= 40 &&
         (!('cnic' in data) || (data.cnic is string && data.cnic.size() <= 25)) &&
+        (!('selfiePhoto' in data) || (data.selfiePhoto is string && data.selfiePhoto.size() <= 120000)) &&
         (!('idFrontPhoto' in data) || (data.idFrontPhoto is string && data.idFrontPhoto.size() <= 120000)) &&
         (!('idBackPhoto' in data) || (data.idBackPhoto is string && data.idBackPhoto.size() <= 120000)) &&
         (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
@@ -407,11 +468,14 @@ service cloud.firestore {
           'customerLateCancelFeePkr',
           'customerRefundWindowHours',
           'customerPolicyRules',
+          'customerPolicyRulesUr',
           'businessResponseSlaMinutes',
           'businessMaxMonthlyCancellations',
           'businessCancelPenaltyPkr',
           'businessPolicyRules',
+          'businessPolicyRulesUr',
           'riderPolicyRules',
+          'riderPolicyRulesUr',
           'playAndroidPackageName',
           'playSha256Fingerprint',
           'playDeveloperName',
@@ -424,6 +488,15 @@ service cloud.firestore {
           'acceptingOrders',
           'whatsappOrdersEnabled',
           'businessRegistrationEnabled',
+          'requireRiderCardCheckBeforeHandover',
+          'showRiderPhotoToCustomers',
+          'allowStoreOwnerStaff',
+          'riderSelfRegistrationEnabled',
+          'requireRiderSelfieOnRegistration',
+          'maxActiveOrdersPerRider',
+          'riderCodCashLimitPkr',
+          'orderAutoAlertMinutes',
+          'customerCareHelpline',
           'codEnabled',
           'jazzCashEnabled',
           'easyPaisaEnabled',
@@ -435,6 +508,7 @@ service cloud.firestore {
           'legalBusinessAddress',
           'minimumAgeYears',
           'termsOfServiceRules',
+          'termsOfServiceRulesUr',
           'advertisingEnabled',
           'adBannerDailyRatePkr',
           'adTopStoreDailyRatePkr',
@@ -448,6 +522,7 @@ service cloud.firestore {
           'adPaymentBankAccountTitle',
           'adPaymentBankAccountNumber',
           'adPaymentInstructions',
+          'autoDayClosingReportEnabled',
           'updatedAt'
         ]);
     }
@@ -477,7 +552,17 @@ service cloud.firestore {
         (!('platformCommissionPercent' in data) || (data.platformCommissionPercent is number && data.platformCommissionPercent >= 0 && data.platformCommissionPercent <= 50)) &&
         (!('globalMinOrderPkr' in data) || (data.globalMinOrderPkr is number && data.globalMinOrderPkr >= 0 && data.globalMinOrderPkr <= 50000)) &&
         (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
-        (!('acceptingOrders' in data) || data.acceptingOrders is bool);
+        (!('acceptingOrders' in data) || data.acceptingOrders is bool) &&
+        (!('requireRiderCardCheckBeforeHandover' in data) || data.requireRiderCardCheckBeforeHandover is bool) &&
+        (!('showRiderPhotoToCustomers' in data) || data.showRiderPhotoToCustomers is bool) &&
+        (!('allowStoreOwnerStaff' in data) || data.allowStoreOwnerStaff is bool) &&
+        (!('riderSelfRegistrationEnabled' in data) || data.riderSelfRegistrationEnabled is bool) &&
+        (!('requireRiderSelfieOnRegistration' in data) || data.requireRiderSelfieOnRegistration is bool) &&
+        (!('maxActiveOrdersPerRider' in data) || (data.maxActiveOrdersPerRider is number && data.maxActiveOrdersPerRider >= 1 && data.maxActiveOrdersPerRider <= 10)) &&
+        (!('riderCodCashLimitPkr' in data) || (data.riderCodCashLimitPkr is number && data.riderCodCashLimitPkr >= 0 && data.riderCodCashLimitPkr <= 200000)) &&
+        (!('orderAutoAlertMinutes' in data) || (data.orderAutoAlertMinutes is number && data.orderAutoAlertMinutes >= 1 && data.orderAutoAlertMinutes <= 60)) &&
+        (!('customerCareHelpline' in data) || (data.customerCareHelpline is string && data.customerCareHelpline.size() <= 40)) &&
+        (!('autoDayClosingReportEnabled' in data) || data.autoDayClosingReportEnabled is bool);
     }
 
     function isValidBusinessPayout(data) {
@@ -590,16 +675,24 @@ service cloud.firestore {
         data.updatedAt is string && data.updatedAt.size() <= 40;
     }
 
-    // 1. Users (PII isolated to owner or HSP Admin Office; self-registration cannot assign admin role)
+    // 1. Users (PII isolated to owner, HSP Admin Office, or Admin-permitted Accountant Wallet Operator)
     match /users/{userId} {
-      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin()) &&
-        isValidUserProfile(incoming()) && (isAdmin() || incoming().role != 'admin');
-      allow update: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin()) &&
-        isValidUserProfile(incoming()) &&
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isWalletOperator());
+      allow list: if isWalletOperator();
+      allow create: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isWalletOperator()) &&
+        isValidUserProfile(incoming(), userId) &&
+        (isAdmin() || incoming().role != 'admin') &&
+        (isWalletOperator() || !('walletBalancePkr' in incoming()) || incoming().walletBalancePkr == 0);
+      allow update: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isWalletOperator()) &&
+        isValidUserProfile(incoming(), userId) &&
         incoming().uid == existing().uid &&
-        (isAdmin() || incoming().role == existing().role);
+        (isAdmin() || incoming().role == existing().role) &&
+        (
+          isWalletOperator() ||
+          !('walletBalancePkr' in incoming()) ||
+          (!('walletBalancePkr' in existing()) && incoming().walletBalancePkr == 0) ||
+          ('walletBalancePkr' in existing() && incoming().walletBalancePkr <= existing().walletBalancePkr)
+        );
       allow delete: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
     }
 
@@ -723,6 +816,13 @@ service cloud.firestore {
       allow update: if isValidId(orderId) && isVerified() && isValidOrder(incoming()) &&
         incoming().customerId == existing().customerId && (
           isAdmin() ||
+          (
+            isWalletOperator() &&
+            existing().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'cancelledRefundCreditedToWallet', 'cancelledRefundAmountPkr', 'paymentStatus', 'updatedAt'
+            ])
+          ) ||
           (existing().customerId == request.auth.uid && (
             incoming().diff(existing()).affectedKeys().hasOnly(['driverRating', 'driverReview', 'driverTags', 'updatedAt']) ||
             (
@@ -735,13 +835,22 @@ service cloud.firestore {
           (
             (
               ('restaurantOwnerId' in existing() && existing().restaurantOwnerId == request.auth.uid) ||
-              ('restaurantOwnerEmail' in existing() && existing().restaurantOwnerEmail == request.auth.token.email)
+              ('restaurantOwnerEmail' in existing() && existing().restaurantOwnerEmail == request.auth.token.email) ||
+              (
+                exists(/databases/$(database)/documents/restaurants/$(existing().restaurantId)) &&
+                'storeStaff' in get(/databases/$(database)/documents/restaurants/$(existing().restaurantId)).data &&
+                get(/databases/$(database)/documents/restaurants/$(existing().restaurantId)).data.storeStaff is map &&
+                get(/databases/$(database)/documents/restaurants/$(existing().restaurantId)).data.storeStaff.active == true &&
+                isUserEmail(get(/databases/$(database)/documents/restaurants/$(existing().restaurantId)).data.storeStaff.email)
+              )
             ) &&
             existing().status != 'delivered' &&
             (incoming().status != 'cancelled' || existing().status in ['placed', 'confirmed', 'preparing']) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'awaitingRiderDispatch', 'acceptedByBusinessAt', 'rejectedByBusinessAt', 'rejectionReason',
-              'cancelledBy', 'cancelledAt', 'cancellationReason', 'pickedUpAt', 'etaMinutes', 'updatedAt'
+              'cancelledBy', 'cancelledAt', 'cancellationReason', 'pickedUpAt', 'etaMinutes',
+              'riderCardVerifiedByBusiness', 'riderCardVerifiedAt', 'riderCardVerifiedByName',
+              'updatedAt'
             ])
           ) ||
           (
@@ -750,7 +859,9 @@ service cloud.firestore {
             incoming().awaitingRiderDispatch == false &&
             incoming().status in ['confirmed', 'preparing'] &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'riderId', 'riderName', 'riderPhone', 'riderEmail', 'riderAcceptedAt', 'awaitingRiderDispatch', 'status', 'updatedAt'
+              'riderId', 'riderName', 'riderPhone', 'riderEmail',
+              'riderPhoto', 'riderLoginId', 'riderCnic',
+              'riderAcceptedAt', 'awaitingRiderDispatch', 'status', 'updatedAt'
             ])
           ) ||
           (
@@ -960,6 +1071,38 @@ service cloud.firestore {
         isAdmin() ||
         (isVerified() && existing().ownerId == request.auth.uid && existing().status == 'pending_approval')
       );
+    }
+
+    // 12. Customer App Wallet Transactions (Immutable credit/debit ledger)
+    match /walletTransactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (
+        isWalletOperator() ||
+        existing().userId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isWalletOperator() ||
+        resource.data.userId == request.auth.uid
+      );
+      allow create: if isValidId(txId) && isVerified() && isValidWalletTransaction(incoming()) && (
+        isWalletOperator() ||
+        (
+          incoming().userId == request.auth.uid &&
+          incoming().type == 'debit' &&
+          incoming().performedByRole == 'customer'
+        )
+      );
+      allow update: if false;
+      allow delete: if isValidId(txId) && isAdmin();
+    }
+
+    // 13. Admin-Managed Accountant Wallet Operator Registry (strictly Admin writable)
+    match /walletOperators/{operatorEmail} {
+      allow get: if isAdmin() || (
+        isVerified() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == operatorEmail
+      );
+      allow list, create, update, delete: if isAdmin();
     }
   }
 }

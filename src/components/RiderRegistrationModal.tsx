@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   Bike,
+  Camera,
   CheckCircle2,
   CreditCard,
   FileCheck2,
@@ -10,9 +11,14 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { AppSettings, RiderVehicleType } from '../types';
+import { AppSettings, PolicyLanguage, RiderVehicleType } from '../types';
 import { PAKISTAN_CITIES } from '../data/pakistanData';
-import { resolveCancellationPolicies, splitPolicyLines } from '../utils/policies';
+import {
+  getStoredPolicyLanguage,
+  resolveCancellationPolicies,
+  setStoredPolicyLanguage,
+  splitPolicyLines,
+} from '../utils/policies';
 import { uploadKycIdImage } from '../utils/storageUpload';
 
 export interface RiderApplicationPayload {
@@ -20,6 +26,7 @@ export interface RiderApplicationPayload {
   email: string;
   phone: string;
   cnic: string;
+  selfiePhoto: string;
   idFrontPhoto: string;
   idBackPhoto: string;
   city: string;
@@ -56,40 +63,53 @@ export const RiderRegistrationModal: React.FC<RiderRegistrationModalProps> = ({
   const [vehicleType, setVehicleType] = useState<RiderVehicleType>('motorbike');
   const [vehiclePlate, setVehiclePlate] = useState('');
   const [cnic, setCnic] = useState('');
+  const [selfiePhoto, setSelfiePhoto] = useState('');
   const [idFrontPhoto, setIdFrontPhoto] = useState('');
   const [idBackPhoto, setIdBackPhoto] = useState('');
+  const [uploadingSelfie, setUploadingSelfie] = useState(false);
   const [uploadingFront, setUploadingFront] = useState(false);
   const [uploadingBack, setUploadingBack] = useState(false);
   const [policyAccepted, setPolicyAccepted] = useState(false);
+  const [policyLang, setPolicyLang] = useState<PolicyLanguage>(() => getStoredPolicyLanguage());
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
 
   if (!open) return null;
 
+  const isRegistrationPaused = appSettings?.riderSelfRegistrationEnabled === false;
+  const requireSelfie = appSettings?.requireRiderSelfieOnRegistration !== false;
   const resolvedPolicy = resolveCancellationPolicies(appSettings);
-  const riderPolicyLines = splitPolicyLines(resolvedPolicy.riderPolicyRules || '');
+  const riderPolicyLinesEn = splitPolicyLines(resolvedPolicy.riderPolicyRules || '');
+  const riderPolicyLinesUr = splitPolicyLines(resolvedPolicy.riderPolicyRulesUr || '');
+  const handlePolicyLang = (next: PolicyLanguage) => {
+    setPolicyLang(next);
+    setStoredPolicyLanguage(next);
+  };
 
   const handleUploadIdPhoto = async (
-    side: 'front' | 'back',
+    side: 'selfie' | 'front' | 'back',
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setErrorMsg('');
-    if (side === 'front') setUploadingFront(true);
+    if (side === 'selfie') setUploadingSelfie(true);
+    else if (side === 'front') setUploadingFront(true);
     else setUploadingBack(true);
     try {
       const uploadedUrl = await uploadKycIdImage(file, 'rider-kyc', side);
-      if (side === 'front') setIdFrontPhoto(uploadedUrl);
+      if (side === 'selfie') setSelfiePhoto(uploadedUrl);
+      else if (side === 'front') setIdFrontPhoto(uploadedUrl);
       else setIdBackPhoto(uploadedUrl);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : `Could not process ID ${side} photo. Try another image.`
+        err instanceof Error ? err.message : `Could not process ${side} photo. Try another image.`
       );
     } finally {
-      if (side === 'front') setUploadingFront(false);
+      if (side === 'selfie') setUploadingSelfie(false);
+      else if (side === 'front') setUploadingFront(false);
       else setUploadingBack(false);
     }
   };
@@ -121,8 +141,16 @@ export const RiderRegistrationModal: React.FC<RiderRegistrationModalProps> = ({
       setErrorMsg('Please enter your vehicle number plate (or BICYCLE for bicycle riders).');
       return;
     }
+    if (isRegistrationPaused) {
+      setErrorMsg('New rider registrations are temporarily paused by HSP Admin Office.');
+      return;
+    }
     if (cnicDigits.length < 11 || cleanCnic.length > 25) {
       setErrorMsg('Please enter a valid CNIC / ID number (e.g., 31203-1234567-1).');
+      return;
+    }
+    if (requireSelfie && !selfiePhoto) {
+      setErrorMsg('Please take or upload a clear selfie photo of your face for your HSP Rider ID Card.');
       return;
     }
     if (!idFrontPhoto) {
@@ -145,6 +173,7 @@ export const RiderRegistrationModal: React.FC<RiderRegistrationModalProps> = ({
         email: cleanEmail,
         phone: cleanPhone,
         cnic: cleanCnic,
+        selfiePhoto,
         idFrontPhoto,
         idBackPhoto,
         city,
@@ -368,6 +397,55 @@ export const RiderRegistrationModal: React.FC<RiderRegistrationModalProps> = ({
                   />
                 </div>
 
+                {/* Mandatory Rider Live Selfie Photo (Appears on Official HSP Rider Card & Customer Tracking) */}
+                <div className="rounded-xl bg-zinc-950 border border-yellow-400/40 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-extrabold text-yellow-300 flex items-center gap-1.5">
+                        <Camera className="w-4 h-4 text-yellow-300" />
+                        Rider Live Selfie Photo {requireSelfie ? '*' : '(Optional)'}
+                      </span>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Shown on your official HSP Rider ID Card, Store handover verification, and Customer Live Tracking.
+                      </p>
+                    </div>
+                    {selfiePhoto && (
+                      <span className="text-[11px] font-bold text-yellow-300 inline-flex items-center gap-1 shrink-0">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Attached
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {selfiePhoto && (
+                      <img
+                        src={selfiePhoto}
+                        alt="Rider selfie preview"
+                        className="w-20 h-20 object-cover rounded-xl border-2 border-yellow-400/60 bg-black/50 shrink-0"
+                      />
+                    )}
+                    <label className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500/20 border border-yellow-400/50 text-xs font-extrabold text-yellow-300 hover:bg-amber-500/30 cursor-pointer transition-colors">
+                      {uploadingSelfie ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Camera className="w-4 h-4" />
+                      )}
+                      {uploadingSelfie
+                        ? 'Processing Selfie...'
+                        : selfiePhoto
+                          ? 'Retake / Replace Selfie Photo'
+                          : 'Take or Upload Selfie Photo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="user"
+                        onChange={(e) => void handleUploadIdPhoto('selfie', e)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* ID Front Photo */}
                   <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-3 space-y-2">
@@ -447,28 +525,63 @@ export const RiderRegistrationModal: React.FC<RiderRegistrationModalProps> = ({
                 </div>
               </div>
 
-              {/* Mandatory Rider Policy Reading & Acceptance */}
-              <div className="p-4 rounded-2xl bg-zinc-950 border border-emerald-500/35 space-y-3">
+              {/* Mandatory Bilingual Rider Policy Reading & Acceptance */}
+              <div className="p-4 rounded-2xl bg-[#040d21] border border-[#d4af37]/40 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-extrabold text-emerald-300 flex items-center gap-1.5">
-                    <FileCheck2 className="w-4 h-4 text-emerald-400" />
-                    HSP delivery Rider Policy (Must Accept)
+                  <p className="text-xs font-extrabold text-yellow-300 flex items-center gap-1.5">
+                    <FileCheck2 className="w-4 h-4 text-yellow-400" />
+                    HSP delivery Rider Policy · رائیڈر پالیسی (Must Accept)
                   </p>
-                  {onOpenFullRiderPolicy && (
-                    <button
-                      type="button"
-                      onClick={onOpenFullRiderPolicy}
-                      className="text-[11px] font-extrabold text-amber-300 underline underline-offset-4 hover:text-yellow-300"
-                    >
-                      Open Full Policy
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#081734] border border-[#d4af37]/30">
+                      {(
+                        [
+                          { id: 'en', label: 'EN' },
+                          { id: 'ur', label: 'اردو' },
+                          { id: 'both', label: 'Both' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handlePolicyLang(opt.id)}
+                          className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer ${
+                            policyLang === opt.id
+                              ? 'bg-yellow-400 text-zinc-950'
+                              : 'text-[#fde68a] hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    {onOpenFullRiderPolicy && (
+                      <button
+                        type="button"
+                        onClick={onOpenFullRiderPolicy}
+                        className="text-[11px] font-extrabold text-yellow-300 underline underline-offset-4 hover:text-yellow-200 cursor-pointer"
+                      >
+                        Full Policy
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <div className="max-h-36 overflow-y-auto rounded-xl bg-zinc-900/80 border border-zinc-800 p-3 space-y-1.5 text-[11px] text-zinc-300 leading-relaxed">
-                  {riderPolicyLines.map((line, i) => (
-                    <p key={i}>{line}</p>
-                  ))}
+                <div className="max-h-44 overflow-y-auto rounded-xl bg-[#081734] border border-[#d4af37]/25 p-3 space-y-2 text-[11px] text-white leading-relaxed">
+                  {(policyLang === 'en' || policyLang === 'both') &&
+                    riderPolicyLinesEn.map((line, i) => <p key={`en-${i}`}>{line}</p>)}
+                  {(policyLang === 'ur' || policyLang === 'both') && (
+                    <div
+                      dir="rtl"
+                      className={`space-y-2 text-right text-xs leading-[2] font-['Noto_Nastaliq_Urdu','Segoe_UI',Tahoma,sans-serif] ${
+                        policyLang === 'both' ? 'pt-2 border-t border-[#d4af37]/25' : ''
+                      }`}
+                    >
+                      {riderPolicyLinesUr.map((line, i) => (
+                        <p key={`ur-${i}`}>{line}</p>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <label className="flex items-start gap-2.5 text-xs font-bold text-white cursor-pointer pt-1">
@@ -480,7 +593,7 @@ export const RiderRegistrationModal: React.FC<RiderRegistrationModalProps> = ({
                     className="accent-yellow-400 w-4 h-4 mt-0.5 shrink-0"
                   />
                   <span>
-                    I have read and accept the <strong className="text-yellow-300">HSP delivery Rider Policy</strong>, confirm my CNIC number and ID front/back photos are genuine, and understand my account will activate after Admin Verification.
+                    I have read and accept the <strong className="text-yellow-300">HSP delivery Rider Policy</strong> (English / اردو), confirm my CNIC, selfie photo, and ID photos are genuine, and understand my account activates after Admin verification.
                   </span>
                 </label>
               </div>
@@ -508,7 +621,14 @@ export const RiderRegistrationModal: React.FC<RiderRegistrationModalProps> = ({
             <button
               type="submit"
               form="hsp-rider-apply-form"
-              disabled={submitting || uploadingFront || uploadingBack || !policyAccepted}
+              disabled={
+                submitting ||
+                uploadingSelfie ||
+                uploadingFront ||
+                uploadingBack ||
+                !policyAccepted ||
+                isRegistrationPaused
+              }
               className="min-h-[44px] px-6 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-400 text-zinc-950 text-xs sm:text-sm font-extrabold hover:brightness-105 disabled:opacity-50 inline-flex items-center gap-2 shadow-lg"
             >
               {submitting ? (

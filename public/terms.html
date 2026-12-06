@@ -3,141 +3,232 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Terms of Service — HSP delivery</title>
+    <title>Terms of Service / شرائطِ استعمال — HSP delivery</title>
     <meta
       name="description"
-      content="Official Terms of Service, Legal Disclosures, Cancellation & Refund terms for HSP delivery (Hasilpur & Pakistan)."
+      content="Official Bilingual Terms of Service (English & Urdu), Legal Disclosures, Cancellation & Refund terms for HSP delivery (Hasilpur & Pakistan)."
     />
-    <meta name="theme-color" content="#07070a" />
+    <meta name="theme-color" content="#061229" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
       :root {
-        --bg: #07070a;
-        --surface: #0e0e14;
-        --border: rgba(245, 158, 11, 0.28);
-        --border-subtle: #27272a;
-        --text: #f8fafc;
-        --muted: #a1a1aa;
+        --bg: #061229;
+        --surface: #0a1b3d;
+        --border: rgba(212, 175, 55, 0.35);
+        --border-subtle: rgba(212, 175, 55, 0.2);
+        --text: #ffffff;
+        --muted: #fde68a;
         --gold: #facc15;
+        --gold-soft: #fde047;
       }
       * { box-sizing: border-box; }
       body {
         margin: 0;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        font-family: Calibri, 'Segoe UI', Tahoma, sans-serif;
         background-color: var(--bg);
         color: var(--text);
         line-height: 1.65;
       }
-      .top-accent { height: 4px; background: linear-gradient(90deg, #f59e0b, #facc15, #f59e0b); }
+      .top-accent { height: 4px; background: linear-gradient(90deg, #d4af37, #facc15, #d4af37); }
       .top-bar {
         position: sticky; top: 0; z-index: 20;
-        background: rgba(11, 11, 16, 0.94);
-        backdrop-filter: blur(12px);
+        background: rgba(6, 18, 41, 0.96); backdrop-filter: blur(12px);
         border-bottom: 1px solid var(--border);
       }
       .top-inner {
-        max-width: 860px; margin: 0 auto; padding: 14px 20px;
+        max-width: 900px; margin: 0 auto; padding: 12px 20px;
         display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
       }
-      .brand { color: var(--text); font-weight: 800; font-size: 18px; text-decoration: none; }
+      .brand { color: #ffffff; font-weight: 800; font-size: 18px; text-decoration: none; }
       .brand span { color: var(--gold); }
+      .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .lang-switch {
+        display: inline-flex; padding: 3px; border-radius: 12px;
+        background: #040d21; border: 1px solid var(--border);
+      }
+      .lang-btn {
+        border: 0; background: transparent; color: #fde68a; font-family: inherit;
+        font-size: 12.5px; font-weight: 700; padding: 6px 12px; border-radius: 9px; cursor: pointer;
+      }
+      .lang-btn.active { background: linear-gradient(90deg, #facc15, #d4af37); color: #09090b; }
       .back-btn {
-        display: inline-flex; align-items: center; padding: 9px 16px; border-radius: 12px;
-        background: linear-gradient(90deg, #f59e0b, #facc15); color: #09090b;
+        display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 12px;
+        background: linear-gradient(90deg, #facc15, #d4af37); color: #09090b;
         font-weight: 800; font-size: 13px; text-decoration: none;
       }
-      main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
+      main { max-width: 900px; margin: 0 auto; padding: 28px 20px 64px; }
       .card {
         background: var(--surface); border: 1px solid var(--border-subtle);
         border-radius: 18px; padding: 24px; margin-bottom: 18px;
       }
       .hero { border-color: var(--border); }
-      h1 { margin: 6px 0 10px; font-size: 28px; letter-spacing: -0.02em; }
-      h2 { margin: 0 0 12px; font-size: 18px; color: var(--gold); }
-      p, li { color: #d4d4d8; font-size: 14.5px; }
-      ul { padding-left: 20px; }
+      h1 { margin: 6px 0 10px; font-size: clamp(24px, 4vw, 32px); color: #ffffff; }
+      h2 { margin: 0 0 12px; font-size: 19px; color: var(--gold); }
+      p, li { color: #ffffff; font-size: 15px; }
+      ul { padding-left: 20px; margin: 0; }
       li { margin-bottom: 8px; }
+      strong { color: var(--gold-soft); }
       .eyebrow { font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
       a { color: var(--gold); }
       .meta { font-size: 13px; color: var(--muted); }
+      .ur-block {
+        direction: rtl; text-align: right;
+        font-family: 'Noto Nastaliq Urdu', 'Jameel Noori Nastaleeq', 'Segoe UI', Tahoma, sans-serif;
+        line-height: 2.15;
+      }
+      .ur-block ul { padding-left: 0; padding-right: 22px; }
+      .ur-divider { margin-top: 18px; padding-top: 16px; border-top: 1px dashed rgba(250, 204, 21, 0.28); }
+      body[data-lang='en'] .lang-ur { display: none; }
+      body[data-lang='ur'] .lang-en { display: none; }
+      body[data-lang='ur'] .ur-divider { margin-top: 0; padding-top: 0; border-top: 0; }
       footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 32px; }
     </style>
   </head>
-  <body>
+  <body data-lang="both">
     <header class="top-bar">
       <div class="top-accent"></div>
       <div class="top-inner">
         <a href="/" class="brand">HSP <span>delivery</span></a>
-        <a href="/" class="back-btn">Open HSP delivery App</a>
+        <div class="controls">
+          <div class="lang-switch" role="group" aria-label="Language switcher">
+            <button type="button" class="lang-btn" data-set-lang="en">English</button>
+            <button type="button" class="lang-btn" data-set-lang="ur">اردو</button>
+            <button type="button" class="lang-btn active" data-set-lang="both">Both / دونوں</button>
+          </div>
+          <a href="/" class="back-btn">Open App</a>
+        </div>
       </div>
     </header>
 
     <main>
       <section class="card hero">
-        <div class="eyebrow">Legal Agreement &amp; Platform Terms</div>
-        <h1>Terms of Service — HSP delivery</h1>
-        <p class="meta">
-          Effective Date: November 2026 &middot; Android Package: <code>addeliverypk.com</code> &middot; Jurisdiction: Hasilpur, Punjab, Pakistan
-        </p>
-        <p>
-          By accessing or placing orders through the <strong>HSP delivery</strong> web or Android application, you agree to these Terms of Service and our <a href="/privacy-policy.html">Privacy Policy</a>.
-        </p>
+        <div class="lang-en">
+          <div class="eyebrow">Legal Agreement &amp; Platform Terms</div>
+          <h1>Terms of Service — HSP delivery</h1>
+          <p class="meta">Effective Date: November 2026 · Android Package: <code>addeliverypk.com</code> · Jurisdiction: Hasilpur, Punjab, Pakistan</p>
+          <p>By accessing or placing orders through the <strong>HSP delivery</strong> web or Android application, you agree to these Terms of Service and our <a href="/privacy-policy.html">Privacy Policy</a>.</p>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <div class="eyebrow">قانونی معاہدہ اور پلیٹ فارم شرائط</div>
+          <h1>شرائطِ استعمال — HSP delivery</h1>
+          <p class="meta">نفاذ کی تاریخ: نومبر 2026 · اینڈرائیڈ پیکج: <code>addeliverypk.com</code> · دائرہ اختیار: حاصل پور، پنجاب، پاکستان</p>
+          <p><strong>HSP delivery</strong> ویب یا اینڈرائیڈ ایپ استعمال کرنے یا آرڈر دینے سے آپ ان شرائطِ استعمال اور ہماری <a href="/privacy-policy.html">پرائیویسی پالیسی</a> سے متفق ہوتے ہیں۔</p>
+        </div>
       </section>
 
       <section class="card">
-        <h2>1. Role of HSP delivery</h2>
-        <p>
-          HSP delivery operates an on-demand local ordering and delivery coordination platform connecting customers in Hasilpur and Pakistan with independent restaurants, grocery marts, pharmacies, bakeries, and local merchants. Merchants are solely responsible for product quality, freshness, preparation, pricing, and regulatory compliance of their items.
-        </p>
+        <div class="lang-en">
+          <h2>1. Role of HSP delivery</h2>
+          <p>HSP delivery operates an on-demand local ordering and delivery coordination platform connecting customers with independent restaurants, grocery marts, pharmacies, bakeries, and local merchants. Merchants are responsible for item quality, freshness, preparation, and pricing.</p>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>1. HSP delivery کا کردار</h2>
+          <p>HSP delivery ایک مقامی آن ڈیمانڈ آرڈرنگ اور ڈیلیوری پلیٹ فارم ہے جو صارفین کو مقامی ریسٹورنٹس، گروسری اسٹورز، فارمیسیز، بیکریوں اور دیگر دکانداروں سے جوڑتا ہے۔ مصنوعات کے معیار، تازگی، تیاری اور قیمت کی ذمہ داری متعلقہ دکاندار پر عائد ہوتی ہے۔</p>
+        </div>
       </section>
 
       <section class="card">
-        <h2>2. Eligibility &amp; Accounts</h2>
-        <ul>
-          <li>Users must be at least 13 years of age (or have verifiable parental/guardian consent) to use the app.</li>
-          <li>Business Owners, Riders, and Staff access accounts are issued and governed exclusively by the HSP delivery Admin Panel and may be suspended or revoked for policy violations.</li>
-          <li>Users may delete their account at any time via our <a href="/delete-account.html">Account &amp; Data Deletion</a> instructions.</li>
-        </ul>
+        <div class="lang-en">
+          <h2>2. Eligibility, Accounts &amp; Rider Card Verification</h2>
+          <ul>
+            <li>Users must be at least 13 years of age (or have parental consent) to use the app.</li>
+            <li>Business Owners, Store Staff (up to 1 staff member per store), Riders, and Operations Staff accounts are subject to HSP delivery Admin rules and may be temporarily or permanently suspended for policy violations.</li>
+            <li>Before handing over any order, Store Owners must check the assigned Rider's official HSP Rider ID Card (Photo, HSP App ID, and matching Order Number).</li>
+            <li>Users may delete their account at any time via <a href="/delete-account.html">Account &amp; Data Deletion</a>.</li>
+          </ul>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>2. اہلیت، اکاؤنٹس اور رائیڈر کارڈ کی تصدیق</h2>
+          <ul>
+            <li>ایپ استعمال کرنے کے لیے صارف کی عمر کم از کم 13 سال (یا والدین کی اجازت) ہونا لازمی ہے۔</li>
+            <li>دکاندار، اسٹور اسٹاف (فی دکان زیادہ سے زیادہ 1 اسٹاف ممبر)، رائیڈرز اور آپریشنز اسٹاف کے اکاؤنٹس HSP delivery ایڈمن قوانین کے تابع ہیں اور خلاف ورزی پر عارضی یا مستقل معطل کیے جا سکتے ہیں۔</li>
+            <li>کسی بھی آرڈر کی حوالگی سے پہلے دکاندار پر لازم ہے کہ مقرر کردہ رائیڈر کا آفیشل HSP رائیڈر کارڈ (تصویر، HSP ایپ آئی ڈی اور آرڈر نمبر) چیک کرے۔</li>
+            <li>صارفین کسی بھی وقت <a href="/delete-account.html">اکاؤنٹ اور ڈیٹا ڈیلیشن</a> کے ذریعے اپنا اکاؤنٹ ختم کر سکتے ہیں۔</li>
+          </ul>
+        </div>
       </section>
 
       <section class="card">
-        <h2>3. Orders, Pricing, Payments &amp; Cancellations</h2>
-        <ul>
-          <li>All prices are displayed transparently in Pakistani Rupees (PKR), including itemized subtotal and distance-based delivery fee prior to checkout.</li>
-          <li>Supported payment methods include Cash on Delivery (COD), JazzCash, EasyPaisa, and Bank/Card transfers as enabled by the Admin Panel.</li>
-          <li>Customers may cancel orders free of charge before merchant acceptance. Post-acceptance cancellations, late fees, and prepaid refund timelines follow the live Cancellation Policy displayed at checkout.</li>
-        </ul>
+        <div class="lang-en">
+          <h2>3. Orders, Pricing, Payments &amp; Cancellations</h2>
+          <ul>
+            <li>All prices and distance-based delivery fees are shown transparently in Pakistani Rupees (PKR) before checkout.</li>
+            <li>Supported payment options include Cash on Delivery (COD), JazzCash, EasyPaisa, and Bank/Card transfers as enabled by Admin.</li>
+            <li>Customers may cancel orders free of charge before merchant acceptance. Post-acceptance cancellations, partner penalties, and prepaid refunds follow the live Cancellation Policy in the app.</li>
+          </ul>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>3. آرڈرز، قیمتیں، ادائیگیاں اور کینسلیشن</h2>
+          <ul>
+            <li>تمام قیمتیں اور فاصلے کے مطابق ڈیلیوری چارجز چیک آؤٹ سے پہلے پاکستانی روپے (PKR) میں واضح دکھائے جاتے ہیں۔</li>
+            <li>ادائیگی کے طریقوں میں کیش آن ڈیلیوری (COD)، جاز کیش، ایزی پیسہ اور بینک/کارڈ ٹرانسفر شامل ہیں (جیسا کہ ایڈمن نے فعال کیا ہو)۔</li>
+            <li>کسٹمر دکاندار کے آرڈر قبول کرنے سے پہلے مفت کینسل کر سکتا ہے۔ قبولیت کے بعد کینسلیشن، پینلٹی اور ریفنڈ ایپ کی لائیو کینسلیشن پالیسی کے مطابق ہوتے ہیں۔</li>
+          </ul>
+        </div>
       </section>
 
       <section class="card">
-        <h2>4. Prohibited Items &amp; Acceptable Use</h2>
-        <ul>
-          <li>The platform strictly prohibits ordering or delivering illegal substances, weapons, hazardous materials, counterfeit goods, or prescription-only controlled medications without valid authorization.</li>
-          <li>Abusive conduct toward riders, merchants, or support staff, fraudulent COD refusals, or fake orders may result in permanent account suspension.</li>
-        </ul>
+        <div class="lang-en">
+          <h2>4. Prohibited Items &amp; Acceptable Use</h2>
+          <ul>
+            <li>Illegal substances, weapons, hazardous materials, counterfeit items, and unauthorized prescription-only medicines are strictly prohibited.</li>
+            <li>Abusive behavior toward riders, store owners, or staff, fake orders, or fraudulent COD refusals may lead to immediate account suspension.</li>
+          </ul>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>4. ممنوعہ اشیاء اور درست استعمال</h2>
+          <ul>
+            <li>غیر قانونی اشیاء، اسلحہ، خطرناک مواد، جعلی سامان اور بغیر نسخے کی ممنوعہ ادویات کا آرڈر یا ترسیل سختی سے منع ہے۔</li>
+            <li>رائیڈرز، دکانداروں یا اسٹاف کے ساتھ بدتمیزی، جعلی آرڈرز یا جان بوجھ کر COD آرڈر مسترد کرنے پر اکاؤنٹ فوری معطل کیا جا سکتا ہے۔</li>
+          </ul>
+        </div>
       </section>
 
       <section class="card">
-        <h2>5. Third-Party Services &amp; Google Maps</h2>
-        <p>
-          Live map pinning and route guidance are powered by Google Maps Platform. Use of mapping features is also subject to the <a href="https://maps.google.com/help/terms_maps/" target="_blank" rel="noopener noreferrer">Google Maps/Google Earth Additional Terms of Service</a> and <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.
-        </p>
-      </section>
-
-      <section class="card">
-        <h2>6. Contact &amp; Legal Disputes</h2>
-        <p>
-          Questions, refund claims, or legal notices may be sent to <strong>HSP delivery</strong> at <a href="mailto:adilmehboobwalana117@gmail.com">adilmehboobwalana117@gmail.com</a> or WhatsApp <strong>+92 300 7741209</strong>. These Terms are governed by the applicable laws of the Islamic Republic of Pakistan.
-        </p>
+        <div class="lang-en">
+          <h2>5. Contact &amp; Governing Law</h2>
+          <p>For questions, refund claims, or legal notices, email <a href="mailto:adilmehboobwalana117@gmail.com">adilmehboobwalana117@gmail.com</a> or WhatsApp <strong>+92 300 7741209</strong>. Governed by the laws of the Islamic Republic of Pakistan.</p>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>5. رابطہ اور قابلِ اطلاق قانون</h2>
+          <p>کسی بھی سوال، ریفنڈ یا قانونی نوٹس کے لیے <a href="mailto:adilmehboobwalana117@gmail.com">adilmehboobwalana117@gmail.com</a> پر ای میل یا <strong>+92 300 7741209</strong> پر واٹس ایپ کریں۔ یہ شرائط اسلامی جمہوریہ پاکستان کے قوانین کے تحت نافذ العمل ہیں۔</p>
+        </div>
       </section>
 
       <footer>
         <p>
-          <a href="/privacy-policy.html">Privacy Policy</a> &middot;
-          <a href="/delete-account.html">Account &amp; Data Deletion</a> &middot;
+          <a href="/privacy-policy.html">Privacy Policy / پرائیویسی پالیسی</a> ·
+          <a href="/delete-account.html">Account Deletion / اکاؤنٹ ڈیلیٹ</a> ·
           <a href="/">Return to HSP delivery</a>
         </p>
       </footer>
     </main>
+
+    <script>
+      (function () {
+        var key = 'hsp_policy_language_pref';
+        var buttons = document.querySelectorAll('[data-set-lang]');
+        function applyLang(lang) {
+          if (lang !== 'en' && lang !== 'ur' && lang !== 'both') lang = 'both';
+          document.body.setAttribute('data-lang', lang);
+          buttons.forEach(function (btn) {
+            btn.classList.toggle('active', btn.getAttribute('data-set-lang') === lang);
+          });
+          try { localStorage.setItem(key, lang); } catch (e) {}
+        }
+        buttons.forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            applyLang(btn.getAttribute('data-set-lang'));
+          });
+        });
+        try { applyLang(localStorage.getItem(key) || 'both'); } catch (e) { applyLang('both'); }
+      })();
+    </script>
   </body>
 </html>

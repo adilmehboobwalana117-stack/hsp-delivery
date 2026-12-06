@@ -19,6 +19,7 @@ import {
 import { AppSettings } from '../types';
 import { PolicyModalTab } from './CancellationPolicyModal';
 import { resolveAdvertisingConfig } from '../utils/advertising';
+import { DEFAULT_TERMS_RULES_EN, DEFAULT_TERMS_RULES_UR } from '../utils/policies';
 import {
   CURRENT_APP_BUILD_ID,
   CURRENT_APP_RELEASE_VERSION,
@@ -32,14 +33,7 @@ interface AdminAppControlPanelProps {
   onOpenPolicyPreview?: (tab: PolicyModalTab) => void;
 }
 
-const DEFAULT_TERMS_RULES = [
-  'HSP delivery acts as a local ordering and delivery coordination marketplace connecting customers with independent merchants and riders.',
-  'Users must be at least 13 years old (or have parental consent) to create an account or place orders.',
-  'All order totals, delivery fees, and payment options (COD, JazzCash, EasyPaisa, Card) are displayed transparently in PKR before checkout.',
-  'Prohibited items including illegal goods, weapons, hazardous materials, or unprescribed controlled medicines are strictly forbidden.',
-  'Location access is used solely for delivery pinning, distance calculation, and live order tracking with user consent.',
-  'Users may permanently delete their account and personal profile data at any time in-app or via the public Account Deletion link.',
-].join('\n');
+const DEFAULT_TERMS_RULES = DEFAULT_TERMS_RULES_EN;
 
 const DEFAULT_SHARED_URL =
   'https://ais-pre-jjyvyo7m4unbdm4dz4upjq-756142993760.asia-southeast1.run.app';
@@ -129,6 +123,38 @@ export function AdminAppControlPanel({
   const [termsOfServiceRules, setTermsOfServiceRules] = useState(
     appSettings.termsOfServiceRules || DEFAULT_TERMS_RULES
   );
+  const [termsOfServiceRulesUr, setTermsOfServiceRulesUr] = useState(
+    appSettings.termsOfServiceRulesUr || DEFAULT_TERMS_RULES_UR
+  );
+
+  // Rider Verification, Store Staff & Dispatch Controls
+  const [requireRiderCardCheckBeforeHandover, setRequireRiderCardCheckBeforeHandover] = useState(
+    appSettings.requireRiderCardCheckBeforeHandover !== false
+  );
+  const [showRiderPhotoToCustomers, setShowRiderPhotoToCustomers] = useState(
+    appSettings.showRiderPhotoToCustomers !== false
+  );
+  const [allowStoreOwnerStaff, setAllowStoreOwnerStaff] = useState(
+    appSettings.allowStoreOwnerStaff !== false
+  );
+  const [riderSelfRegistrationEnabled, setRiderSelfRegistrationEnabled] = useState(
+    appSettings.riderSelfRegistrationEnabled !== false
+  );
+  const [requireRiderSelfieOnRegistration, setRequireRiderSelfieOnRegistration] = useState(
+    appSettings.requireRiderSelfieOnRegistration !== false
+  );
+  const [maxActiveOrdersPerRider, setMaxActiveOrdersPerRider] = useState(
+    String(appSettings.maxActiveOrdersPerRider ?? 3)
+  );
+  const [riderCodCashLimitPkr, setRiderCodCashLimitPkr] = useState(
+    String(appSettings.riderCodCashLimitPkr ?? 25000)
+  );
+  const [orderAutoAlertMinutes, setOrderAutoAlertMinutes] = useState(
+    String(appSettings.orderAutoAlertMinutes ?? 5)
+  );
+  const [customerCareHelpline, setCustomerCareHelpline] = useState(
+    appSettings.customerCareHelpline || appSettings.whatsappNumber || '+92 300 7741209'
+  );
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -178,6 +204,18 @@ export function AdminAppControlPanel({
     setLegalJurisdiction(appSettings.legalJurisdiction || 'Islamic Republic of Pakistan');
     setMinimumAgeYears(String(appSettings.minimumAgeYears ?? 13));
     setTermsOfServiceRules(appSettings.termsOfServiceRules || DEFAULT_TERMS_RULES);
+    setTermsOfServiceRulesUr(appSettings.termsOfServiceRulesUr || DEFAULT_TERMS_RULES_UR);
+    setRequireRiderCardCheckBeforeHandover(appSettings.requireRiderCardCheckBeforeHandover !== false);
+    setShowRiderPhotoToCustomers(appSettings.showRiderPhotoToCustomers !== false);
+    setAllowStoreOwnerStaff(appSettings.allowStoreOwnerStaff !== false);
+    setRiderSelfRegistrationEnabled(appSettings.riderSelfRegistrationEnabled !== false);
+    setRequireRiderSelfieOnRegistration(appSettings.requireRiderSelfieOnRegistration !== false);
+    setMaxActiveOrdersPerRider(String(appSettings.maxActiveOrdersPerRider ?? 3));
+    setRiderCodCashLimitPkr(String(appSettings.riderCodCashLimitPkr ?? 25000));
+    setOrderAutoAlertMinutes(String(appSettings.orderAutoAlertMinutes ?? 5));
+    setCustomerCareHelpline(
+      appSettings.customerCareHelpline || appSettings.whatsappNumber || '+92 300 7741209'
+    );
   }, [appSettings]);
 
   const baseUrl = (appSettings.playProductionUrl || DEFAULT_SHARED_URL).replace(/\/+$/, '');
@@ -225,6 +263,9 @@ export function AdminAppControlPanel({
     const minOrderNum = Math.round(Number(globalMinOrderPkr));
     const commNum = Number(platformCommissionPercent);
     const minAgeNum = Math.round(Number(minimumAgeYears));
+    const maxRiderOrdersNum = Math.round(Number(maxActiveOrdersPerRider));
+    const riderCodLimitNum = Math.round(Number(riderCodCashLimitPkr));
+    const autoAlertMinNum = Math.round(Number(orderAutoAlertMinutes));
 
     if (!Number.isFinite(minOrderNum) || minOrderNum < 0 || minOrderNum > 50000) {
       setErrorMsg('Global minimum order must be between Rs. 0 and Rs. 50,000.');
@@ -236,6 +277,18 @@ export function AdminAppControlPanel({
     }
     if (!Number.isFinite(minAgeNum) || minAgeNum < 13 || minAgeNum > 21) {
       setErrorMsg('Minimum user age must be between 13 and 21 (Play Console compliance).');
+      return;
+    }
+    if (!Number.isFinite(maxRiderOrdersNum) || maxRiderOrdersNum < 1 || maxRiderOrdersNum > 10) {
+      setErrorMsg('Max active orders per rider must be between 1 and 10.');
+      return;
+    }
+    if (!Number.isFinite(riderCodLimitNum) || riderCodLimitNum < 0 || riderCodLimitNum > 200000) {
+      setErrorMsg('Rider COD cash limit must be between Rs. 0 and Rs. 200,000.');
+      return;
+    }
+    if (!Number.isFinite(autoAlertMinNum) || autoAlertMinNum < 1 || autoAlertMinNum > 60) {
+      setErrorMsg('Unassigned order alert timer must be between 1 and 60 minutes.');
       return;
     }
     if (whatsappNumber.trim().length < 7 || whatsappNumber.trim().length > 30) {
@@ -268,6 +321,16 @@ export function AdminAppControlPanel({
         legalJurisdiction: legalJurisdiction.trim().slice(0, 120),
         minimumAgeYears: minAgeNum,
         termsOfServiceRules: termsOfServiceRules.trim().slice(0, 6000),
+        termsOfServiceRulesUr: termsOfServiceRulesUr.trim().slice(0, 6000),
+        requireRiderCardCheckBeforeHandover,
+        showRiderPhotoToCustomers,
+        allowStoreOwnerStaff,
+        riderSelfRegistrationEnabled,
+        requireRiderSelfieOnRegistration,
+        maxActiveOrdersPerRider: maxRiderOrdersNum,
+        riderCodCashLimitPkr: riderCodLimitNum,
+        orderAutoAlertMinutes: autoAlertMinNum,
+        customerCareHelpline: customerCareHelpline.trim().slice(0, 40),
         adPaymentJazzCashName: adPaymentJazzCashName.trim().slice(0, 100),
         adPaymentJazzCashNumber: adPaymentJazzCashNumber.trim().slice(0, 40),
         adPaymentEasyPaisaName: adPaymentEasyPaisaName.trim().slice(0, 100),
@@ -729,6 +792,170 @@ export function AdminAppControlPanel({
         </section>
       </div>
 
+      {/* Security, Rider Verification, Store Staff & Dispatch Controls */}
+      <section className="p-5 sm:p-6 bg-[#0E0E14] border border-amber-500/35 rounded-2xl space-y-4 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-yellow-400" />
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-white">
+                Rider Card Verification, Store Staff &amp; Dispatch Security Controls
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                Control Rider ID card verification at store handover, customer visibility of rider selfies, store staff access, and dispatch limits.
+              </p>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 text-[10px] font-extrabold uppercase tracking-wider text-yellow-300">
+            Admin Security Suite
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-zinc-950 border border-amber-500/30 cursor-pointer">
+            <div>
+              <p className="text-xs font-extrabold text-yellow-200">
+                Mandatory Rider Card Check Before Handover
+              </p>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Store Owners must verify Rider&apos;s HSP ID, Selfie Photo &amp; Order # and tick checked before marking Picked Up.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={requireRiderCardCheckBeforeHandover}
+              onChange={(e) => setRequireRiderCardCheckBeforeHandover(e.target.checked)}
+              className="accent-yellow-400 w-5 h-5 mt-0.5 shrink-0"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 cursor-pointer">
+            <div>
+              <p className="text-xs font-extrabold text-white">
+                Show Rider Photo &amp; ID to Customers
+              </p>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Display assigned Rider&apos;s verified selfie photo, HSP ID, and phone number on Customer Live Tracking.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={showRiderPhotoToCustomers}
+              onChange={(e) => setShowRiderPhotoToCustomers(e.target.checked)}
+              className="accent-emerald-400 w-5 h-5 mt-0.5 shrink-0"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 cursor-pointer">
+            <div>
+              <p className="text-xs font-extrabold text-white">
+                Allow Store Owners to Add 1 Staff
+              </p>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Permit each approved store to create 1 store staff login with customizable permissions.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={allowStoreOwnerStaff}
+              onChange={(e) => setAllowStoreOwnerStaff(e.target.checked)}
+              className="accent-yellow-400 w-5 h-5 mt-0.5 shrink-0"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 cursor-pointer">
+            <div>
+              <p className="text-xs font-extrabold text-white">
+                Public Rider Self-Registration
+              </p>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Allow riders to apply in-app with CNIC &amp; selfie (still requires Admin approval &amp; Login ID).
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={riderSelfRegistrationEnabled}
+              onChange={(e) => setRiderSelfRegistrationEnabled(e.target.checked)}
+              className="accent-yellow-400 w-5 h-5 mt-0.5 shrink-0"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 cursor-pointer">
+            <div>
+              <p className="text-xs font-extrabold text-white">
+                Require Rider Selfie on Registration
+              </p>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Enforce live selfie photo upload during Rider onboarding for official HSP Rider ID cards.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={requireRiderSelfieOnRegistration}
+              onChange={(e) => setRequireRiderSelfieOnRegistration(e.target.checked)}
+              className="accent-emerald-400 w-5 h-5 mt-0.5 shrink-0"
+            />
+          </label>
+
+          <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800">
+            <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
+              Customer Care Helpline Number
+            </label>
+            <input
+              type="text"
+              maxLength={40}
+              value={customerCareHelpline}
+              onChange={(e) => setCustomerCareHelpline(e.target.value)}
+              placeholder="+92 300 7741209"
+              className="w-full px-3 py-2 text-xs font-mono-tabular font-bold bg-zinc-900 text-emerald-300 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+          <div>
+            <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
+              Max Active Orders per Rider (1–10)
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={10}
+              value={maxActiveOrdersPerRider}
+              onChange={(e) => setMaxActiveOrdersPerRider(e.target.value)}
+              className="w-full px-3 py-2 text-sm font-mono-tabular font-bold bg-zinc-900 text-yellow-300 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
+              Rider COD Cash Limit (PKR)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={200000}
+              step={500}
+              value={riderCodCashLimitPkr}
+              onChange={(e) => setRiderCodCashLimitPkr(e.target.value)}
+              className="w-full px-3 py-2 text-sm font-mono-tabular font-bold bg-zinc-900 text-emerald-300 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
+              Unassigned Order Alert Timer (Minutes)
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={60}
+              value={orderAutoAlertMinutes}
+              onChange={(e) => setOrderAutoAlertMinutes(e.target.value)}
+              className="w-full px-3 py-2 text-sm font-mono-tabular font-bold bg-zinc-900 text-amber-300 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+            />
+          </div>
+        </div>
+      </section>
+
       {/* Grid 2: Legal Entity & Terms Editor + Google Play Console Compliance URLs & Checklist */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* 3. Legal Entity & Terms of Service Controls */}
@@ -821,14 +1048,30 @@ export function AdminAppControlPanel({
 
           <div>
             <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
-              Terms of Service Rules (one clause per line — shown in-app)
+              Terms of Service Rules — English (one clause per line — shown in-app)
             </label>
             <textarea
-              rows={6}
+              rows={5}
               maxLength={6000}
               value={termsOfServiceRules}
               onChange={(e) => setTermsOfServiceRules(e.target.value)}
               className="w-full px-3.5 py-2.5 text-xs font-medium leading-relaxed bg-zinc-900 text-zinc-100 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-yellow-300 mb-1.5">
+              Terms of Service Rules — اردو (Urdu — one clause per line)
+            </label>
+            <textarea
+              rows={5}
+              maxLength={6000}
+              dir="rtl"
+              lang="ur"
+              value={termsOfServiceRulesUr}
+              onChange={(e) => setTermsOfServiceRulesUr(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-sm font-medium leading-loose bg-zinc-900 text-yellow-100 rounded-xl border border-amber-500/35 focus:outline-none focus:border-yellow-400"
+              style={{ fontFamily: "'Noto Nastaliq Urdu', 'Carlito', Calibri, serif" }}
             />
           </div>
         </section>

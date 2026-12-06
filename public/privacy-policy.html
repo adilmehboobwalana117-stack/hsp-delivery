@@ -3,216 +3,130 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Privacy Policy — HSP delivery</title>
+    <title>Privacy Policy / پرائیویسی پالیسی — HSP delivery</title>
     <meta
       name="description"
-      content="Official Privacy Policy and Data Protection disclosures for HSP delivery (Hasilpur local food, grocery, pharmacy, bakery, and retail delivery app)."
+      content="Official Bilingual Privacy Policy (English & Urdu) and Data Protection disclosures for HSP delivery (Hasilpur local food, grocery, pharmacy, bakery, and retail delivery app)."
     />
-    <meta name="theme-color" content="#07070a" />
+    <meta name="theme-color" content="#061229" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
       :root {
-        --bg: #07070a;
-        --surface: #0e0e14;
-        --surface-2: #14141d;
-        --border: rgba(245, 158, 11, 0.28);
-        --border-subtle: #27272a;
-        --text: #f8fafc;
-        --muted: #a1a1aa;
+        --bg: #061229;
+        --surface: #0a1b3d;
+        --surface-2: #0f2552;
+        --border: rgba(212, 175, 55, 0.35);
+        --border-subtle: rgba(212, 175, 55, 0.2);
+        --text: #ffffff;
+        --muted: #fde68a;
         --gold: #facc15;
-        --amber: #f59e0b;
-        --emerald: #34d399;
+        --gold-soft: #fde047;
       }
-      * {
-        box-sizing: border-box;
-      }
-      html {
-        scroll-behavior: smooth;
-      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
       body {
         margin: 0;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu,
-          Cantarell, sans-serif;
+        font-family: Calibri, 'Segoe UI', Tahoma, sans-serif;
         background-color: var(--bg);
         color: var(--text);
         line-height: 1.65;
         -webkit-font-smoothing: antialiased;
       }
+      .top-accent { height: 4px; background: linear-gradient(90deg, #d4af37, #facc15, #d4af37); }
       .top-bar {
-        position: sticky;
-        top: 0;
-        z-index: 20;
-        background: rgba(11, 11, 16, 0.94);
+        position: sticky; top: 0; z-index: 20;
+        background: rgba(6, 18, 41, 0.96);
         backdrop-filter: blur(12px);
         border-bottom: 1px solid var(--border);
       }
-      .top-accent {
-        height: 4px;
-        background: linear-gradient(90deg, #f59e0b, #facc15, #f59e0b);
-      }
       .top-inner {
-        max-width: 860px;
-        margin: 0 auto;
-        padding: 14px 20px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        flex-wrap: wrap;
+        max-width: 900px; margin: 0 auto; padding: 12px 20px;
+        display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
       }
       .brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        text-decoration: none;
-        color: var(--text);
-        font-weight: 800;
-        font-size: 18px;
-        letter-spacing: -0.02em;
+        display: inline-flex; align-items: center; gap: 10px;
+        text-decoration: none; color: #ffffff; font-weight: 800; font-size: 18px;
       }
-      .brand img {
-        width: 34px;
-        height: 34px;
-        border-radius: 10px;
-        border: 1px solid rgba(250, 204, 21, 0.6);
+      .brand img { width: 34px; height: 34px; border-radius: 10px; border: 1px solid rgba(250, 204, 21, 0.6); }
+      .brand span { color: var(--gold); }
+      .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .lang-switch {
+        display: inline-flex; padding: 3px; border-radius: 12px;
+        background: #040d21; border: 1px solid var(--border);
       }
-      .brand span {
-        color: var(--gold);
+      .lang-btn {
+        border: 0; background: transparent; color: #fde68a; font-family: inherit;
+        font-size: 12.5px; font-weight: 700; padding: 6px 12px; border-radius: 9px; cursor: pointer;
+      }
+      .lang-btn.active {
+        background: linear-gradient(90deg, #facc15, #d4af37); color: #09090b;
       }
       .back-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        padding: 10px 16px;
-        border-radius: 12px;
-        background: linear-gradient(90deg, #f59e0b, #facc15);
-        color: #09090b;
-        font-weight: 800;
-        font-size: 13px;
-        text-decoration: none;
-        transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease;
+        display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 12px;
+        background: linear-gradient(90deg, #facc15, #d4af37); color: #09090b;
+        font-weight: 800; font-size: 13px; text-decoration: none;
       }
-      .back-btn:hover {
-        filter: brightness(1.06);
-        transform: translateY(-1px);
+      main { max-width: 900px; margin: 0 auto; padding: 28px 20px 64px; }
+      .hero, section {
+        background: var(--surface); border: 1px solid var(--border-subtle);
+        border-radius: 18px; padding: 24px; margin-bottom: 18px;
       }
-      .back-btn:active {
-        transform: scale(0.97);
-      }
-      main {
-        max-width: 860px;
-        margin: 0 auto;
-        padding: 32px 20px 64px;
-      }
-      .hero {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: 20px;
-        padding: 28px;
-        margin-bottom: 24px;
-      }
+      .hero { border-color: var(--border); }
       .eyebrow {
-        font-size: 12px;
-        font-weight: 800;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        color: var(--gold);
-        margin: 0 0 8px;
+        font-size: 12px; font-weight: 800; letter-spacing: 0.12em;
+        text-transform: uppercase; color: var(--gold); margin: 0 0 8px;
       }
-      h1 {
-        margin: 0 0 10px;
-        font-size: clamp(26px, 4vw, 36px);
-        line-height: 1.2;
-        letter-spacing: -0.02em;
+      h1 { margin: 0 0 10px; font-size: clamp(24px, 4vw, 34px); line-height: 1.25; color: #ffffff; }
+      h2 { margin: 0 0 12px; font-size: 19px; color: var(--gold); }
+      p, li { color: #ffffff; font-size: 15px; }
+      p { margin: 0 0 12px; }
+      p:last-child { margin-bottom: 0; }
+      ul { margin: 0; padding-left: 20px; }
+      li { margin-bottom: 8px; }
+      strong { color: var(--gold-soft); }
+      .meta { font-size: 13px; color: var(--muted); }
+      .ur-block {
+        direction: rtl; text-align: right;
+        font-family: 'Noto Nastaliq Urdu', 'Jameel Noori Nastaleeq', 'Segoe UI', Tahoma, sans-serif;
+        line-height: 2.15;
       }
-      .meta {
-        margin: 0;
-        font-size: 13px;
-        color: var(--muted);
-      }
-      section {
-        background: var(--surface);
-        border: 1px solid var(--border-subtle);
-        border-radius: 18px;
-        padding: 24px;
-        margin-bottom: 18px;
-      }
-      h2 {
-        margin: 0 0 12px;
-        font-size: 18px;
-        color: var(--gold);
-        letter-spacing: -0.01em;
-      }
-      p {
-        margin: 0 0 12px;
-        color: #e4e4e7;
-        font-size: 14.5px;
-      }
-      p:last-child {
-        margin-bottom: 0;
-      }
-      ul {
-        margin: 0;
-        padding-left: 20px;
-        color: #e4e4e7;
-        font-size: 14.5px;
-      }
-      li {
-        margin-bottom: 8px;
-      }
-      li:last-child {
-        margin-bottom: 0;
-      }
-      strong {
-        color: #ffffff;
+      .ur-block ul { padding-left: 0; padding-right: 22px; }
+      .ur-block h1, .ur-block h2 { line-height: 1.9; }
+      .ur-divider {
+        margin-top: 18px; padding-top: 16px;
+        border-top: 1px dashed rgba(250, 204, 21, 0.28);
       }
       .highlight-box {
-        background: rgba(16, 185, 129, 0.08);
-        border: 1px solid rgba(52, 211, 153, 0.35);
-        border-radius: 14px;
-        padding: 16px;
-        margin-top: 12px;
+        background: rgba(250, 204, 21, 0.08); border: 1px solid rgba(250, 204, 21, 0.35);
+        border-radius: 14px; padding: 14px 16px; margin-top: 12px;
       }
       .contact-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-        gap: 12px;
-        margin-top: 12px;
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px; margin-top: 12px;
       }
       .contact-card {
-        background: var(--surface-2);
-        border: 1px solid var(--border-subtle);
-        border-radius: 12px;
-        padding: 14px;
+        background: var(--surface-2); border: 1px solid var(--border-subtle);
+        border-radius: 12px; padding: 14px;
       }
-      .contact-label {
-        font-size: 11px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        color: var(--muted);
-        margin-bottom: 4px;
-      }
-      .contact-value {
-        font-size: 14px;
-        font-weight: 700;
-        color: var(--gold);
-        word-break: break-word;
-        text-decoration: none;
-      }
+      .contact-label { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+      .contact-value { font-size: 14px; font-weight: 700; color: var(--gold); text-decoration: none; word-break: break-word; }
+      body[data-lang='en'] .lang-ur { display: none; }
+      body[data-lang='ur'] .lang-en { display: none; }
+      body[data-lang='ur'] .ur-divider { margin-top: 0; padding-top: 0; border-top: 0; }
       footer {
-        margin-top: 28px;
-        text-align: center;
-        color: var(--muted);
-        font-size: 13px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 14px;
+        margin-top: 28px; text-align: center; color: var(--muted); font-size: 13px;
+        display: flex; flex-direction: column; align-items: center; gap: 12px;
       }
+      footer a { color: var(--gold); }
     </style>
   </head>
-  <body>
+  <body data-lang="both">
     <header class="top-bar">
       <div class="top-accent"></div>
       <div class="top-inner">
@@ -220,151 +134,166 @@
           <img src="/pwa-192x192.png" alt="HSP delivery logo" />
           HSP <span>delivery</span>
         </a>
-        <a href="/" class="back-btn">← Back to HSP delivery App</a>
+        <div class="controls">
+          <div class="lang-switch" role="group" aria-label="Language switcher">
+            <button type="button" class="lang-btn" data-set-lang="en">English</button>
+            <button type="button" class="lang-btn" data-set-lang="ur">اردو</button>
+            <button type="button" class="lang-btn active" data-set-lang="both">Both / دونوں</button>
+          </div>
+          <a href="/" class="back-btn">← Back to App</a>
+        </div>
       </div>
     </header>
 
     <main>
       <div class="hero">
-        <p class="eyebrow">Official Privacy &amp; Data Safety Policy</p>
-        <h1>Privacy Policy for HSP delivery</h1>
-        <p class="meta">
-          Effective Date: November 2026 · Service Area: Hasilpur, Pakistan · App Package:
-          addeliverypk.com
-        </p>
+        <div class="lang-en">
+          <p class="eyebrow">Official Privacy &amp; Data Safety Policy</p>
+          <h1>Privacy Policy for HSP delivery</h1>
+          <p class="meta">Effective Date: November 2026 · Service Area: Hasilpur, Pakistan · App Package: addeliverypk.com</p>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <p class="eyebrow">آفیشل پرائیویسی اور ڈیٹا تحفظ پالیسی</p>
+          <h1>HSP delivery پرائیویسی پالیسی</h1>
+          <p class="meta">نفاذ کی تاریخ: نومبر 2026 · سروس ایریا: حاصل پور، پاکستان · ایپ پیکج: addeliverypk.com</p>
+        </div>
       </div>
 
       <section>
-        <h2>1. Overview</h2>
-        <p>
-          <strong>HSP delivery</strong> ("we", "our", or "us") operates the HSP delivery web and
-          Android mobile application for ordering food, groceries, pharmacy items, bakery goods,
-          and local store deliveries. We respect your privacy and collect only the information
-          needed to accept, dispatch, route, verify, and deliver your orders safely.
-        </p>
-      </section>
-
-      <section>
-        <h2>2. Information We Collect</h2>
-        <ul>
-          <li>
-            <strong>Account &amp; Profile Details:</strong> Name, email address (when signing in
-            with Google), account role (Customer, Rider, Business Partner, or Operations Staff),
-            and mobile phone number.
-          </li>
-          <li>
-            <strong>Order &amp; Delivery Information:</strong> Ordered items, store name,
-            delivery address, optional delivery instructions, payment method (Cash on Delivery,
-            JazzCash, EasyPaisa, Card, or WhatsApp Order), and payment reference IDs.
-          </li>
-          <li>
-            <strong>Location Data (GPS):</strong> Precise device coordinates are requested only
-            when a customer pins a delivery address, a business pins its store location, or an
-            assigned rider enables live delivery navigation after picking up an order.
-          </li>
-          <li>
-            <strong>Camera &amp; Photo Uploads:</strong> Used only when a customer attaches a
-            photo for a WhatsApp custom order, a business uploads product/store photos, or a rider
-            captures a timestamped delivery proof photo at order drop-off.
-          </li>
-          <li>
-            <strong>Device Notifications:</strong> Browser/device push notification permissions
-            used solely to alert customers, business partners, and riders about active orders and
-            status updates.
-          </li>
-        </ul>
-      </section>
-
-      <section>
-        <h2>3. How We Use &amp; Protect Your Data</h2>
-        <ul>
-          <li>Calculate distance-based delivery fees and route riders accurately to your door.</li>
-          <li>Coordinate real-time order updates between customers, local businesses, and riders.</li>
-          <li>
-            Enable one-tap phone contact (<code>tel:</code>) between assigned riders and customers
-            strictly for completing an active delivery.
-          </li>
-          <li>Verify prepaid and WhatsApp deliveries and resolve customer support inquiries.</li>
-        </ul>
-        <div class="highlight-box">
-          <p>
-            <strong>Strict Privacy Isolation:</strong> Customer mobile numbers are hidden from
-            business owners and shared only with the assigned HSP rider and operations team for
-            delivery coordination. Rider delivery proof photos are stored in an Admin-only
-            verification database and are never shown to customers, other riders, or business
-            owners.
-          </p>
+        <div class="lang-en">
+          <h2>1. Overview</h2>
+          <p><strong>HSP delivery</strong> operates the web and Android mobile application for ordering food, groceries, pharmacy items, bakery goods, and local store deliveries. We respect your privacy and collect only the information needed to accept, dispatch, verify, and deliver your orders safely.</p>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>1. تعارف</h2>
+          <p><strong>HSP delivery</strong> کھانے، گروسری، فارمیسی، بیکری اور مقامی دکانوں کی ڈیلیوری کے لیے ویب اور اینڈرائیڈ ایپ چلاتا ہے۔ ہم آپ کی پرائیویسی کا مکمل احترام کرتے ہیں اور صرف وہی معلومات حاصل کرتے ہیں جو آپ کے آرڈر کو محفوظ طریقے سے قبول، تصدیق اور ڈیلیور کرنے کے لیے ضروری ہوں۔</p>
         </div>
       </section>
 
       <section>
-        <h2>4. Data Sharing &amp; Third-Party Services</h2>
-        <p>
-          We <strong>never sell or rent</strong> your personal data to third-party advertisers. To
-          operate the app reliably, we use trusted infrastructure providers:
-        </p>
-        <ul>
-          <li>
-            <strong>Google Firebase (Authentication &amp; Cloud Firestore):</strong> Secure user
-            authentication, encrypted data transit (HTTPS/TLS), and role-based access rules.
-          </li>
-          <li>
-            <strong>Google Maps Platform:</strong> Interactive delivery maps, address pinning,
-            and route distance calculation.
-          </li>
-        </ul>
+        <div class="lang-en">
+          <h2>2. Information We Collect</h2>
+          <ul>
+            <li><strong>Account &amp; Profile Details:</strong> Name, email address (Google Sign-In), account role (Customer, Rider, Store Owner, Store Staff, or Admin Staff), and mobile phone number.</li>
+            <li><strong>Rider Identity Verification:</strong> For riders registering on HSP delivery, we collect CNIC number, CNIC Front/Back photos, vehicle details, and a live Rider Selfie photo displayed on their official HSP Rider ID Card and to customers during active deliveries.</li>
+            <li><strong>Order &amp; Delivery Details:</strong> Ordered items, store name, delivery address, payment method (COD, JazzCash, EasyPaisa, Card, or WhatsApp Order), and shared Order Number.</li>
+            <li><strong>Location Data (GPS):</strong> Requested only when pinning a delivery address, pinning a store location, or tracking an active delivery after rider pickup.</li>
+            <li><strong>Camera &amp; Photos:</strong> Used for rider selfie &amp; KYC verification, product photos, WhatsApp custom orders, and timestamped delivery proof photos.</li>
+          </ul>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>2. ہم کون سی معلومات حاصل کرتے ہیں</h2>
+          <ul>
+            <li><strong>اکاؤنٹ اور پروفائل تفصیلات:</strong> نام، ای میل پتہ (گوگل سائن اِن)، اکاؤنٹ کا کردار (کسٹمر، رائیڈر، دکاندار، اسٹور اسٹاف یا ایڈمن اسٹاف) اور موبائل نمبر۔</li>
+            <li><strong>رائیڈر کی شناختی تصدیق:</strong> رجسٹریشن کے وقت رائیڈر سے CNIC نمبر، شناختی کارڈ کی اگلی اور پچھلی تصویر، گاڑی کی تفصیل اور لائیو سیلفی تصویر لی جاتی ہے جو آفیشل HSP رائیڈر کارڈ اور لائیو ٹریکنگ پر کسٹمر کو دکھائی جاتی ہے۔</li>
+            <li><strong>آرڈر اور ڈیلیوری تفصیلات:</strong> آرڈر کردہ اشیاء، دکان کا نام، ڈیلیوری پتہ، ادائیگی کا طریقہ (COD، جاز کیش، ایزی پیسہ، کارڈ یا واٹس ایپ آرڈر) اور آرڈر نمبر۔</li>
+            <li><strong>لوکیشن ڈیٹا (GPS):</strong> صرف ڈیلیوری پتہ پن کرنے، دکان کا مقام درج کرنے یا رائیڈر کے آرڈر پک اپ کرنے کے بعد لائیو ٹریکنگ کے لیے استعمال ہوتا ہے۔</li>
+            <li><strong>کیمرہ اور تصاویر:</strong> رائیڈر سیلفی اور CNIC تصدیق، دکان کی مصنوعات، واٹس ایپ آرڈر اور ڈیلیوری پروف فوٹو کے لیے استعمال ہوتا ہے۔</li>
+          </ul>
+        </div>
       </section>
 
       <section>
-        <h2>5. Data Retention &amp; Account Deletion</h2>
-        <p>
-          Order records and operational logs are retained only as long as necessary to fulfill
-          deliveries, process refunds/payouts, and comply with legal or accounting obligations.
-        </p>
-        <p>
-          <strong>Request Account or Data Deletion:</strong> You may request permanent deletion of
-          your account profile, phone number, or saved addresses at any time by contacting HSP
-          delivery Support via email or WhatsApp below. Requests are processed within 7 business
-          days.
-        </p>
+        <div class="lang-en">
+          <h2>3. How We Use &amp; Protect Your Data</h2>
+          <ul>
+            <li>Calculate transparent distance-based delivery fees and route riders accurately.</li>
+            <li>Share the same Order Number across Customer, Store Owner, and Rider ID Card so handover verification is secure.</li>
+            <li>Enable direct phone calls between assigned riders and customers strictly to complete an active delivery.</li>
+          </ul>
+          <div class="highlight-box">
+            <p><strong>Strict Privacy Isolation:</strong> Customer mobile numbers are hidden from store owners and shared strictly with the assigned HSP rider and operations team. Rider delivery proof photos are stored in an Admin-only record. Official Rider ID Card downloads are restricted strictly to Admin.</p>
+          </div>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>3. آپ کے ڈیٹا کا استعمال اور تحفظ</h2>
+          <ul>
+            <li>فاصلے کے مطابق شفاف ڈیلیوری چارجز نکالنا اور رائیڈر کو درست راستے سے آپ کے پتے تک پہنچانا۔</li>
+            <li>کسٹمر، دکاندار اور رائیڈر کارڈ پر ایک ہی آرڈر نمبر دکھانا تاکہ آرڈر کی حوالگی محفوظ اور تصدیق شدہ ہو۔</li>
+            <li>صرف فعال ڈیلیوری مکمل کرنے کے لیے مقرر کردہ رائیڈر اور کسٹمر کے درمیان براہِ راست فون رابطہ ممکن بنانا۔</li>
+          </ul>
+          <div class="highlight-box">
+            <p><strong>سخت پرائیویسی تحفظ:</strong> کسٹمر کا موبائل نمبر دکانداروں سے خفیہ رکھا جاتا ہے اور صرف مقرر کردہ HSP رائیڈر اور ایڈمن ٹیم کو دکھایا جاتا ہے۔ ڈیلیوری پروف تصاویر صرف ایڈمن دیکھ سکتا ہے، اور آفیشل رائیڈر آئی ڈی کارڈ ڈاؤن لوڈ کرنے کا اختیار صرف ایڈمن کے پاس ہے۔</p>
+          </div>
+        </div>
       </section>
 
       <section>
-        <h2>6. Children's Privacy</h2>
-        <p>
-          HSP delivery is not directed to children under the age of 13, and we do not knowingly
-          collect personal information from children under 13.
-        </p>
+        <div class="lang-en">
+          <h2>4. Data Sharing &amp; Third-Party Services</h2>
+          <p>We <strong>never sell or rent</strong> your personal data to advertisers. We rely only on <strong>Google Firebase</strong> (authentication and encrypted Cloud Firestore storage) and <strong>Google Maps Platform</strong> (maps, address pinning, and route distance calculation).</p>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>4. ڈیٹا شیئرنگ اور تھرڈ پارٹی سروسز</h2>
+          <p>ہم آپ کا ذاتی ڈیٹا کبھی بھی اشتہاری کمپنیوں کو <strong>فروخت یا کرایے پر نہیں دیتے</strong>۔ ایپ کے محفوظ نظام کے لیے صرف <strong>Google Firebase</strong> (محفوظ لاگ اِن اور انکرپٹڈ ڈیٹا بیس) اور <strong>Google Maps Platform</strong> (نقشہ اور راستے کا فاصلہ) استعمال کیے جاتے ہیں۔</p>
+        </div>
       </section>
 
       <section>
-        <h2>7. Contact Us</h2>
-        <p>
-          If you have any questions about this Privacy Policy, order cancellations, or data
-          deletion requests, please contact our team:
-        </p>
+        <div class="lang-en">
+          <h2>5. Data Retention, Children's Privacy &amp; Account Deletion</h2>
+          <p>HSP delivery is not directed to children under 13. You may permanently delete your account profile and personal data at any time inside the app or via our <a href="/delete-account.html" style="color:#facc15">Account Deletion page</a>. Accounting logs for completed transactions may be retained in anonymized form for up to 90 days.</p>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>5. ڈیٹا کی مدت، بچوں کی پرائیویسی اور اکاؤنٹ ڈیلیٹ کرنا</h2>
+          <p>HSP delivery 13 سال سے کم عمر بچوں کے لیے نہیں ہے۔ آپ کسی بھی وقت ایپ کے اندر سے یا ہمارے <a href="/delete-account.html" style="color:#facc15">اکاؤنٹ ڈیلیشن پیج</a> کے ذریعے اپنا اکاؤنٹ اور ذاتی ڈیٹا مستقل طور پر ختم کر سکتے ہیں۔ مکمل شدہ لین دین کا قانونی/اکاؤنٹنگ ریکارڈ زیادہ سے زیادہ 90 دن تک محفوظ رہ سکتا ہے۔</p>
+        </div>
+      </section>
+
+      <section>
+        <div class="lang-en">
+          <h2>6. Contact Us</h2>
+          <p>For privacy questions, refunds, or data deletion requests, contact HSP delivery Support:</p>
+        </div>
+        <div class="lang-ur ur-block ur-divider">
+          <h2>6. ہم سے رابطہ کریں</h2>
+          <p>پرائیویسی، ریفنڈ یا اکاؤنٹ ڈیلیٹ کرنے سے متعلق کسی بھی سوال کے لیے HSP delivery سپورٹ سے رابطہ کریں:</p>
+        </div>
         <div class="contact-grid">
           <div class="contact-card">
-            <div class="contact-label">Support Email</div>
-            <a class="contact-value" href="mailto:adilmehboobwalana117@gmail.com">
-              adilmehboobwalana117@gmail.com
-            </a>
+            <div class="contact-label">Support Email / سپورٹ ای میل</div>
+            <a class="contact-value" href="mailto:adilmehboobwalana117@gmail.com">adilmehboobwalana117@gmail.com</a>
           </div>
           <div class="contact-card">
-            <div class="contact-label">WhatsApp &amp; Phone Support</div>
+            <div class="contact-label">WhatsApp &amp; Phone / واٹس ایپ سپورٹ</div>
             <a class="contact-value" href="tel:+923007741209">+92 300 7741209</a>
           </div>
           <div class="contact-card">
-            <div class="contact-label">Service Area</div>
+            <div class="contact-label">Service Area / سروس ایریا</div>
             <div class="contact-value">Hasilpur, Punjab, Pakistan</div>
           </div>
         </div>
       </section>
 
       <footer>
-        <a href="/" class="back-btn">← Return to HSP delivery Menu</a>
+        <p>
+          <a href="/terms.html">Terms of Service / شرائطِ استعمال</a> ·
+          <a href="/delete-account.html">Delete Account / اکاؤنٹ ڈیلیٹ</a> ·
+          <a href="/">Return to HSP delivery</a>
+        </p>
         <span>© 2026 HSP delivery. All rights reserved.</span>
       </footer>
     </main>
+
+    <script>
+      (function () {
+        var key = 'hsp_policy_language_pref';
+        var buttons = document.querySelectorAll('[data-set-lang]');
+        function applyLang(lang) {
+          if (lang !== 'en' && lang !== 'ur' && lang !== 'both') lang = 'both';
+          document.body.setAttribute('data-lang', lang);
+          buttons.forEach(function (btn) {
+            btn.classList.toggle('active', btn.getAttribute('data-set-lang') === lang);
+          });
+          try { localStorage.setItem(key, lang); } catch (e) {}
+        }
+        buttons.forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            applyLang(btn.getAttribute('data-set-lang'));
+          });
+        });
+        try { applyLang(localStorage.getItem(key) || 'both'); } catch (e) { applyLang('both'); }
+      })();
+    </script>
   </body>
 </html>

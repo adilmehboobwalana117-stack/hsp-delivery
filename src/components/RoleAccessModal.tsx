@@ -16,7 +16,14 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { AccessPass, Restaurant, Rider, StaffMember, UserRoleMode } from '../types';
+import {
+  AccessPass,
+  Restaurant,
+  Rider,
+  StaffMember,
+  StoreStaffAccount,
+  UserRoleMode,
+} from '../types';
 import { hashEmailForPass } from '../utils/hash';
 import {
   formatSuspensionRemaining,
@@ -31,6 +38,7 @@ export interface RoleSessionGrant {
   riderId?: string;
   businessId?: string;
   staffMember?: StaffMember;
+  storeStaffMember?: StoreStaffAccount;
   customerEmail?: string;
 }
 
@@ -66,7 +74,7 @@ const ROLE_CARDS: Array<{
   },
   {
     id: 'business',
-    title: 'Business Owner',
+    title: 'Store Owner / Staff',
     subtitle: 'Email + Login ID',
     Icon: Store,
   },
@@ -247,6 +255,44 @@ export function RoleAccessModal({
             businessId: localBiz.id,
             loginId: code,
             customerEmail: enteredEmail,
+          });
+          return;
+        }
+
+        // Check Store Owner's 1-Staff Member login (Email + Store Staff Login ID)
+        const bizWithStaff = restaurants.find(
+          (r) =>
+            r.storeStaff &&
+            (r.storeStaff.loginId || '').trim().toUpperCase() === code &&
+            (!r.approvalStatus || r.approvalStatus === 'approved')
+        );
+        if (bizWithStaff && bizWithStaff.storeStaff) {
+          const st = bizWithStaff.storeStaff;
+          if (!st.active) {
+            triggerError('This Store Staff account has been paused by the Store Owner.');
+            return;
+          }
+          if (st.email && st.email.trim().toLowerCase() !== enteredEmail) {
+            triggerError('Email ID does not match the Store Owner-assigned email for this Store Staff ID.');
+            return;
+          }
+          if (isAccountSuspended(bizWithStaff) && bizWithStaff.suspendedUntil) {
+            setSuspendedNotice({
+              name: bizWithStaff.name,
+              roleLabel: 'Store (Staff Access Paused)',
+              loginId: code,
+              suspendedUntil: bizWithStaff.suspendedUntil,
+              reason: bizWithStaff.suspensionReason,
+            });
+            setShakeNonce((n) => n + 1);
+            return;
+          }
+          onSelectRole({
+            role: 'business',
+            businessId: bizWithStaff.id,
+            loginId: code,
+            customerEmail: enteredEmail,
+            storeStaffMember: st,
           });
           return;
         }

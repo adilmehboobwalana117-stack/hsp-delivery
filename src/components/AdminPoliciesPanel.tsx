@@ -4,6 +4,7 @@ import {
   Bike,
   Eye,
   FileText,
+  Languages,
   RotateCcw,
   Save,
   ShieldAlert,
@@ -43,6 +44,7 @@ export function AdminPoliciesPanel({
     String(livePolicy.customerRefundWindowHours)
   );
   const [custRules, setCustRules] = useState<string>(livePolicy.customerPolicyRules);
+  const [custRulesUr, setCustRulesUr] = useState<string>(livePolicy.customerPolicyRulesUr || '');
 
   const [bizSlaMin, setBizSlaMin] = useState<string>(
     String(livePolicy.businessResponseSlaMinutes)
@@ -54,7 +56,10 @@ export function AdminPoliciesPanel({
     String(livePolicy.businessCancelPenaltyPkr)
   );
   const [bizRules, setBizRules] = useState<string>(livePolicy.businessPolicyRules);
+  const [bizRulesUr, setBizRulesUr] = useState<string>(livePolicy.businessPolicyRulesUr || '');
+
   const [riderRules, setRiderRules] = useState<string>(livePolicy.riderPolicyRules || '');
+  const [riderRulesUr, setRiderRulesUr] = useState<string>(livePolicy.riderPolicyRulesUr || '');
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -66,11 +71,14 @@ export function AdminPoliciesPanel({
     setCustLateFee(String(resolved.customerLateCancelFeePkr));
     setCustRefundHrs(String(resolved.customerRefundWindowHours));
     setCustRules(resolved.customerPolicyRules);
+    setCustRulesUr(resolved.customerPolicyRulesUr || '');
     setBizSlaMin(String(resolved.businessResponseSlaMinutes));
     setBizMaxMonthly(String(resolved.businessMaxMonthlyCancellations));
     setBizPenalty(String(resolved.businessCancelPenaltyPkr));
     setBizRules(resolved.businessPolicyRules);
+    setBizRulesUr(resolved.businessPolicyRulesUr || '');
     setRiderRules(resolved.riderPolicyRules || '');
+    setRiderRulesUr(resolved.riderPolicyRulesUr || '');
   }, [appSettings]);
 
   const cancelledOrders = orders.filter((o) => o.status === 'cancelled');
@@ -115,15 +123,15 @@ export function AdminPoliciesPanel({
       return;
     }
     if (custRules.trim().length < 10 || custRules.trim().length > 4000) {
-      setErrorMsg('Customer policy rules must be between 10 and 4,000 characters.');
+      setErrorMsg('Customer English policy rules must be between 10 and 4,000 characters.');
       return;
     }
     if (bizRules.trim().length < 10 || bizRules.trim().length > 4000) {
-      setErrorMsg('Business Owner policy rules must be between 10 and 4,000 characters.');
+      setErrorMsg('Business Owner English policy rules must be between 10 and 4,000 characters.');
       return;
     }
     if (riderRules.trim().length < 10 || riderRules.trim().length > 4000) {
-      setErrorMsg('Rider policy rules must be between 10 and 4,000 characters.');
+      setErrorMsg('Rider English policy rules must be between 10 and 4,000 characters.');
       return;
     }
 
@@ -134,13 +142,16 @@ export function AdminPoliciesPanel({
         customerLateCancelFeePkr: lateFeeNum,
         customerRefundWindowHours: refundHrsNum,
         customerPolicyRules: custRules.trim(),
+        customerPolicyRulesUr: custRulesUr.trim().slice(0, 4000),
         businessResponseSlaMinutes: slaNum,
         businessMaxMonthlyCancellations: maxMonthlyNum,
         businessCancelPenaltyPkr: penaltyNum,
         businessPolicyRules: bizRules.trim(),
+        businessPolicyRulesUr: bizRulesUr.trim().slice(0, 4000),
         riderPolicyRules: riderRules.trim(),
+        riderPolicyRulesUr: riderRulesUr.trim().slice(0, 4000),
       });
-      setSavedNotice('Customer, Business Owner & Rider policies saved live across the app.');
+      setSavedNotice('English & Urdu policies saved live across Checkout, Tracking, Store Portal & Rider Registration.');
     } finally {
       setSaving(false);
     }
@@ -152,7 +163,7 @@ export function AdminPoliciesPanel({
     setSaving(true);
     try {
       await onUpdateAppSettings({ ...DEFAULT_CANCELLATION_POLICIES });
-      setSavedNotice('Restored default Customer & Business Owner cancellation policies.');
+      setSavedNotice('Restored default English & Urdu Customer, Business Owner & Rider policies.');
     } finally {
       setSaving(false);
     }
@@ -160,19 +171,18 @@ export function AdminPoliciesPanel({
 
   return (
     <div className="space-y-6 no-print">
-      {/* Header & Cancellation Stats */}
-      <section className="p-5 sm:p-6 bg-[#0E0E14] border border-amber-500/35 rounded-2xl space-y-4 shadow-xl">
+      <section className="p-5 sm:p-6 bg-[#081734] border border-[#d4af37]/35 rounded-2xl space-y-4 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/35 text-yellow-400 flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-yellow-400/15 border border-[#d4af37]/40 text-yellow-300 flex items-center justify-center shrink-0">
               <FileText className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-extrabold text-white">
-                Order Cancellation Policies (Customers &amp; Business Owners)
+                Bilingual Policies Manager (English &amp; اردو)
               </h2>
-              <p className="text-xs font-semibold text-zinc-400">
-                Configure rules, fees, refund timelines, and partner SLAs. Updates sync instantly to Checkout, Order Tracking, Store Registration, and Business Portal.
+              <p className="text-xs font-semibold text-[#fde68a]/85">
+                Edit Customer, Store Owner, and Rider policies in both English and Urdu. Changes sync live everywhere in the app.
               </p>
             </div>
           </div>
@@ -181,41 +191,41 @@ export function AdminPoliciesPanel({
               <button
                 type="button"
                 onClick={() => onOpenPolicyPreview('customer')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 border border-amber-500/40 text-xs font-bold text-yellow-300 hover:bg-amber-500/15 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#040d21] border border-[#d4af37]/40 text-xs font-bold text-yellow-300 hover:bg-yellow-400/15 transition-colors cursor-pointer"
               >
                 <Eye className="w-3.5 h-3.5" />
-                Preview Live Modal
+                Preview Bilingual Modal
               </button>
             )}
             <button
               type="button"
               disabled={saving}
               onClick={handleResetDefaults}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-300 hover:border-amber-400 hover:text-yellow-300 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#040d21] border border-[#d4af37]/25 text-xs font-bold text-[#fde68a] hover:border-yellow-400 hover:text-yellow-300 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              Reset Defaults
+              Reset English &amp; Urdu Defaults
             </button>
           </div>
         </div>
 
-        {/* Live Cancellation Overview KPI Strip */}
+        {/* KPI Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800">
-            <p className="text-zinc-400 font-semibold">Total Cancelled Orders</p>
-            <p className="text-xl font-mono-tabular font-extrabold text-white mt-1">
+          <div className="p-3.5 rounded-xl bg-[#040d21] border border-[#d4af37]/25">
+            <p className="text-[#fde68a] font-semibold">Total Cancelled Orders</p>
+            <p className="text-xl font-mono font-extrabold text-white mt-1 tabular-nums">
               {cancelledOrders.length}
             </p>
           </div>
-          <div className="p-3.5 rounded-xl bg-zinc-950 border border-amber-500/25">
-            <p className="text-amber-300 font-semibold">Cancelled by Customers</p>
-            <p className="text-xl font-mono-tabular font-extrabold text-yellow-300 mt-1">
+          <div className="p-3.5 rounded-xl bg-[#040d21] border border-[#d4af37]/25">
+            <p className="text-yellow-300 font-semibold">Cancelled by Customers</p>
+            <p className="text-xl font-mono font-extrabold text-yellow-300 mt-1 tabular-nums">
               {customerCancelledCount}
             </p>
           </div>
-          <div className="p-3.5 rounded-xl bg-zinc-950 border border-rose-500/25">
-            <p className="text-rose-300 font-semibold">Rejected / Cancelled by Stores</p>
-            <p className="text-xl font-mono-tabular font-extrabold text-rose-400 mt-1">
+          <div className="p-3.5 rounded-xl bg-[#040d21] border border-[#d4af37]/25">
+            <p className="text-yellow-200 font-semibold">Rejected / Cancelled by Stores</p>
+            <p className="text-xl font-mono font-extrabold text-white mt-1 tabular-nums">
               {businessCancelledCount}
             </p>
           </div>
@@ -223,36 +233,33 @@ export function AdminPoliciesPanel({
 
         <form onSubmit={handleSave} className="space-y-5 pt-2">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* 1. Customer Order Cancellation Policy Card */}
-            <div className="p-5 rounded-2xl bg-zinc-950 border border-amber-500/30 space-y-4">
+            {/* 1. Customer Policy */}
+            <div className="p-5 rounded-2xl bg-[#040d21] border border-[#d4af37]/30 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <UserCheck className="w-5 h-5 text-yellow-400" />
-                  <h3 className="text-sm font-extrabold text-white">
-                    Customer Cancellation Policy
-                  </h3>
+                  <h3 className="text-sm font-extrabold text-white">Customer Policy</h3>
                 </div>
-                <span className="text-[11px] font-bold text-emerald-400">
-                  Shown in Checkout &amp; Track
+                <span className="text-[11px] font-bold text-yellow-300 inline-flex items-center gap-1">
+                  <Languages className="w-3.5 h-3.5" /> EN + اردو
                 </span>
               </div>
 
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-900/80 border border-zinc-800 cursor-pointer">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#081734] border border-[#d4af37]/25 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={custFreeCancel}
                   onChange={(e) => setCustFreeCancel(e.target.checked)}
                   className="accent-yellow-400 w-4 h-4 mt-0.5 shrink-0"
                 />
-                <span className="text-xs font-semibold text-zinc-200 leading-relaxed">
-                  Allow customers to cancel orders free of charge while status is{' '}
-                  <strong className="text-yellow-300">Order Placed</strong> (before store accepts).
+                <span className="text-xs font-semibold text-white leading-relaxed">
+                  Allow customers to cancel orders free of charge before store accepts.
                 </span>
               </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
+                  <label className="block text-[11px] font-bold text-[#fde68a] mb-1.5">
                     Late Cancellation Fee (PKR)
                   </label>
                   <input
@@ -263,14 +270,14 @@ export function AdminPoliciesPanel({
                     required
                     value={custLateFee}
                     onChange={(e) => setCustLateFee(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-yellow-300 rounded-xl border border-amber-500/40 focus:outline-none focus:border-amber-400"
+                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-[#081734] text-yellow-300 rounded-xl border border-[#d4af37]/40 focus:outline-none focus:border-yellow-400"
                   />
-                  <p className="text-[10px] text-zinc-500 mt-1">
-                    Max fee for support-approved cancel after acceptance ({formatPkr(Number(custLateFee) || 0)})
+                  <p className="text-[10px] text-[#fde68a]/75 mt-1">
+                    Max late fee ({formatPkr(Number(custLateFee) || 0)})
                   </p>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
+                  <label className="block text-[11px] font-bold text-[#fde68a] mb-1.5">
                     Prepaid Refund Window (Hours)
                   </label>
                   <input
@@ -281,46 +288,55 @@ export function AdminPoliciesPanel({
                     required
                     value={custRefundHrs}
                     onChange={(e) => setCustRefundHrs(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-white rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-[#081734] text-white rounded-xl border border-[#d4af37]/30 focus:outline-none focus:border-yellow-400"
                   />
-                  <p className="text-[10px] text-zinc-500 mt-1">
-                    JazzCash / EasyPaisa / Card refund SLA
-                  </p>
                 </div>
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
-                  Customer Policy Rules (one rule per line)
+                <label className="block text-[11px] font-bold text-yellow-300 mb-1.5">
+                  Customer Policy Rules — English (one per line)
                 </label>
                 <textarea
-                  rows={8}
+                  rows={6}
                   maxLength={4000}
                   required
                   value={custRules}
                   onChange={(e) => setCustRules(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs font-medium leading-relaxed bg-zinc-900 text-zinc-100 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+                  className="w-full px-3.5 py-2.5 text-xs font-medium leading-relaxed bg-[#081734] text-white rounded-xl border border-[#d4af37]/30 focus:outline-none focus:border-yellow-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-yellow-300 mb-1.5 text-right" dir="rtl">
+                  کسٹمر پالیسی قوانین — اردو (ہر سطر میں ایک اصول)
+                </label>
+                <textarea
+                  dir="rtl"
+                  rows={6}
+                  maxLength={4000}
+                  value={custRulesUr}
+                  onChange={(e) => setCustRulesUr(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm leading-[2] text-right bg-[#081734] text-white rounded-xl border border-[#d4af37]/30 focus:outline-none focus:border-yellow-400"
                 />
               </div>
             </div>
 
-            {/* 2. Business Owner Cancellation & Rejection Policy Card */}
-            <div className="p-5 rounded-2xl bg-zinc-950 border border-rose-500/30 space-y-4">
+            {/* 2. Business Owner Policy */}
+            <div className="p-5 rounded-2xl bg-[#040d21] border border-[#d4af37]/30 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Store className="w-5 h-5 text-amber-400" />
-                  <h3 className="text-sm font-extrabold text-white">
-                    Business Owner Policy
-                  </h3>
+                  <Store className="w-5 h-5 text-yellow-400" />
+                  <h3 className="text-sm font-extrabold text-white">Store Owner Policy</h3>
                 </div>
-                <span className="text-[11px] font-bold text-amber-300">
-                  Shown in Store Portal &amp; Sign-up
+                <span className="text-[11px] font-bold text-yellow-300 inline-flex items-center gap-1">
+                  <Languages className="w-3.5 h-3.5" /> EN + اردو
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
+                  <label className="block text-[11px] font-bold text-[#fde68a] mb-1.5">
                     Response SLA (Min)
                   </label>
                   <input
@@ -331,11 +347,11 @@ export function AdminPoliciesPanel({
                     required
                     value={bizSlaMin}
                     onChange={(e) => setBizSlaMin(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-white rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-[#081734] text-white rounded-xl border border-[#d4af37]/30 focus:outline-none focus:border-yellow-400"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
+                  <label className="block text-[11px] font-bold text-[#fde68a] mb-1.5">
                     Max / Month Limit
                   </label>
                   <input
@@ -346,11 +362,11 @@ export function AdminPoliciesPanel({
                     required
                     value={bizMaxMonthly}
                     onChange={(e) => setBizMaxMonthly(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-amber-300 rounded-xl border border-amber-500/40 focus:outline-none focus:border-amber-400"
+                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-[#081734] text-yellow-300 rounded-xl border border-[#d4af37]/40 focus:outline-none focus:border-yellow-400"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
+                  <label className="block text-[11px] font-bold text-[#fde68a] mb-1.5">
                     Post-Accept Penalty
                   </label>
                   <input
@@ -361,67 +377,100 @@ export function AdminPoliciesPanel({
                     required
                     value={bizPenalty}
                     onChange={(e) => setBizPenalty(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-900 text-rose-300 rounded-xl border border-rose-500/40 focus:outline-none focus:border-rose-400"
+                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-[#081734] text-yellow-200 rounded-xl border border-[#d4af37]/40 focus:outline-none focus:border-yellow-400"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
-                  Business Owner Cancellation &amp; Rejection Rules (one rule per line)
+                <label className="block text-[11px] font-bold text-yellow-300 mb-1.5">
+                  Store Owner Policy Rules — English (one per line)
                 </label>
                 <textarea
-                  rows={8}
+                  rows={6}
                   maxLength={4000}
                   required
                   value={bizRules}
                   onChange={(e) => setBizRules(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs font-medium leading-relaxed bg-zinc-900 text-zinc-100 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
+                  className="w-full px-3.5 py-2.5 text-xs font-medium leading-relaxed bg-[#081734] text-white rounded-xl border border-[#d4af37]/30 focus:outline-none focus:border-yellow-400"
                 />
               </div>
 
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] font-semibold text-rose-200 flex items-start gap-2">
-                <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <label className="block text-[11px] font-bold text-yellow-300 mb-1.5 text-right" dir="rtl">
+                  دکاندار پالیسی قوانین — اردو (ہر سطر میں ایک اصول)
+                </label>
+                <textarea
+                  dir="rtl"
+                  rows={6}
+                  maxLength={4000}
+                  value={bizRulesUr}
+                  onChange={(e) => setBizRulesUr(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm leading-[2] text-right bg-[#081734] text-white rounded-xl border border-[#d4af37]/30 focus:outline-none focus:border-yellow-400"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-yellow-400/10 border border-[#d4af37]/30 text-[11px] font-semibold text-[#fde68a] flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 text-yellow-400 shrink-0 mt-0.5" />
                 <span>
-                  Stores automatically see their live monthly cancellation counter against the{' '}
-                  <strong>{bizMaxMonthly}/month</strong> allowance and must acknowledge this policy
-                  when registering or cancelling an accepted order.
+                  Stores see their live monthly counter ({bizMaxMonthly}/month) and must verify the Rider&apos;s HSP Card before order handover.
                 </span>
               </div>
             </div>
           </div>
 
-          {/* 3. Delivery Rider Policy Card */}
-          <div className="p-5 rounded-2xl bg-zinc-950 border border-amber-500/35 space-y-3">
+          {/* 3. Delivery Rider Policy (English + Urdu) */}
+          <div className="p-5 rounded-2xl bg-[#040d21] border border-[#d4af37]/35 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Bike className="w-5 h-5 text-amber-400" />
+                <Bike className="w-5 h-5 text-yellow-400" />
                 <h3 className="text-sm font-extrabold text-white">
                   Delivery Rider Policy (Mandatory During Rider Registration)
                 </h3>
               </div>
-              <span className="text-[11px] font-bold text-amber-300">
-                Shown in Rider Application &amp; Policies Modal
+              <span className="text-[11px] font-bold text-yellow-300 inline-flex items-center gap-1">
+                <Languages className="w-3.5 h-3.5" /> English + اردو
               </span>
             </div>
-            <textarea
-              rows={6}
-              maxLength={4000}
-              required
-              value={riderRules}
-              onChange={(e) => setRiderRules(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-xs font-medium leading-relaxed bg-zinc-900 text-zinc-100 rounded-xl border border-zinc-700 focus:outline-none focus:border-amber-400"
-            />
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[11px] font-bold text-yellow-300 mb-1.5">
+                  Rider Policy Rules — English
+                </label>
+                <textarea
+                  rows={6}
+                  maxLength={4000}
+                  required
+                  value={riderRules}
+                  onChange={(e) => setRiderRules(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs font-medium leading-relaxed bg-[#081734] text-white rounded-xl border border-[#d4af37]/30 focus:outline-none focus:border-yellow-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-yellow-300 mb-1.5 text-right" dir="rtl">
+                  رائیڈر پالیسی قوانین — اردو
+                </label>
+                <textarea
+                  dir="rtl"
+                  rows={6}
+                  maxLength={4000}
+                  value={riderRulesUr}
+                  onChange={(e) => setRiderRulesUr(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm leading-[2] text-right bg-[#081734] text-white rounded-xl border border-[#d4af37]/30 focus:outline-none focus:border-yellow-400"
+                />
+              </div>
+            </div>
           </div>
 
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs font-bold text-rose-300 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
+            <div className="p-3 rounded-xl bg-yellow-400/15 border border-yellow-400/50 text-xs font-bold text-yellow-200 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-yellow-400" />
               {errorMsg}
             </div>
           )}
           {savedNotice && (
-            <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs font-bold text-emerald-300">
+            <div className="p-3 rounded-xl bg-yellow-400/15 border border-[#d4af37]/50 text-xs font-bold text-yellow-300">
               {savedNotice}
             </div>
           )}
@@ -430,10 +479,10 @@ export function AdminPoliciesPanel({
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-50 inline-flex items-center gap-2 shadow-md shadow-amber-500/20"
+              className="px-6 py-3 rounded-xl bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-50 inline-flex items-center gap-2 shadow-md cursor-pointer"
             >
               <Save className="w-4 h-4" />
-              {saving ? 'Saving Policies...' : 'Save Customer, Business & Rider Policies'}
+              {saving ? 'Saving Policies...' : 'Save English & Urdu Policies'}
             </button>
           </div>
         </form>

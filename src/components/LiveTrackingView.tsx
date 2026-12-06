@@ -16,10 +16,12 @@ import {
   Play,
   Printer,
   RotateCcw,
+  ShieldCheck,
   Star,
+  User,
   XCircle,
 } from 'lucide-react';
-import { CancellationPolicies, Order, OrderStatus } from '../types';
+import { CancellationPolicies, Order, OrderStatus, Rider } from '../types';
 import { formatPkr } from '../data/pakistanData';
 import { downloadOrderReceipt } from '../utils/exportPrint';
 import { CUSTOMER_CANCEL_REASONS, resolveCancellationPolicies } from '../utils/policies';
@@ -57,6 +59,8 @@ const DRIVER_COMPLIMENT_TAGS = [
 
 interface LiveTrackingViewProps {
   orders: Order[];
+  riders?: Rider[];
+  showRiderPhoto?: boolean;
   selectedOrderId: string | null;
   canAdvanceStatus?: boolean;
   cancellationPolicies?: CancellationPolicies;
@@ -71,6 +75,8 @@ interface LiveTrackingViewProps {
 
 export function LiveTrackingView({
   orders,
+  riders = [],
+  showRiderPhoto = true,
   selectedOrderId,
   canAdvanceStatus = false,
   cancellationPolicies,
@@ -92,6 +98,7 @@ export function LiveTrackingView({
   const [confirmCancelOrderId, setConfirmCancelOrderId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState<string>(CUSTOMER_CANCEL_REASONS[0]);
   const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [zoomRiderPhoto, setZoomRiderPhoto] = useState(false);
 
   const activeOrder = useMemo(() => {
     if (selectedOrderId) {
@@ -779,49 +786,124 @@ export function LiveTrackingView({
             </div>
           </div>
 
-          {/* Assigned Rider Card (Shown once a rider accepts in Step 4) */}
-          {!isRejected && (
-            <div className="p-5 bg-[#0E0E14] border border-amber-500/25 rounded-2xl flex items-center justify-between gap-4 shadow-xl">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-500/35 text-yellow-400 flex items-center justify-center shrink-0">
-                  <Bike className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-zinc-400">Assigned HSP Rider</p>
-                  {activeOrder.riderId && activeOrder.riderName ? (
-                    <>
-                      <p className="text-sm font-bold text-white truncate">
-                        {activeOrder.riderName}
+          {/* Assigned Rider Card with Rider Photo, HSP App ID, Mobile & Shared Order Number */}
+          {!isRejected && (() => {
+            const matchedRider = activeOrder.riderId
+              ? riders.find((r) => r.id === activeOrder.riderId)
+              : undefined;
+            const resolvedRiderPhoto = showRiderPhoto
+              ? activeOrder.riderPhoto || matchedRider?.selfiePhoto
+              : undefined;
+            const resolvedRiderLoginId = activeOrder.riderLoginId || matchedRider?.loginId;
+
+            return (
+              <div className="p-5 bg-[#081734] border border-[#d4af37]/40 rounded-2xl space-y-3 shadow-xl">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    {activeOrder.riderId && resolvedRiderPhoto ? (
+                      <button
+                        type="button"
+                        onClick={() => setZoomRiderPhoto(true)}
+                        className="w-16 h-16 rounded-2xl overflow-hidden border-2 border-yellow-400/75 bg-[#040d21] shrink-0 shadow cursor-zoom-in"
+                        title="Tap to view Rider Photo"
+                      >
+                        <img
+                          src={resolvedRiderPhoto}
+                          alt={`${activeOrder.riderName || 'HSP Rider'} photo`}
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                    ) : (
+                      <div className="w-14 h-14 rounded-2xl bg-yellow-400/15 border border-[#d4af37]/40 text-yellow-400 flex items-center justify-center shrink-0">
+                        {activeOrder.riderId ? <User className="w-6 h-6" /> : <Bike className="w-6 h-6" />}
+                      </div>
+                    )}
+
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-yellow-300">
+                        Assigned HSP Rider
                       </p>
-                      <p className="text-xs font-mono-tabular text-amber-400">
-                        {activeOrder.riderPhone || 'Rider contact active'}
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-sm font-bold text-zinc-200">
-                        {activeOrder.status === 'placed'
-                          ? 'Awaiting Store Acceptance'
-                          : 'Notifying Available Riders...'}
-                      </p>
-                      <p className="text-xs text-zinc-400">
-                        Rider name &amp; phone appear as soon as a rider accepts
-                      </p>
-                    </>
+                      {activeOrder.riderId && activeOrder.riderName ? (
+                        <>
+                          <p className="text-base font-extrabold text-white truncate">
+                            {activeOrder.riderName}
+                          </p>
+                          <p className="text-xs font-mono text-[#fde68a] tabular-nums">
+                            {resolvedRiderLoginId ? `HSP ID: ${resolvedRiderLoginId} · ` : ''}
+                            {activeOrder.riderPhone || 'Rider contact active'}
+                          </p>
+                          <p className="text-[11px] font-mono text-yellow-300 font-bold tabular-nums">
+                            Order #{activeOrder.orderCode}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-sm font-bold text-white">
+                            {activeOrder.status === 'placed'
+                              ? 'Awaiting Store Acceptance'
+                              : 'Notifying Available Riders...'}
+                          </p>
+                          <p className="text-xs text-[#fde68a]/80">
+                            Rider photo, HSP ID &amp; phone appear as soon as a rider accepts
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  {activeOrder.riderId && activeOrder.riderPhone && (
+                    <a
+                      href={`tel:${activeOrder.riderPhone.replace(/\s+/g, '')}`}
+                      className="min-w-[44px] min-h-[44px] rounded-xl bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 flex items-center justify-center hover:brightness-105 transition-all shrink-0 shadow-sm"
+                      aria-label="Call rider"
+                    >
+                      <Phone className="w-4 h-4 stroke-[2.5]" />
+                    </a>
                   )}
                 </div>
+
+                {activeOrder.riderId && activeOrder.riderCardVerifiedByBusiness && (
+                  <div className="px-3 py-2 rounded-xl bg-yellow-400/10 border border-[#d4af37]/35 text-xs font-bold text-yellow-200 flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-yellow-400 shrink-0" />
+                    <span>Rider&apos;s HSP ID Card &amp; Order #{activeOrder.orderCode} verified by Store before pickup</span>
+                  </div>
+                )}
+
+                {zoomRiderPhoto && resolvedRiderPhoto && (
+                  <div
+                    className="fixed inset-0 z-[120] bg-black/85 flex items-center justify-center p-4"
+                    onClick={() => setZoomRiderPhoto(false)}
+                  >
+                    <div
+                      className="max-w-sm w-full rounded-2xl border border-[#d4af37]/50 bg-[#061229] p-3 space-y-2.5 shadow-2xl"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <img
+                        src={resolvedRiderPhoto}
+                        alt={`${activeOrder.riderName || 'HSP Rider'} full photo`}
+                        className="w-full max-h-[70vh] object-contain rounded-xl"
+                      />
+                      <div className="flex items-center justify-between gap-2 px-1">
+                        <div>
+                          <p className="text-sm font-extrabold text-white">{activeOrder.riderName}</p>
+                          <p className="text-xs font-mono text-yellow-300">
+                            {resolvedRiderLoginId ? `HSP ID: ${resolvedRiderLoginId} · ` : ''}
+                            #{activeOrder.orderCode}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setZoomRiderPhoto(false)}
+                          className="px-3.5 py-1.5 rounded-xl bg-yellow-400 text-zinc-950 text-xs font-extrabold cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-              {activeOrder.riderId && activeOrder.riderPhone && (
-                <a
-                  href={`tel:${activeOrder.riderPhone.replace(/\s+/g, '')}`}
-                  className="min-w-[44px] min-h-[44px] rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 flex items-center justify-center hover:brightness-105 transition-all shrink-0 shadow-sm"
-                  aria-label="Call rider"
-                >
-                  <Phone className="w-4 h-4 stroke-[2.5]" />
-                </a>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
           {/* Driver Rating System (Only when rider assigned / delivered) */}
           {!isRejected && activeOrder.riderId && (

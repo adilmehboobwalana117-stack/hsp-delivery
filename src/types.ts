@@ -3,7 +3,7 @@ export type UserRoleMode = 'customer' | 'rider' | 'business' | 'staff' | 'admin'
 export type Language = 'en' | 'ur';
 export type BusinessApprovalStatus = 'pending' | 'approved' | 'rejected';
 
-export type PaymentMethod = 'COD' | 'JAZZCASH' | 'EASYPAISA' | 'CARD';
+export type PaymentMethod = 'COD' | 'JAZZCASH' | 'EASYPAISA' | 'CARD' | 'WALLET';
 export type PaymentStatus = 'pending_cod' | 'paid' | 'refunded';
 
 export type OrderStatus =
@@ -74,8 +74,31 @@ export interface Restaurant {
   customBaseKm?: number;
   customBaseFeePkr?: number;
   customExtraPerKmPkr?: number;
+  storeStaff?: StoreStaffAccount | null;
+  lastClosingReportDate?: string;
+  lastClosingReportSentAt?: string;
   menuItems?: MenuItem[];
   isSeed?: boolean;
+}
+
+export interface StoreStaffPermissions {
+  canManageOrders: boolean;
+  canVerifyRiderHandover: boolean;
+  canManageMenu: boolean;
+  canViewTodayIncome: boolean;
+  canManageStoreSettings: boolean;
+  canViewPayouts: boolean;
+}
+
+export interface StoreStaffAccount {
+  name: string;
+  email: string;
+  phone: string;
+  loginId: string;
+  active: boolean;
+  permissions: StoreStaffPermissions;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface SavedAddress {
@@ -93,12 +116,29 @@ export interface UserProfileRecord {
   displayName: string;
   email?: string;
   phone?: string;
+  customerCode?: string;
+  walletBalancePkr?: number;
   city: string;
   language: Language;
   role: UserRoleMode;
   savedAddresses?: SavedAddress[];
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface WalletTransaction {
+  id: string;
+  userId: string;
+  customerCode: string;
+  customerName: string;
+  type: 'credit' | 'debit';
+  amountPkr: number;
+  balanceAfterPkr: number;
+  reason: string;
+  orderCode?: string;
+  performedByName: string;
+  performedByRole: 'admin' | 'accountant' | 'customer';
+  createdAt: string;
 }
 
 export interface MenuItemVariety {
@@ -145,6 +185,7 @@ export interface Order {
   id: string;
   orderCode: string;
   customerId: string;
+  customerCode?: string;
   customerName: string;
   customerPhone: string;
   restaurantId: string;
@@ -160,6 +201,10 @@ export interface Order {
   tipPkr?: number;
   riderEarningPkr?: number;
   totalPkr: number;
+  walletUsedPkr?: number;
+  cashDueAfterWalletPkr?: number;
+  cancelledRefundCreditedToWallet?: boolean;
+  cancelledRefundAmountPkr?: number;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   paymentRef?: string;
@@ -182,6 +227,12 @@ export interface Order {
   riderName?: string;
   riderPhone?: string;
   riderEmail?: string;
+  riderPhoto?: string;
+  riderLoginId?: string;
+  riderCnic?: string;
+  riderCardVerifiedByBusiness?: boolean;
+  riderCardVerifiedAt?: string;
+  riderCardVerifiedByName?: string;
   riderLat?: number;
   riderLng?: number;
   etaMinutes?: number;
@@ -215,6 +266,7 @@ export interface DeliveryProofRecord {
 export interface SupportMessage {
   id: string;
   userId: string;
+  customerCode?: string;
   senderName: string;
   senderRole: 'customer' | 'support';
   orderCode?: string;
@@ -240,6 +292,7 @@ export interface Rider {
   email?: string;
   phone: string;
   cnic?: string;
+  selfiePhoto?: string;
   idFrontPhoto?: string;
   idBackPhoto?: string;
   approvalStatus?: BusinessApprovalStatus;
@@ -269,6 +322,11 @@ export interface StaffPermissions {
   canManageSalaries: boolean;
   canManageOrders: boolean;
   canViewAnalytics: boolean;
+  canManageAccounting?: boolean;
+  canManageCustomerWallets?: boolean;
+  canHandleCustomerCare?: boolean;
+  canHandleWhatsAppOrders?: boolean;
+  canManageAppControls?: boolean;
 }
 
 export interface StaffMember {
@@ -322,16 +380,21 @@ export interface DeliveryRates {
   riderExtraPerKmPkr: number;
 }
 
+export type PolicyLanguage = 'en' | 'ur' | 'both';
+
 export interface CancellationPolicies {
   customerFreeCancelBeforeAccept: boolean;
   customerLateCancelFeePkr: number;
   customerRefundWindowHours: number;
   customerPolicyRules: string;
+  customerPolicyRulesUr?: string;
   businessResponseSlaMinutes: number;
   businessMaxMonthlyCancellations: number;
   businessCancelPenaltyPkr: number;
   businessPolicyRules: string;
+  businessPolicyRulesUr?: string;
   riderPolicyRules?: string;
+  riderPolicyRulesUr?: string;
 }
 
 export interface AppSettings {
@@ -350,11 +413,14 @@ export interface AppSettings {
   customerLateCancelFeePkr?: number;
   customerRefundWindowHours?: number;
   customerPolicyRules?: string;
+  customerPolicyRulesUr?: string;
   businessResponseSlaMinutes?: number;
   businessMaxMonthlyCancellations?: number;
   businessCancelPenaltyPkr?: number;
   businessPolicyRules?: string;
+  businessPolicyRulesUr?: string;
   riderPolicyRules?: string;
+  riderPolicyRulesUr?: string;
   playAndroidPackageName?: string;
   playSha256Fingerprint?: string;
   playDeveloperName?: string;
@@ -379,6 +445,7 @@ export interface AppSettings {
   legalBusinessAddress?: string;
   minimumAgeYears?: number;
   termsOfServiceRules?: string;
+  termsOfServiceRulesUr?: string;
   // In-App Advertising Control System & Admin Payment Accounts
   advertisingEnabled?: boolean;
   adBannerDailyRatePkr?: number;
@@ -399,6 +466,17 @@ export interface AppSettings {
   globalFreeDeliveryEnabled?: boolean;
   globalFreeDeliveryMinOrderPkr?: number;
   deliveryOfferBannerText?: string;
+  // Security, Rider Verification, Store Staff & Dispatch Controls
+  requireRiderCardCheckBeforeHandover?: boolean;
+  showRiderPhotoToCustomers?: boolean;
+  allowStoreOwnerStaff?: boolean;
+  riderSelfRegistrationEnabled?: boolean;
+  requireRiderSelfieOnRegistration?: boolean;
+  maxActiveOrdersPerRider?: number;
+  riderCodCashLimitPkr?: number;
+  orderAutoAlertMinutes?: number;
+  customerCareHelpline?: string;
+  autoDayClosingReportEnabled?: boolean;
   updatedAt?: string;
 }
 

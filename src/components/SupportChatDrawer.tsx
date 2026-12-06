@@ -7,13 +7,15 @@ interface SupportChatDrawerProps {
   onClose: () => void;
   messages: SupportMessage[];
   activeOrderCode?: string;
+  customerCode?: string;
+  customerName?: string;
   onSendMessage: (text: string, orderCode?: string) => Promise<void>;
 }
 
 const QUICK_INQUIRIES = [
   'Where is my rider right now?',
   'I need to update my delivery pin.',
-  'Need help with Cash on Delivery / JazzCash.',
+  'Need help with HSP Wallet / Cancelled Order Refund.',
   'An item is missing from my order.',
 ];
 
@@ -22,6 +24,8 @@ export function SupportChatDrawer({
   onClose,
   messages,
   activeOrderCode,
+  customerCode,
+  customerName,
   onSendMessage,
 }: SupportChatDrawerProps) {
   const [text, setText] = useState('');
@@ -58,8 +62,13 @@ export function SupportChatDrawer({
             <div>
               <h2 className="text-base font-extrabold text-white">HSP delivery Support</h2>
               <p className="text-xs font-bold text-amber-400">
-                Hasilpur & Pakistan Care · Avg reply &lt; 1 min
+                Hasilpur &amp; Pakistan Care · Avg reply &lt; 1 min
               </p>
+              {customerCode && (
+                <p className="text-[11px] font-mono-tabular font-extrabold text-emerald-300 mt-0.5">
+                  {customerName ? `${customerName} · ` : ''}ID: {customerCode}
+                </p>
+              )}
             </div>
           </div>
           <button
@@ -94,6 +103,7 @@ export function SupportChatDrawer({
                     }`}
                   >
                     {msg.senderName}
+                    {msg.customerCode ? ` · ${msg.customerCode}` : ''}
                     {msg.orderCode ? ` · ${msg.orderCode}` : ''}
                   </p>
                   <p>{msg.text}</p>

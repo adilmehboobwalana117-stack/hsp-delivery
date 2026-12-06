@@ -42,6 +42,7 @@ import {
   UserCheck,
   Volume2,
   VolumeX,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -85,6 +86,7 @@ import {
   SupportMessage,
   UserProfileRecord,
   UserRoleMode,
+  WalletTransaction,
 } from './types';
 import {
   DEFAULT_APP_SETTINGS,
@@ -173,6 +175,16 @@ import { formatSuspensionUntilDate, isAccountSuspended } from './utils/suspensio
 import { buildWhatsAppOrderLink, parseWhatsAppOrderInput } from './utils/whatsappOrderLink';
 import { createCompactWhatsAppPhotoThumbnail } from './utils/storageUpload';
 import { HSP_APP_ICON_URL } from './utils/appDownload';
+import { CustomerWalletModal } from './components/CustomerWalletModal';
+import { getOrCreateCustomerCode } from './utils/customerIdentity';
+import {
+  buildStoreDayClosingWhatsAppMessage,
+  buildWhatsAppUrl,
+  computeStoreDayClosingSummary,
+  getPakistanNow,
+  isStoreDeliveryTimeFinished,
+} from './utils/whatsappReports';
+import { getPendingPayoutDeductionAdsForStore } from './utils/advertising';
 
 const GRANT_STORAGE_KEY = 'hsp_role_grant';
 const RESTAURANTS_CACHE_KEY = 'hsp_restaurants_cache_v2';
@@ -468,6 +480,15 @@ export default function App() {
     (PushNotification & { actionLabel?: string; onAction?: () => void }) | null
   >(null);
   const [broadcastOrderId, setBroadcastOrderId] = useState<string | null>(null);
+
+  // Customer ID (CST-XXXXX), Customer App Wallet, Admin Customer Directory & Day-Closing Report Ticker
+  const [customerCode, setCustomerCode] = useState<string>(() => getOrCreateCustomerCode());
+  const [customerWalletBalancePkr, setCustomerWalletBalancePkr] = useState<number>(0);
+  const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
+  const [allCustomerProfiles, setAllCustomerProfiles] = useState<UserProfileRecord[]>([]);
+  const [walletModalOpen, setWalletModalOpen] = useState<boolean>(false);
+  const [closingClockTick, setClosingClockTick] = useState<number>(() => Date.now());
+  const [dismissedClosingAlertIds, setDismissedClosingAlertIds] = useState<Record<string, boolean>>({});
   const [broadcastRiderId, setBroadcastRiderId] = useState<string>('');
   const [notifPermission, setNotifPermission] = useState<SystemNotificationPermission>(() =>
     getNotificationPermissionState()
@@ -941,13 +962,17 @@ export default function App() {
     if (!user) {
       setSavedAddresses([]);
       setSavedCustomerPhone('');
+      setCustomerWalletBalancePkr(0);
+      setCustomerCode(getOrCreateCustomerCode());
       return;
     }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const snap = await getDoc(doc(db, 'users', user.uid));
-        if (cancelled) return;
+    const derivedCode = getOrCreateCustomerCode(user.uid);
+    setCustomerCode(derivedCode);
+
+    const userDocRef = doc(db, 'users', user.uid);
+    const unsubProfile = onSnapshot(
+      userDocRef,
+      (snap) => {
         if (snap.exists()) {
           const data = snap.data() as Partial<UserProfileRecord>;
           if (Array.isArray(data.savedAddresses)) {
@@ -956,15 +981,127 @@ export default function App() {
           if (data.phone) {
             setSavedCustomerPhone(data.phone);
           }
+          const resolvedCode = getOrCreateCustomerCode(user.uid, data.customerCode);
+          setCustomerCode(resolvedCode);
+          setCustomerWalletBalancePkr(Math.max(0, Math.round(Number(data.walletBalancePkr) || 0)));
+          if (!data.customerCode && user.emailVerified) {
+            void setDoc(
+              userDocRef,
+              { customerCode: resolvedCode, updatedAt: new Date().toISOString() },
+              { merge: true }
+            ).catch(() => {});
+          }
+        } else if (user.emailVerified) {
+          const nowIso = new Date().toISOString();
+          const ownerCheck = isOwnerEmail(user.email) && user.emailVerified;
+          void setDoc(
+            userDocRef,
+            stripUndefined({
+              uid: user.uid,
+              displayName: (user.displayName || user.email?.split('@')[0] || 'HSP Customer').slice(0, 100),
+              email: user.email ? user.email.toLowerCase().slice(0, 160) : undefined,
+              customerCode: derivedCode,
+              walletBalancePkr: 0,
+              city: 'Hasilpur',
+              language: 'en',
+              role: ownerCheck ? 'admin' : 'customer',
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            }),
+            { merge: true }
+          ).catch(() => {});
         }
-      } catch (err) {
-        console.warn('User profile fetch info:', err instanceof Error ? err.message : err);
+      },
+      (err) => {
+        console.warn('User profile listener info:', err instanceof Error ? err.message : err);
       }
-    })();
+    );
+
     return () => {
-      cancelled = true;
+      unsubProfile();
     };
   }, [authReady, user]);
+
+  // Live Customer Wallet Transactions + Admin/Accountant Customer Directory
+  useEffect(() => {
+    if (!authReady || !user) {
+      setWalletTransactions([]);
+      setAllCustomerProfiles([]);
+      return;
+    }
+    const ownerSignedIn = isOwnerEmail(user.email) && user.emailVerified;
+    const isWalletOperatorStaff =
+      sessionGrant.role === 'staff' &&
+      Boolean(
+        sessionGrant.staffMember?.permissions?.canManageCustomerWallets ||
+          sessionGrant.staffMember?.permissions?.canManageAccounting ||
+          sessionGrant.staffMember?.permissions?.canHandleCustomerCare
+      );
+
+    const txQuery =
+      ownerSignedIn || isWalletOperatorStaff
+        ? query(collection(db, 'walletTransactions'), limit(120))
+        : query(
+            collection(db, 'walletTransactions'),
+            where('userId', '==', user.uid),
+            limit(50)
+          );
+
+    const unsubTx = onSnapshot(
+      txQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<WalletTransaction, 'id'>) }))
+          .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+        setWalletTransactions(list);
+      },
+      (err) => {
+        console.warn('Wallet transactions listener info:', err instanceof Error ? err.message : err);
+      }
+    );
+
+    let cancelled = false;
+    if (ownerSignedIn || isWalletOperatorStaff) {
+      void getDocs(query(collection(db, 'users'), limit(250)))
+        .then((snap) => {
+          if (cancelled) return;
+          const profiles = snap.docs.map((d) => {
+            const raw = d.data() as Partial<UserProfileRecord>;
+            return {
+              uid: raw.uid || d.id,
+              displayName: raw.displayName || 'Customer',
+              email: raw.email,
+              phone: raw.phone,
+              customerCode: raw.customerCode || getOrCreateCustomerCode(d.id),
+              walletBalancePkr: Math.max(0, Math.round(Number(raw.walletBalancePkr) || 0)),
+              city: raw.city || 'Hasilpur',
+              language: (raw.language || 'en') as Language,
+              role: (raw.role || 'customer') as UserRoleMode,
+              savedAddresses: raw.savedAddresses,
+              createdAt: raw.createdAt,
+              updatedAt: raw.updatedAt,
+            };
+          });
+          setAllCustomerProfiles(profiles);
+        })
+        .catch(() => {});
+    } else {
+      setAllCustomerProfiles([]);
+    }
+
+    return () => {
+      cancelled = true;
+      unsubTx();
+    };
+  }, [authReady, user, sessionGrant.role, sessionGrant.staffMember]);
+
+  // 30-Second Pakistan-Time Clock for Automatic Store Day-Closing WhatsApp Report Alerts
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setClosingClockTick(Date.now());
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   // Helper to merge Active real-time orders + Paginated Past order history cleanly
   const publishMergedOrders = useCallback(() => {
@@ -1768,6 +1905,8 @@ export default function App() {
     deliveryFeePkr: number;
     tipPkr: number;
     riderEarningPkr: number;
+    walletUsedPkr?: number;
+    cashDueAfterWalletPkr?: number;
     paymentMethod: PaymentMethod;
     paymentRef?: string;
     paymentProofImage?: string;
@@ -1792,9 +1931,19 @@ export default function App() {
 
     const subtotalPkr = cartItems.reduce((s, i) => s + i.pricePkr * i.quantity, 0);
     const totalPkr = subtotalPkr + payload.deliveryFeePkr + payload.tipPkr;
+    const safeWalletUsedPkr = Math.max(
+      0,
+      Math.min(
+        Math.floor(customerWalletBalancePkr || 0),
+        Math.round(payload.walletUsedPkr || 0),
+        Math.round(totalPkr)
+      )
+    );
+    const cashDueAfterWalletPkr = Math.max(0, Math.round(totalPkr) - safeWalletUsedPkr);
     const orderId = `ord-${Date.now()}`;
     const orderCode = `HSP-${Math.floor(1000 + Math.random() * 9000)}`;
     const nowIso = new Date().toISOString();
+    const resolvedCustomerCode = getOrCreateCustomerCode(user?.uid, customerCode);
 
     const guaranteedRiderEarningPkr =
       payload.riderEarningPkr > 0
@@ -1805,6 +1954,7 @@ export default function App() {
       id: orderId,
       orderCode,
       customerId: user?.uid || 'guest-customer',
+      customerCode: resolvedCustomerCode,
       customerName: clampText(payload.customerName, 100) || 'HSP Customer',
       customerPhone: clampText(payload.customerPhone, 30) || '',
       restaurantId: cartRestaurant.id,
@@ -1820,8 +1970,15 @@ export default function App() {
       tipPkr: Math.max(0, Math.min(50000, Math.round(payload.tipPkr))),
       riderEarningPkr: Math.max(0, Math.min(50000, guaranteedRiderEarningPkr)),
       totalPkr: Math.max(1, Math.min(500000, Math.round(totalPkr))),
+      walletUsedPkr: safeWalletUsedPkr > 0 ? safeWalletUsedPkr : undefined,
+      cashDueAfterWalletPkr: safeWalletUsedPkr > 0 ? cashDueAfterWalletPkr : undefined,
       paymentMethod: payload.paymentMethod,
-      paymentStatus: payload.paymentMethod === 'COD' ? 'pending_cod' : 'paid',
+      paymentStatus:
+        payload.paymentMethod === 'WALLET' || cashDueAfterWalletPkr === 0
+          ? 'paid'
+          : payload.paymentMethod === 'COD'
+            ? 'pending_cod'
+            : 'paid',
       paymentRef: clampText(payload.paymentRef, 80),
       paymentProofImage:
         payload.paymentProofImage && payload.paymentProofImage.length <= 120000
@@ -1848,6 +2005,8 @@ export default function App() {
     seenOrderIdsRef.current[orderId] = true;
     prevOrderStateRef.current[orderId] = { status: 'placed' };
 
+    const nextWalletBalance = Math.max(0, Math.round(customerWalletBalancePkr) - safeWalletUsedPkr);
+
     if (isVerifiedUser && user) {
       const { id: _omitId, ...firestoreDoc } = newOrder;
       try {
@@ -1856,7 +2015,27 @@ export default function App() {
         handleFirestoreError(err, OperationType.CREATE, `orders/${orderId}`);
       }
 
-      // Sync customer's saved delivery address & phone to users/{userId} across devices
+      // Deduct used wallet balance & record immutable debit ledger entry
+      if (safeWalletUsedPkr > 0) {
+        setCustomerWalletBalancePkr(nextWalletBalance);
+        const txId = `wtx-${Date.now()}`;
+        const debitTx: Omit<WalletTransaction, 'id'> = {
+          userId: user.uid,
+          customerCode: resolvedCustomerCode,
+          customerName: newOrder.customerName,
+          type: 'debit',
+          amountPkr: safeWalletUsedPkr,
+          balanceAfterPkr: nextWalletBalance,
+          reason: `Applied to Order #${orderCode} (${cartRestaurant.name})`,
+          orderCode,
+          performedByName: newOrder.customerName,
+          performedByRole: 'customer',
+          createdAt: nowIso,
+        };
+        void setDoc(doc(db, 'walletTransactions', txId), stripUndefined(debitTx)).catch(() => {});
+      }
+
+      // Sync customer's saved delivery address, phone, customerCode & updated wallet balance
       const nextAddr: SavedAddress = {
         id: `addr-${Date.now()}`,
         label: cartRestaurant.city || selectedCity.name,
@@ -1881,6 +2060,8 @@ export default function App() {
         displayName: (user.displayName || newOrder.customerName || 'HSP Customer').slice(0, 100),
         email: user.email ? user.email.toLowerCase().slice(0, 160) : undefined,
         phone: newOrder.customerPhone || savedCustomerPhone || undefined,
+        customerCode: resolvedCustomerCode,
+        walletBalancePkr: nextWalletBalance,
         city: (selectedCity.name || 'Hasilpur').slice(0, 60),
         language,
         role: isOwner ? 'admin' : 'customer',
@@ -2297,6 +2478,29 @@ export default function App() {
       );
       return;
     }
+    const maxAllowedActive = Math.max(1, Number(appSettings.maxActiveOrdersPerRider ?? 3));
+    const currentActiveForRider = orders.filter(
+      (o) =>
+        o.id !== orderId &&
+        o.status !== 'delivered' &&
+        o.status !== 'cancelled' &&
+        ((o.riderId && (o.riderId === rider.id || (user?.uid && o.riderId === user.uid))) ||
+          (o.riderEmail &&
+            rider.email &&
+            o.riderEmail.toLowerCase() === rider.email.toLowerCase()) ||
+          (o.riderLoginId &&
+            rider.loginId &&
+            o.riderLoginId.toUpperCase() === rider.loginId.toUpperCase()))
+    ).length;
+    if (!isOwner && currentActiveForRider >= maxAllowedActive) {
+      pushNotification(
+        'Max Active Orders Reached',
+        `You already have ${currentActiveForRider} active orders (limit: ${maxAllowedActive}). Complete a delivery before accepting another order.`,
+        'status'
+      );
+      return;
+    }
+
     const nowIso = new Date().toISOString();
     const target = orders.find((o) => o.id === orderId);
     const formattedName = `${rider.name} (${rider.vehiclePlate})`;
@@ -2307,6 +2511,12 @@ export default function App() {
       riderName: formattedName.slice(0, 100),
       riderPhone: rider.phone.slice(0, 30),
       riderEmail: (rider.email || user?.email)?.trim().toLowerCase().slice(0, 160),
+      riderPhoto:
+        rider.selfiePhoto && rider.selfiePhoto.length <= 118000
+          ? rider.selfiePhoto
+          : undefined,
+      riderLoginId: rider.loginId?.trim().toUpperCase().slice(0, 32),
+      riderCnic: rider.cnic?.trim().slice(0, 25),
       riderAcceptedAt: nowIso,
       awaitingRiderDispatch: false,
       status: nextStatus,
@@ -2347,6 +2557,32 @@ export default function App() {
       'order',
       true,
       { systemTag: `hsp-rider-accepted-${orderId}` }
+    );
+  };
+
+  // Store Owner / Store Staff verifies Rider's HSP ID Card before handover
+  const handleVerifyRiderCardForOrder = async (orderId: string, verifierName?: string) => {
+    const nowIso = new Date().toISOString();
+    const cleanVerifier = (verifierName || user?.displayName || 'Store Owner').trim().slice(0, 100);
+    const updates: Partial<Order> = {
+      riderCardVerifiedByBusiness: true,
+      riderCardVerifiedAt: nowIso,
+      riderCardVerifiedByName: cleanVerifier,
+      updatedAt: nowIso,
+    };
+    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
+    if (isVerifiedUser) {
+      try {
+        await updateDoc(doc(db, 'orders', orderId), updates);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+      }
+    }
+    const target = orders.find((o) => o.id === orderId);
+    pushNotification(
+      'Rider HSP Card Verified',
+      `Verified Rider ID card for ${target?.orderCode || 'order'} by ${cleanVerifier}. You can now hand over the order.`,
+      'status'
     );
   };
 
@@ -3320,7 +3556,11 @@ export default function App() {
           ? cleaned.coverImage
           : undefined;
       const firestorePayload = isOwner
-        ? stripUndefined({ ...cleaned, coverImage: safeCoverImage })
+        ? stripUndefined({
+            ...cleaned,
+            coverImage: safeCoverImage,
+            ...('storeStaff' in updates ? { storeStaff: updates.storeStaff ?? null } : {}),
+          })
         : stripUndefined({
             businessType: cleaned.businessType,
             cuisine: cleaned.cuisine,
@@ -3334,6 +3574,7 @@ export default function App() {
             payoutBankName: cleaned.payoutBankName,
             payoutAccountTitle: cleaned.payoutAccountTitle,
             payoutAccountNumber: cleaned.payoutAccountNumber,
+            ...('storeStaff' in updates ? { storeStaff: updates.storeStaff ?? null } : {}),
             updatedAt: cleaned.updatedAt,
           });
       try {
@@ -3653,13 +3894,22 @@ export default function App() {
     );
   };
 
-  // Customer Support Chat
+  // Customer Support Chat (Always includes Customer Name & Official Customer ID)
   const handleSendSupportMessage = async (text: string, orderCode?: string) => {
     const msgId = `msg-${Date.now()}`;
+    const resolvedCustomerCode = getOrCreateCustomerCode(user?.uid, customerCode);
+    const senderName = (
+      user?.displayName ||
+      customerProfileName ||
+      sessionGrant.customerEmail ||
+      'HSP Customer'
+    ).slice(0, 100);
+
     const customerMsgRaw: SupportMessage = {
       id: msgId,
       userId: user?.uid || 'guest-user',
-      senderName: user?.displayName || sessionGrant.customerEmail || 'You',
+      customerCode: resolvedCustomerCode,
+      senderName,
       senderRole: 'customer',
       orderCode: orderCode || undefined,
       text,
@@ -3682,10 +3932,11 @@ export default function App() {
       const reply: SupportMessage = {
         id: `rep-${Date.now()}`,
         userId: user?.uid || 'guest-user',
+        customerCode: resolvedCustomerCode,
         senderName: 'Ayesha · HSP Care',
         senderRole: 'support',
         ...(orderCode ? { orderCode } : {}),
-        text: `Thank you for contacting HSP delivery Care${orderCode ? ` regarding ${orderCode}` : ''}. Our ${selectedCity.name} dispatch desk has logged your inquiry and notified your assigned rider.`,
+        text: `Thank you ${senderName} (${resolvedCustomerCode}) for contacting HSP delivery Care${orderCode ? ` regarding #${orderCode}` : ''}. Our ${selectedCity.name} team can see your Customer ID and order history and will assist you shortly.`,
         createdAt: new Date().toISOString(),
       };
       setSupportMessages((prev) => [...prev, reply]);
@@ -3699,6 +3950,7 @@ export default function App() {
     email?: string;
     phone: string;
     cnic?: string;
+    selfiePhoto?: string;
     idFrontPhoto?: string;
     idBackPhoto?: string;
     city: string;
@@ -3715,6 +3967,10 @@ export default function App() {
       email: payload.email?.trim().toLowerCase() || undefined,
       phone: payload.phone,
       cnic: payload.cnic?.trim().slice(0, 25),
+      selfiePhoto:
+        payload.selfiePhoto && payload.selfiePhoto.length <= 115000
+          ? payload.selfiePhoto
+          : undefined,
       idFrontPhoto:
         payload.idFrontPhoto && payload.idFrontPhoto.length <= 115000
           ? payload.idFrontPhoto
@@ -3794,6 +4050,7 @@ export default function App() {
       email: (payload.email || user.email || '').trim().toLowerCase().slice(0, 160) || undefined,
       phone: payload.phone.trim().slice(0, 30),
       cnic: payload.cnic.trim().slice(0, 25),
+      selfiePhoto: payload.selfiePhoto ? payload.selfiePhoto.slice(0, 118000) : undefined,
       idFrontPhoto: payload.idFrontPhoto.slice(0, 118000),
       idBackPhoto: payload.idBackPhoto.slice(0, 118000),
       city: payload.city.trim().slice(0, 60) || 'Hasilpur',
@@ -4083,12 +4340,19 @@ export default function App() {
     }
     const nowIso = new Date().toISOString();
     const formattedName = `${rider.name} (${rider.vehiclePlate})`;
-    const updates = {
+    const updates = stripUndefined<Partial<Order>>({
       riderId: rider.id,
-      riderName: formattedName,
-      riderPhone: rider.phone,
+      riderName: formattedName.slice(0, 100),
+      riderPhone: rider.phone.slice(0, 30),
+      riderEmail: rider.email?.trim().toLowerCase().slice(0, 160),
+      riderPhoto:
+        rider.selfiePhoto && rider.selfiePhoto.length <= 118000
+          ? rider.selfiePhoto
+          : undefined,
+      riderLoginId: rider.loginId?.trim().toUpperCase().slice(0, 32),
+      riderCnic: rider.cnic?.trim().slice(0, 25),
       updatedAt: nowIso,
-    };
+    });
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
     if (isOwner) {
       try {
@@ -4117,6 +4381,29 @@ export default function App() {
       `Trip rider earning updated to ${formatPkr(riderEarningPkr)}.`,
       'status'
     );
+  };
+
+  const syncWalletOperatorAccess = async (
+    email?: string,
+    active?: boolean,
+    canManageCustomerWallets?: boolean
+  ) => {
+    if (!isOwner || !email) return;
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail.includes('@')) return;
+    try {
+      if (active && canManageCustomerWallets) {
+        await setDoc(doc(db, 'walletOperators', cleanEmail), {
+          email: cleanEmail,
+          active: true,
+          updatedAt: new Date().toISOString(),
+        });
+      } else {
+        await deleteDoc(doc(db, 'walletOperators', cleanEmail)).catch(() => {});
+      }
+    } catch {
+      // Non-blocking rule helper sync
+    }
   };
 
   // Staff & Manager Handlers (App Owner only)
@@ -4162,6 +4449,11 @@ export default function App() {
           },
           newStaff.email
         );
+        await syncWalletOperatorAccess(
+          newStaff.email,
+          true,
+          Boolean(newStaff.permissions.canManageCustomerWallets)
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `staffMembers/${id}`);
       }
@@ -4190,6 +4482,8 @@ export default function App() {
     }
     const nextLoginId = cleaned.loginId || target?.loginId;
     const nextEmail = cleaned.email ?? target?.email;
+    const nextActive = cleaned.active ?? target?.active ?? true;
+    const nextPerms = cleaned.permissions || target?.permissions;
     if (nextLoginId) {
       await syncAccessPass(
         {
@@ -4197,12 +4491,17 @@ export default function App() {
           roleType: 'staff',
           targetId: staffId,
           label: cleaned.name || target?.name || 'Staff',
-          active: cleaned.active ?? target?.active ?? true,
-          permissions: cleaned.permissions || target?.permissions,
+          active: nextActive,
+          permissions: nextPerms,
         },
         nextEmail
       );
     }
+    await syncWalletOperatorAccess(
+      nextEmail,
+      nextActive,
+      Boolean(nextPerms?.canManageCustomerWallets)
+    );
     pushNotification('Staff Details Saved', `${cleaned.name || target?.name || 'Staff'} updated.`, 'status');
   };
 
@@ -4230,6 +4529,11 @@ export default function App() {
             target.email
           );
         }
+        await syncWalletOperatorAccess(
+          target?.email,
+          target?.active,
+          Boolean(permissions.canManageCustomerWallets)
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `staffMembers/${staffId}`);
       }
@@ -4256,6 +4560,11 @@ export default function App() {
             target.email
           );
         }
+        await syncWalletOperatorAccess(
+          target?.email,
+          active,
+          Boolean(target?.permissions?.canManageCustomerWallets)
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `staffMembers/${staffId}`);
       }
@@ -4263,15 +4572,218 @@ export default function App() {
   };
 
   const handleDeleteStaffMember = async (staffId: string) => {
+    const target = staffMembers.find((s) => s.id === staffId);
     setStaffMembers((prev) => prev.filter((s) => s.id !== staffId));
     if (isOwner) {
       try {
         await deleteDoc(doc(db, 'staffMembers', staffId));
+        await syncWalletOperatorAccess(target?.email, false, false);
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `staffMembers/${staffId}`);
       }
     }
     pushNotification('Staff Removed', 'Team member access revoked.', 'status');
+  };
+
+  // Admin OR Permitted Accountant: Credit Cancelled Order Refund / Balance to Customer Wallet
+  const handleCreditCustomerWallet = async (payload: {
+    userId: string;
+    customerCode: string;
+    customerName: string;
+    amountPkr: number;
+    reason: string;
+    orderId?: string;
+    orderCode?: string;
+  }) => {
+    const canCredit =
+      isOwner ||
+      (effectiveRole === 'staff' &&
+        Boolean(sessionGrant.staffMember?.permissions?.canManageCustomerWallets));
+    if (!canCredit) {
+      throw new Error('Only HSP Admin or an Accountant with Admin permission can credit customer wallets.');
+    }
+
+    const safeAmount = Math.max(1, Math.min(500000, Math.round(payload.amountPkr)));
+    const nowIso = new Date().toISOString();
+    const existingProfile = allCustomerProfiles.find((p) => p.uid === payload.userId);
+    let currentBal = Math.max(0, Math.round(existingProfile?.walletBalancePkr || 0));
+
+    if (user && payload.userId && payload.userId !== 'guest-customer') {
+      try {
+        const snap = await getDoc(doc(db, 'users', payload.userId));
+        if (snap.exists()) {
+          const d = snap.data() as Partial<UserProfileRecord>;
+          currentBal = Math.max(0, Math.round(Number(d.walletBalancePkr) || 0));
+        }
+      } catch {
+        // Fallback to local profile balance
+      }
+    }
+
+    const nextBalance = currentBal + safeAmount;
+    const txId = `wtx-${Date.now()}`;
+    const performerName = isOwner
+      ? user?.displayName || 'HSP Admin Office'
+      : sessionGrant.staffMember?.name || 'HSP Accountant';
+    const performerRole: 'admin' | 'accountant' = isOwner ? 'admin' : 'accountant';
+
+    const txRecord: WalletTransaction = {
+      id: txId,
+      userId: payload.userId,
+      customerCode: payload.customerCode,
+      customerName: payload.customerName,
+      type: 'credit',
+      amountPkr: safeAmount,
+      balanceAfterPkr: nextBalance,
+      reason: clampText(payload.reason, 180) || 'Cancelled order refund credited to HSP Wallet',
+      orderCode: payload.orderCode,
+      performedByName: performerName,
+      performedByRole: performerRole,
+      createdAt: nowIso,
+    };
+
+    if (user && payload.userId && payload.userId !== 'guest-customer') {
+      const userDocRef = doc(db, 'users', payload.userId);
+      const profileUpdate = stripUndefined({
+        uid: payload.userId,
+        displayName: (existingProfile?.displayName || payload.customerName || 'HSP Customer').slice(0, 100),
+        customerCode: payload.customerCode,
+        walletBalancePkr: nextBalance,
+        city: existingProfile?.city || 'Hasilpur',
+        language: existingProfile?.language || 'en',
+        role: existingProfile?.role || 'customer',
+        updatedAt: nowIso,
+      });
+      await setDoc(userDocRef, profileUpdate, { merge: true });
+      const { id: _txId, ...txFirestorePayload } = stripUndefined(txRecord);
+      await setDoc(doc(db, 'walletTransactions', txId), txFirestorePayload);
+    }
+
+    if (payload.orderId) {
+      const orderPatch: Partial<Order> = {
+        cancelledRefundCreditedToWallet: true,
+        cancelledRefundAmountPkr: safeAmount,
+        paymentStatus: 'refunded',
+        updatedAt: nowIso,
+      };
+      setOrders((prev) =>
+        prev.map((o) => (o.id === payload.orderId ? { ...o, ...orderPatch } : o))
+      );
+      if (user) {
+        await updateDoc(doc(db, 'orders', payload.orderId), orderPatch).catch(() => {});
+      }
+    }
+
+    setWalletTransactions((prev) => [txRecord, ...prev]);
+    setAllCustomerProfiles((prev) => {
+      const exists = prev.some((p) => p.uid === payload.userId);
+      if (exists) {
+        return prev.map((p) =>
+          p.uid === payload.userId
+            ? { ...p, walletBalancePkr: nextBalance, customerCode: payload.customerCode }
+            : p
+        );
+      }
+      return [
+        {
+          uid: payload.userId,
+          displayName: payload.customerName,
+          customerCode: payload.customerCode,
+          walletBalancePkr: nextBalance,
+          city: 'Hasilpur',
+          language: 'en',
+          role: 'customer',
+        },
+        ...prev,
+      ];
+    });
+    if (user?.uid === payload.userId) {
+      setCustomerWalletBalancePkr(nextBalance);
+    }
+
+    pushNotification(
+      'Customer Wallet Credited',
+      `Added ${formatPkr(safeAmount)} to ${payload.customerName} (${payload.customerCode}). New balance: ${formatPkr(nextBalance)}.`,
+      'payment'
+    );
+  };
+
+  // STRICTLY ADMIN-ONLY: Permanently Delete Single Order
+  const handleDeleteOrder = async (orderId: string) => {
+    if (!isOwner) {
+      pushNotification('Admin Only', 'Only the HSP Admin can delete orders.', 'status');
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'orders', orderId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `orders/${orderId}`);
+      return;
+    }
+    pastOrdersMapRef.current.delete(orderId);
+    hydratedWaOrdersRef.current.delete(orderId);
+    Object.keys(activeOrdersBucketRef.current).forEach((bucketKey) => {
+      activeOrdersBucketRef.current[bucketKey] = (
+        activeOrdersBucketRef.current[bucketKey] || []
+      ).filter((o) => o.id !== orderId);
+    });
+    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    pushNotification('Order Deleted', 'Order has been permanently removed by HSP Admin.', 'status');
+  };
+
+  // STRICTLY ADMIN-ONLY: Pre-Launch Clean Slate — Clear All Previous Order History (Delivered, Pending & Cancelled)
+  const handleClearAllOrderHistory = async (): Promise<{ deletedOrdersCount: number }> => {
+    if (!isOwner) {
+      pushNotification('Admin Only', 'Only the HSP Admin can clear all order history.', 'status');
+      return { deletedOrdersCount: 0 };
+    }
+    let deletedCount = 0;
+    try {
+      // Loop in batches until the orders collection is completely clean
+      for (let pass = 0; pass < 20; pass += 1) {
+        const snap = await getDocs(query(collection(db, 'orders'), limit(150)));
+        if (snap.empty) break;
+        await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, 'orders', d.id))));
+        deletedCount += snap.docs.length;
+        if (snap.docs.length < 150) break;
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'orders');
+    }
+
+    activeOrdersBucketRef.current = {};
+    pastOrdersMapRef.current = new Map();
+    hydratedWaOrdersRef.current = new Map();
+    pastOrdersCursorRef.current = null;
+    setHasMorePastOrders(false);
+    setOrders([]);
+    setSelectedOrderId(null);
+    pushNotification(
+      'All Order History Cleared',
+      `Deleted ${deletedCount} previous order record(s). HSP delivery is now 100% clean for launch!`,
+      'status'
+    );
+    return { deletedOrdersCount: deletedCount };
+  };
+
+  // Mark Store Day-Closing Report Sent for Today (PKT)
+  const handleMarkStoreClosingReportSent = async (restaurantId: string, dateKey: string) => {
+    const nowIso = new Date().toISOString();
+    setRestaurants((prev) =>
+      prev.map((r) =>
+        r.id === restaurantId
+          ? { ...r, lastClosingReportDate: dateKey, lastClosingReportSentAt: nowIso }
+          : r
+      )
+    );
+    setDismissedClosingAlertIds((prev) => ({ ...prev, [restaurantId]: true }));
+    if (isOwner) {
+      await updateDoc(doc(db, 'restaurants', restaurantId), {
+        lastClosingReportDate: dateKey,
+        lastClosingReportSentAt: nowIso,
+        updatedAt: nowIso,
+      }).catch(() => {});
+    }
   };
 
   // Salary Payment Save / Toggle Paid
@@ -5212,6 +5724,23 @@ export default function App() {
                     </span>
                   )}
 
+                  {effectiveRole === 'customer' && (
+                    <button
+                      type="button"
+                      onClick={() => setWalletModalOpen(true)}
+                      title={`Your HSP Wallet Balance & Customer ID (${customerCode})`}
+                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] rounded-xl bg-amber-400/15 border border-amber-400/45 text-amber-200 hover:bg-amber-400/25 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Wallet className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+                      <span className="font-mono-tabular">
+                        Rs. {Math.max(0, Math.round(customerWalletBalancePkr)).toLocaleString()}
+                      </span>
+                      <span className="hidden sm:inline text-[10px] font-mono text-emerald-300 border-l border-amber-400/35 pl-1.5">
+                        {customerCode}
+                      </span>
+                    </button>
+                  )}
+
                   {(isOwner || effectiveRole === 'staff') && (
                     <button
                       type="button"
@@ -5327,6 +5856,72 @@ export default function App() {
               )}
             </div>
           </header>
+
+          {/* Automatic Store Day-Closing WhatsApp Report Queue Banner (Admin / Staff when delivery close time finishes) */}
+          {(isOwner || effectiveRole === 'staff') && (() => {
+            void closingClockTick;
+            const pktNow = getPakistanNow();
+            const dueStores = restaurants.filter(
+              (r) =>
+                r.approvalStatus !== 'rejected' &&
+                !dismissedClosingAlertIds[r.id] &&
+                r.lastClosingReportDate !== pktNow.dateKey &&
+                isStoreDeliveryTimeFinished(r)
+            );
+            if (dueStores.length === 0) return null;
+            const firstStore = dueStores[0];
+            const pendingAds = getPendingPayoutDeductionAdsForStore(adCampaigns, firstStore.id);
+            const adTotal = pendingAds.reduce((sum, a) => sum + a.totalChargePkr, 0);
+            const summary = computeStoreDayClosingSummary(
+              firstStore,
+              orders,
+              pktNow.dateKey,
+              appSettings.platformCommissionPercent ?? 10,
+              adTotal
+            );
+            const waMsg = buildStoreDayClosingWhatsAppMessage(
+              summary,
+              appSettings.whatsappNumber || '+92 300 0000000'
+            );
+            const waUrl = buildWhatsAppUrl(firstStore.ownerPhone, waMsg);
+            return (
+              <div className="bg-emerald-950/90 border-b border-emerald-400/45 px-4 py-2.5 no-print">
+                <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-emerald-100">
+                    <MessageCircle className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <span>
+                      <strong className="text-amber-300">{firstStore.name}</strong> delivery time ({firstStore.deliveryCloseTime}) finished ·{' '}
+                      <strong>{summary.totalOrdersCount} orders</strong> · Net{' '}
+                      <strong className="text-emerald-300">{formatPkr(summary.netPayablePkr)}</strong>
+                      {dueStores.length > 1 ? ` (+${dueStores.length - 1} more store${dueStores.length > 2 ? 's' : ''})` : ''}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => void handleMarkStoreClosingReportSent(firstStore.id, pktNow.dateKey)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-400 text-zinc-950 font-extrabold hover:bg-emerald-300"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      Send Closing Report on WhatsApp
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDismissedClosingAlertIds((prev) => ({ ...prev, [firstStore.id]: true }))
+                      }
+                      className="p-1.5 rounded-lg bg-white/10 text-emerald-200 hover:bg-white/20"
+                      aria-label="Dismiss closing report alert"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Compact Workspace Utility Bar (Top only for non-Customer roles; moved down for Customer) */}
           {effectiveRole !== 'customer' && (
@@ -5682,8 +6277,10 @@ export default function App() {
               {activeTab === 'track' && (
                 <LiveTrackingView
                   orders={orders}
+                  riders={riders}
                   selectedOrderId={selectedOrderId}
                   canAdvanceStatus={effectiveRole !== 'customer'}
+                  showRiderPhoto={appSettings.showRiderPhotoToCustomers !== false}
                   cancellationPolicies={cancellationPolicies}
                   onSelectOrder={setSelectedOrderId}
                   onAdvanceOrderStatus={handleAdvanceOrderStatus}
@@ -5722,6 +6319,7 @@ export default function App() {
                     restaurants={restaurants}
                     menuItems={menuItems}
                     orders={orders}
+                    riders={riders}
                     businessPayouts={businessPayouts}
                     settlementHistory={settlementHistory}
                     adCampaigns={adCampaigns}
@@ -5731,6 +6329,9 @@ export default function App() {
                     onOpenPolicy={() => openPolicyModal('business')}
                     isAdmin={isOwner}
                     lockedBusinessId={effectiveRole === 'business' ? sessionGrant.businessId : null}
+                    activeStoreStaff={
+                      effectiveRole === 'business' ? sessionGrant.storeStaffMember || null : null
+                    }
                     platformCommissionPercent={appSettings.platformCommissionPercent ?? 10}
                     businessRegistrationEnabled={appSettings.businessRegistrationEnabled !== false}
                     defaultOpenRegisterForm={openBusinessRegisterForm}
@@ -5740,6 +6341,7 @@ export default function App() {
                     onAcceptOrderByBusiness={handleBusinessAcceptOrder}
                     onRejectOrderByBusiness={handleBusinessRejectOrder}
                     onUpdateOrderStatus={handleUpdateOrderStatus}
+                    onVerifyRiderCardForOrder={handleVerifyRiderCardForOrder}
                     onAddMenuItem={handleAddMenuItem}
                     onUpdateMenuItem={handleUpdateMenuItem}
                     onAddRestaurant={handleAddRestaurant}
@@ -5863,6 +6465,14 @@ export default function App() {
                   onOpenPolicyPreview={openPolicyModal}
                   deliveryProofs={deliveryProofs}
                   onLoadDeliveryProof={handleLoadDeliveryProof}
+                  onOpenSupport={() => setSupportOpen(true)}
+                  customerProfiles={allCustomerProfiles}
+                  walletTransactions={walletTransactions}
+                  supportMessages={supportMessages}
+                  onCreditCustomerWallet={handleCreditCustomerWallet}
+                  onDeleteOrder={isOwner ? handleDeleteOrder : undefined}
+                  onClearAllOrderHistory={isOwner ? handleClearAllOrderHistory : undefined}
+                  onMarkStoreClosingReportSent={handleMarkStoreClosingReportSent}
                 />
               )}
             </Suspense>
@@ -6436,6 +7046,8 @@ export default function App() {
                 appSettings={appSettings}
                 savedAddresses={savedAddresses}
                 defaultCustomerPhone={savedCustomerPhone}
+                customerCode={customerCode}
+                walletBalancePkr={customerWalletBalancePkr}
                 onOpenPolicy={() => openPolicyModal('customer')}
                 onUpdateQty={handleUpdateCartQty}
                 onClearCart={handleClearCart}
@@ -6449,9 +7061,24 @@ export default function App() {
                 onClose={() => setSupportOpen(false)}
                 messages={supportMessages}
                 activeOrderCode={orders[0]?.orderCode}
+                customerCode={customerCode}
+                customerName={customerProfileName}
                 onSendMessage={handleSendSupportMessage}
               />
             )}
+
+            <CustomerWalletModal
+              isOpen={walletModalOpen}
+              onClose={() => setWalletModalOpen(false)}
+              customerCode={customerCode}
+              customerName={customerProfileName}
+              isSignedIn={Boolean(user)}
+              walletBalancePkr={customerWalletBalancePkr}
+              transactions={walletTransactions.filter((t) => !user || t.userId === user.uid)}
+              onSignInRequest={() => {
+                void signInWithGoogle().catch(() => {});
+              }}
+            />
 
             {whatsappOrderModalOpen && (
               <WhatsAppOrderModal
@@ -6514,6 +7141,14 @@ export default function App() {
               setRoleModalOpen(false);
             }}
             onOpenRiderRegister={() => {
+              if (!isOwner && appSettings.riderSelfRegistrationEnabled === false) {
+                pushNotification(
+                  'Rider Registration Paused',
+                  'Public Rider self-registration is currently paused by HSP Admin Office.',
+                  'status'
+                );
+                return;
+              }
               setRoleModalOpen(false);
               setRiderRegisterModalOpen(true);
             }}

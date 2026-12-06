@@ -302,12 +302,12 @@ export async function uploadOrderAssetImage(
 export async function uploadKycIdImage(
   file: File,
   roleScope: 'business-kyc' | 'rider-kyc',
-  side: 'front' | 'back'
+  side: 'front' | 'back' | 'selfie'
 ): Promise<string> {
   return uploadCompressedBlob(
     file,
     `kyc-documents/${roleScope}`,
-    `id-${side}`,
+    side === 'selfie' ? 'rider-selfie' : `id-${side}`,
     900,
     0.78,
     72000,

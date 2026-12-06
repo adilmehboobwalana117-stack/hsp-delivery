@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  BadgeCheck,
   Ban,
   Banknote,
   Bike,
@@ -29,6 +30,7 @@ import {
   ExternalLink,
   Eye,
   FileText,
+  Headphones,
   Image as ImageIcon,
   ImagePlus,
   KeyRound,
@@ -61,6 +63,10 @@ import {
 } from 'lucide-react';
 import { DateRangePicker, formatDateRangeLabel } from './DateRangePicker';
 import { WhatsAppOrdersPanel } from './WhatsAppOrdersPanel';
+import { RiderIdCard } from './RiderIdCard';
+import { AdminCustomerWalletsPanel } from './AdminCustomerWalletsPanel';
+import { AdminDayClosingReportsPanel } from './AdminDayClosingReportsPanel';
+import { buildSettlementPaidWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsappReports';
 import {
   AdCampaign,
   AppSettings,
@@ -84,6 +90,9 @@ import {
   SettlementOrderSnapshot,
   StaffMember,
   StaffPermissions,
+  SupportMessage,
+  UserProfileRecord,
+  WalletTransaction,
 } from '../types';
 import {
   BUSINESS_TYPES,
@@ -154,6 +163,7 @@ interface OperationsDashboardProps {
     email?: string;
     phone: string;
     cnic?: string;
+    selfiePhoto?: string;
     idFrontPhoto?: string;
     idBackPhoto?: string;
     city: string;
@@ -240,6 +250,22 @@ interface OperationsDashboardProps {
   onClearRequestedSection?: () => void;
   deliveryProofs?: Record<string, DeliveryProofRecord>;
   onLoadDeliveryProof?: (orderId: string) => Promise<DeliveryProofRecord | null>;
+  onOpenSupport?: () => void;
+  customerProfiles?: UserProfileRecord[];
+  walletTransactions?: WalletTransaction[];
+  supportMessages?: SupportMessage[];
+  onCreditCustomerWallet?: (payload: {
+    userId: string;
+    customerCode: string;
+    customerName: string;
+    amountPkr: number;
+    reason: string;
+    orderId?: string;
+    orderCode?: string;
+  }) => Promise<void>;
+  onDeleteOrder?: (orderId: string) => Promise<void>;
+  onClearAllOrderHistory?: () => Promise<{ deletedOrdersCount: number }>;
+  onMarkStoreClosingReportSent?: (restaurantId: string, dateKey: string) => Promise<void>;
 }
 
 export type DashSection =
@@ -247,6 +273,7 @@ export type DashSection =
   | 'whatsapp'
   | 'zones'
   | 'payments'
+  | 'wallets'
   | 'advertising'
   | 'control'
   | 'approvals'
@@ -274,6 +301,96 @@ const PERMISSION_LABELS: Array<{ key: keyof StaffPermissions; label: string }> =
   { key: 'canManageSalaries', label: 'Manage Salaries & Payroll' },
   { key: 'canManageOrders', label: 'Dispatch & Manage Orders' },
   { key: 'canViewAnalytics', label: 'View Revenue & Analytics' },
+  { key: 'canManageAccounting', label: 'Accountant: Settlements, Payouts & Reports' },
+  { key: 'canManageCustomerWallets', label: 'Accountant: Credit Customer Wallets (Cancelled Refunds)' },
+  { key: 'canHandleCustomerCare', label: 'Customer Care: Live Support & Help Desk' },
+  { key: 'canHandleWhatsAppOrders', label: 'WhatsApp Orders Desk & Dispatch' },
+  { key: 'canManageAppControls', label: 'App Control Settings & Legal Notices' },
+];
+
+const STAFF_ROLE_PRESETS: Array<{
+  id: string;
+  label: string;
+  description: string;
+  role: 'manager' | 'staff';
+  permissions: StaffPermissions;
+}> = [
+  {
+    id: 'accountant',
+    label: 'Accountant',
+    description: 'Settlements, Payouts, Payroll, Customer Wallet Refunds & Reports',
+    role: 'staff',
+    permissions: {
+      canApproveBusinesses: false,
+      canManageRiders: false,
+      canEditRiderEarnings: true,
+      canManageSalaries: true,
+      canManageOrders: false,
+      canViewAnalytics: true,
+      canManageAccounting: true,
+      canManageCustomerWallets: true,
+      canHandleCustomerCare: false,
+      canHandleWhatsAppOrders: false,
+      canManageAppControls: false,
+    },
+  },
+  {
+    id: 'customer_care',
+    label: 'Customer Care',
+    description: 'Live Support Chat, Customer ID Lookup & Order Help',
+    role: 'staff',
+    permissions: {
+      canApproveBusinesses: false,
+      canManageRiders: false,
+      canEditRiderEarnings: false,
+      canManageSalaries: false,
+      canManageOrders: true,
+      canViewAnalytics: true,
+      canManageAccounting: false,
+      canManageCustomerWallets: false,
+      canHandleCustomerCare: true,
+      canHandleWhatsAppOrders: true,
+      canManageAppControls: false,
+    },
+  },
+  {
+    id: 'whatsapp_desk',
+    label: 'WhatsApp Orders Desk',
+    description: 'WhatsApp Order Confirmation, Pricing & Rider Dispatch',
+    role: 'staff',
+    permissions: {
+      canApproveBusinesses: false,
+      canManageRiders: false,
+      canEditRiderEarnings: false,
+      canManageSalaries: false,
+      canManageOrders: true,
+      canViewAnalytics: false,
+      canManageAccounting: false,
+      canManageCustomerWallets: false,
+      canHandleCustomerCare: false,
+      canHandleWhatsAppOrders: true,
+      canManageAppControls: false,
+    },
+  },
+  {
+    id: 'ops_manager',
+    label: 'Operations Manager',
+    description: 'Full Dispatch, Fleet, Approvals, Wallets & Staff Oversight',
+    role: 'manager',
+    permissions: {
+      canApproveBusinesses: true,
+      canManageRiders: true,
+      canEditRiderEarnings: true,
+      canManageSalaries: true,
+      canManageOrders: true,
+      canViewAnalytics: true,
+      canManageAccounting: true,
+      canManageCustomerWallets: true,
+      canHandleCustomerCare: true,
+      canHandleWhatsAppOrders: true,
+      canManageAppControls: false,
+    },
+  },
 ];
 
 export function OperationsDashboard({
@@ -334,6 +451,14 @@ export function OperationsDashboard({
   onClearRequestedSection,
   deliveryProofs,
   onLoadDeliveryProof,
+  onOpenSupport,
+  customerProfiles = [],
+  walletTransactions = [],
+  supportMessages = [],
+  onCreditCustomerWallet,
+  onDeleteOrder,
+  onClearAllOrderHistory,
+  onMarkStoreClosingReportSent,
 }: OperationsDashboardProps) {
   const liveDeliveryRates = useMemo(() => resolveDeliveryRates(appSettings), [appSettings]);
   const liveBusinessCategories = useMemo(
@@ -349,19 +474,42 @@ export function OperationsDashboard({
         canManageSalaries: true,
         canManageOrders: true,
         canViewAnalytics: true,
+        canManageAccounting: true,
+        canManageCustomerWallets: true,
+        canHandleCustomerCare: true,
+        canHandleWhatsAppOrders: true,
+        canManageAppControls: true,
       };
     }
-    return (
-      activeStaffMember?.permissions || {
-        canApproveBusinesses: false,
-        canManageRiders: false,
-        canEditRiderEarnings: false,
-        canManageSalaries: false,
-        canManageOrders: true,
-        canViewAnalytics: true,
-      }
-    );
+    const raw = activeStaffMember?.permissions;
+    return {
+      canApproveBusinesses: Boolean(raw?.canApproveBusinesses),
+      canManageRiders: Boolean(raw?.canManageRiders),
+      canEditRiderEarnings: Boolean(raw?.canEditRiderEarnings),
+      canManageSalaries: Boolean(raw?.canManageSalaries),
+      canManageOrders: raw?.canManageOrders ?? true,
+      canViewAnalytics: raw?.canViewAnalytics ?? true,
+      canManageAccounting: Boolean(raw?.canManageAccounting),
+      canManageCustomerWallets: Boolean(raw?.canManageCustomerWallets),
+      canHandleCustomerCare: Boolean(raw?.canHandleCustomerCare),
+      canHandleWhatsAppOrders: Boolean(raw?.canHandleWhatsAppOrders),
+      canManageAppControls: Boolean(raw?.canManageAppControls),
+    };
   }, [isOwner, activeStaffMember]);
+
+  // Admin-only order deletion, clean-slate pre-launch reset, and settlement WhatsApp confirmation modal state
+  const [orderPendingDelete, setOrderPendingDelete] = useState<Order | null>(null);
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  const [showClearHistoryModal, setShowClearHistoryModal] = useState(false);
+  const [clearHistoryConfirmed, setClearHistoryConfirmed] = useState(false);
+  const [clearingAllHistory, setClearingAllHistory] = useState(false);
+  const [clearHistoryResult, setClearHistoryResult] = useState<string | null>(null);
+  const [settlementWhatsappNotice, setSettlementWhatsappNotice] = useState<{
+    restaurantName: string;
+    ownerPhone?: string;
+    amountPaidPkr: number;
+    whatsappUrl: string;
+  } | null>(null);
 
   const [section, setSection] = useState<DashSection>(() =>
     highlightedWaOrderId ? 'whatsapp' : 'overview'
@@ -548,10 +696,13 @@ export function OperationsDashboard({
   const [riderPlate, setRiderPlate] = useState('');
   const [riderLoginId, setRiderLoginId] = useState(`RDR-${107 + riders.length}`);
   const [riderSalary, setRiderSalary] = useState('25000');
+  const [riderSelfie, setRiderSelfie] = useState('');
   const [riderIdFront, setRiderIdFront] = useState('');
   const [riderIdBack, setRiderIdBack] = useState('');
+  const [uploadingRiderSelfie, setUploadingRiderSelfie] = useState(false);
   const [uploadingRiderIdFront, setUploadingRiderIdFront] = useState(false);
   const [uploadingRiderIdBack, setUploadingRiderIdBack] = useState(false);
+  const [riderCardModalRider, setRiderCardModalRider] = useState<Rider | null>(null);
   const [riderFormError, setRiderFormError] = useState('');
   const [riderLoginInputs, setRiderLoginInputs] = useState<Record<string, string>>({});
   const [riderSalaryInputs, setRiderSalaryInputs] = useState<Record<string, string>>({});
@@ -671,6 +822,11 @@ export function OperationsDashboard({
     canManageSalaries: false,
     canManageOrders: true,
     canViewAnalytics: true,
+    canManageAccounting: false,
+    canManageCustomerWallets: false,
+    canHandleCustomerCare: false,
+    canHandleWhatsAppOrders: true,
+    canManageAppControls: false,
   });
   const [savingStaff, setSavingStaff] = useState(false);
 
@@ -693,6 +849,7 @@ export function OperationsDashboard({
       if (q) {
         const hit =
           o.orderCode.toLowerCase().includes(q) ||
+          (o.customerCode || '').toLowerCase().includes(q) ||
           o.restaurantName.toLowerCase().includes(q) ||
           o.customerName.toLowerCase().includes(q) ||
           (o.customerPhone || '').toLowerCase().includes(q) ||
@@ -883,25 +1040,28 @@ export function OperationsDashboard({
   }, [staffPayrollRows]);
 
   const handleAdminRiderIdUpload = async (
-    side: 'front' | 'back',
+    side: 'front' | 'back' | 'selfie',
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setRiderFormError('');
     if (side === 'front') setUploadingRiderIdFront(true);
-    else setUploadingRiderIdBack(true);
+    else if (side === 'back') setUploadingRiderIdBack(true);
+    else setUploadingRiderSelfie(true);
     try {
       const url = await uploadKycIdImage(file, 'rider-kyc', side);
       if (side === 'front') setRiderIdFront(url);
-      else setRiderIdBack(url);
+      else if (side === 'back') setRiderIdBack(url);
+      else setRiderSelfie(url);
     } catch (err) {
       setRiderFormError(
-        err instanceof Error ? err.message : `Could not process Rider ID ${side} photo.`
+        err instanceof Error ? err.message : `Could not process Rider ${side} photo.`
       );
     } finally {
       if (side === 'front') setUploadingRiderIdFront(false);
-      else setUploadingRiderIdBack(false);
+      else if (side === 'back') setUploadingRiderIdBack(false);
+      else setUploadingRiderSelfie(false);
       e.target.value = '';
     }
   };
@@ -928,6 +1088,7 @@ export function OperationsDashboard({
         ...(cleanedEmail.includes('@') ? { email: cleanedEmail } : {}),
         phone: riderPhone.trim(),
         cnic: cleanCnic,
+        ...(riderSelfie ? { selfiePhoto: riderSelfie } : {}),
         idFrontPhoto: riderIdFront,
         idBackPhoto: riderIdBack,
         city: riderCity,
@@ -940,6 +1101,7 @@ export function OperationsDashboard({
       setRiderEmail('');
       setRiderPhone('+92 300 ');
       setRiderCnic('');
+      setRiderSelfie('');
       setRiderIdFront('');
       setRiderIdBack('');
       setRiderPlate('');
@@ -2804,12 +2966,12 @@ export function OperationsDashboard({
     accent?: 'emerald';
     Icon?: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'overview', label: 'Orders & Analytics', visible: perms.canViewAnalytics || perms.canManageOrders },
+    { id: 'overview', label: 'Orders & Analytics', visible: Boolean(perms.canViewAnalytics || perms.canManageOrders || perms.canManageAccounting) },
     {
       id: 'whatsapp',
       label: 'WhatsApp Orders',
       badge: pendingWhatsAppCount > 0 ? pendingWhatsAppCount : undefined,
-      visible: isOwner || Boolean(activeStaffMember) || perms.canManageOrders,
+      visible: Boolean(isOwner || perms.canHandleWhatsAppOrders || perms.canManageOrders),
       accent: 'emerald',
       Icon: MessageCircle,
     },
@@ -2817,13 +2979,25 @@ export function OperationsDashboard({
       id: 'zones',
       label: 'Zone Logistics & Routes',
       badge: unassignedActiveOrdersCount > 0 ? unassignedActiveOrdersCount : undefined,
-      visible: perms.canManageOrders,
+      visible: Boolean(perms.canManageOrders),
     },
     {
       id: 'payments',
       label: 'Business Fees, Payouts & EOD Report',
       badge: businessPayoutSummary.pendingWithOrdersCount > 0 ? businessPayoutSummary.pendingWithOrdersCount : undefined,
-      visible: isOwner || perms.canViewAnalytics || perms.canManageOrders,
+      visible: Boolean(isOwner || perms.canManageAccounting || perms.canViewAnalytics || perms.canManageOrders),
+    },
+    {
+      id: 'wallets',
+      label: 'Customer Wallets & IDs',
+      badge:
+        orders.filter((o) => o.status === 'cancelled' && !o.cancelledRefundCreditedToWallet).length > 0
+          ? orders.filter((o) => o.status === 'cancelled' && !o.cancelledRefundCreditedToWallet).length
+          : undefined,
+      visible: Boolean(
+        isOwner || perms.canManageCustomerWallets || perms.canManageAccounting || perms.canHandleCustomerCare
+      ),
+      Icon: Wallet,
     },
     {
       id: 'advertising',
@@ -2831,7 +3005,7 @@ export function OperationsDashboard({
       badge: pendingAdApprovalsCount > 0 ? pendingAdApprovalsCount : undefined,
       visible: isOwner,
     },
-    { id: 'control', label: 'App Control & Legal', visible: isOwner },
+    { id: 'control', label: 'App Control & Legal', visible: Boolean(isOwner || perms.canManageAppControls) },
     {
       id: 'approvals',
       label: 'Businesses & Categories',
@@ -2839,19 +3013,19 @@ export function OperationsDashboard({
         pendingBusinesses.length + pendingRiders.length > 0
           ? pendingBusinesses.length + pendingRiders.length
           : undefined,
-      visible: perms.canApproveBusinesses,
+      visible: Boolean(perms.canApproveBusinesses),
     },
-    { id: 'rates', label: 'Delivery Rates & Offers', visible: isOwner || perms.canManageOrders },
-    { id: 'catalog', label: 'Products & WhatsApp', visible: isOwner || perms.canManageOrders },
+    { id: 'rates', label: 'Delivery Rates & Offers', visible: Boolean(isOwner || perms.canManageOrders) },
+    { id: 'catalog', label: 'Products & WhatsApp', visible: Boolean(isOwner || perms.canManageOrders || perms.canHandleWhatsAppOrders) },
     { id: 'policies', label: 'Cancellation Policies', visible: isOwner },
     { id: 'publishing', label: 'Play Console', visible: isOwner },
     {
       id: 'fleet',
       label: 'Rider Fleet & Earnings',
       badge: pendingRiders.length > 0 ? pendingRiders.length : undefined,
-      visible: perms.canManageRiders || perms.canEditRiderEarnings,
+      visible: Boolean(perms.canManageRiders || perms.canEditRiderEarnings),
     },
-    { id: 'salary', label: 'Salary Management', visible: perms.canManageSalaries },
+    { id: 'salary', label: 'Salary Management', visible: Boolean(isOwner || perms.canManageSalaries || perms.canManageAccounting) },
     { id: 'staff', label: 'Managers & Staff Access', visible: isOwner },
   ];
 
@@ -2884,7 +3058,17 @@ export function OperationsDashboard({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 no-print">
-          {(isOwner || Boolean(activeStaffMember) || perms.canManageOrders) && (
+          {(isOwner || perms.canHandleCustomerCare) && onOpenSupport && (
+            <button
+              type="button"
+              onClick={onOpenSupport}
+              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-amber-500/15 border border-amber-500/45 text-yellow-300 hover:bg-amber-500/25 text-xs font-extrabold transition-all whitespace-nowrap"
+            >
+              <Headphones className="w-4 h-4 stroke-[2.4]" />
+              <span>Customer Care Chat</span>
+            </button>
+          )}
+          {(isOwner || perms.canHandleWhatsAppOrders || perms.canManageOrders) && (
             <button
               type="button"
               onClick={() => setSection('whatsapp')}
@@ -3121,7 +3305,7 @@ export function OperationsDashboard({
         )}
 
       {/* SECTION: FULL APP OWNER CONTROL & GOOGLE PLAY LEGAL COMPLIANCE */}
-      {activeSection === 'control' && isOwner && (
+      {activeSection === 'control' && (isOwner || perms.canManageAppControls) && (
         <AdminAppControlPanel
           appSettings={appSettings}
           onUpdateAppSettings={onUpdateAppSettings}
@@ -4339,6 +4523,16 @@ export function OperationsDashboard({
                               CNIC: {rider.cnic}
                             </span>
                           )}
+                          {rider.selfiePhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setWaPhotoPreview(rider.selfiePhoto || null)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950"
+                            >
+                              <Camera className="w-3 h-3" />
+                              Selfie Photo
+                            </button>
+                          )}
                           {rider.idFrontPhoto && (
                             <button
                               type="button"
@@ -4562,7 +4756,7 @@ export function OperationsDashboard({
 
                 <button
                   type="submit"
-                  disabled={savingRider || uploadingRiderIdFront || uploadingRiderIdBack}
+                  disabled={savingRider || uploadingRiderIdFront || uploadingRiderIdBack || uploadingRiderSelfie}
                   className="min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-sm font-extrabold hover:brightness-105 disabled:opacity-50 inline-flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 transition-all"
                 >
                   <UserPlus className="w-4 h-4" />
@@ -4570,8 +4764,44 @@ export function OperationsDashboard({
                 </button>
               </div>
 
-              {/* Mandatory Rider ID Front & Back Photo Uploads */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              {/* Rider Selfie + Mandatory CNIC Front & Back Photo Uploads */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                <label className="block p-3 rounded-xl bg-zinc-950 border border-dashed border-emerald-500/45 hover:border-yellow-400 cursor-pointer transition-colors">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleAdminRiderIdUpload('selfie', e)}
+                    className="hidden"
+                  />
+                  {riderSelfie ? (
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={riderSelfie}
+                        alt="Rider Selfie"
+                        referrerPolicy="no-referrer"
+                        className="w-14 h-14 object-cover rounded-xl border border-emerald-500/45 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-emerald-300 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Rider Selfie Attached
+                        </p>
+                        <p className="text-[11px] text-zinc-400">Used on HSP Rider ID Card</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-3 py-1">
+                      <Camera className="w-5 h-5 text-emerald-400 shrink-0" />
+                      <div>
+                        <p className="text-xs font-extrabold text-white">
+                          {uploadingRiderSelfie ? 'Optimizing Selfie...' : 'Attach Rider Selfie Photo'}
+                        </p>
+                        <p className="text-[11px] text-zinc-400">Portrait for HSP Rider Card &amp; Customer View</p>
+                      </div>
+                    </div>
+                  )}
+                </label>
+
                 <label className="block p-3 rounded-xl bg-zinc-950 border border-dashed border-amber-500/45 hover:border-yellow-400 cursor-pointer transition-colors">
                   <input
                     type="file"
@@ -4700,57 +4930,90 @@ export function OperationsDashboard({
                     <React.Fragment key={rider.id}>
                       <tr className="hover:bg-zinc-900/40 transition-colors">
                         <td className="py-3.5 px-4">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-extrabold text-white">{rider.name}</span>
-                            {rider.approvalStatus === 'pending' && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[10px] font-extrabold text-yellow-300">
-                                Pending Review
-                              </span>
+                          <div className="flex items-start gap-2.5">
+                            {rider.selfiePhoto ? (
+                              <button
+                                type="button"
+                                onClick={() => setWaPhotoPreview(rider.selfiePhoto || null)}
+                                className="w-10 h-10 rounded-xl overflow-hidden border border-amber-400/50 shrink-0 hover:brightness-110 transition-all"
+                                title="View Rider Selfie"
+                              >
+                                <img
+                                  src={rider.selfiePhoto}
+                                  alt={rider.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            ) : (
+                              <div className="w-10 h-10 rounded-xl bg-zinc-900 border border-zinc-700 text-amber-300 font-extrabold text-xs flex items-center justify-center shrink-0">
+                                {rider.name.slice(0, 2).toUpperCase()}
+                              </div>
                             )}
-                            {rider.approvalStatus === 'rejected' && (
-                              <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-[10px] font-extrabold text-rose-300">
-                                Rejected
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 font-mono-tabular text-[11px] font-extrabold text-yellow-300">
-                              <KeyRound className="w-3 h-3" />
-                              {rider.loginId || 'Pending ID'}
-                            </span>
-                            {rider.email && (
-                              <span className="text-[11px] text-zinc-400">{rider.email}</span>
-                            )}
-                          </div>
-                          {(rider.cnic || rider.idFrontPhoto || rider.idBackPhoto) && (
-                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-bold">
-                              {rider.cnic && (
-                                <span className="font-mono-tabular text-zinc-300">
-                                  ID: {rider.cnic}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-extrabold text-white">{rider.name}</span>
+                                {rider.approvalStatus === 'pending' && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[10px] font-extrabold text-yellow-300">
+                                    Pending Review
+                                  </span>
+                                )}
+                                {rider.approvalStatus === 'rejected' && (
+                                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-[10px] font-extrabold text-rose-300">
+                                    Rejected
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 font-mono-tabular text-[11px] font-extrabold text-yellow-300">
+                                  <KeyRound className="w-3 h-3" />
+                                  {rider.loginId || 'Pending ID'}
                                 </span>
-                              )}
-                              {rider.idFrontPhoto && (
-                                <button
-                                  type="button"
-                                  onClick={() => setWaPhotoPreview(rider.idFrontPhoto || null)}
-                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-900 border border-amber-500/35 text-amber-300 hover:bg-amber-500 hover:text-zinc-950 no-print"
-                                >
-                                  <Eye className="w-2.5 h-2.5" />
-                                  Front
-                                </button>
-                              )}
-                              {rider.idBackPhoto && (
-                                <button
-                                  type="button"
-                                  onClick={() => setWaPhotoPreview(rider.idBackPhoto || null)}
-                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-900 border border-amber-500/35 text-amber-300 hover:bg-amber-500 hover:text-zinc-950 no-print"
-                                >
-                                  <Eye className="w-2.5 h-2.5" />
-                                  Back
-                                </button>
+                                {rider.email && (
+                                  <span className="text-[11px] text-zinc-400">{rider.email}</span>
+                                )}
+                              </div>
+                              {(rider.cnic || rider.selfiePhoto || rider.idFrontPhoto || rider.idBackPhoto) && (
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-bold">
+                                  {rider.cnic && (
+                                    <span className="font-mono-tabular text-zinc-300">
+                                      ID: {rider.cnic}
+                                    </span>
+                                  )}
+                                  {rider.selfiePhoto && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setWaPhotoPreview(rider.selfiePhoto || null)}
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950 no-print"
+                                    >
+                                      <Camera className="w-2.5 h-2.5" />
+                                      Selfie
+                                    </button>
+                                  )}
+                                  {rider.idFrontPhoto && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setWaPhotoPreview(rider.idFrontPhoto || null)}
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-900 border border-amber-500/35 text-amber-300 hover:bg-amber-500 hover:text-zinc-950 no-print"
+                                    >
+                                      <Eye className="w-2.5 h-2.5" />
+                                      Front
+                                    </button>
+                                  )}
+                                  {rider.idBackPhoto && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setWaPhotoPreview(rider.idBackPhoto || null)}
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-900 border border-amber-500/35 text-amber-300 hover:bg-amber-500 hover:text-zinc-950 no-print"
+                                    >
+                                      <Eye className="w-2.5 h-2.5" />
+                                      Back
+                                    </button>
+                                  )}
+                                </div>
                               )}
                             </div>
-                          )}
+                          </div>
                         </td>
                         <td className="py-3.5 px-4 text-xs">
                           <div className="font-mono-tabular font-bold text-zinc-200">{rider.phone}</div>
@@ -4869,35 +5132,47 @@ export function OperationsDashboard({
                                 </>
                               )}
                               {isOwner && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (isEditingThisRider) {
-                                      setEditingRiderId(null);
-                                    } else {
-                                      setEditingRiderId(rider.id);
-                                      setRiderDraft({
-                                        name: rider.name,
-                                        email: rider.email || '',
-                                        phone: rider.phone,
-                                        cnic: rider.cnic || '',
-                                        city: rider.city,
-                                        vehicleType: rider.vehicleType,
-                                        vehiclePlate: rider.vehiclePlate,
-                                        loginId: rider.loginId || '',
-                                        monthlySalaryPkr: rider.monthlySalaryPkr ?? 25000,
-                                      });
-                                    }
-                                  }}
-                                  className="p-2 rounded-lg text-amber-300 hover:bg-amber-500/15 transition-colors"
-                                  title="Edit rider details"
-                                >
-                                  {isEditingThisRider ? (
-                                    <X className="w-4 h-4" />
-                                  ) : (
-                                    <Edit3 className="w-4 h-4" />
-                                  )}
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setRiderCardModalRider(rider)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-[11px] font-extrabold hover:brightness-105 transition-all"
+                                    title="View & Download Official HSP Rider ID Card (Admin Only)"
+                                  >
+                                    <BadgeCheck className="w-3.5 h-3.5" />
+                                    ID Card
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isEditingThisRider) {
+                                        setEditingRiderId(null);
+                                      } else {
+                                        setEditingRiderId(rider.id);
+                                        setRiderDraft({
+                                          name: rider.name,
+                                          email: rider.email || '',
+                                          phone: rider.phone,
+                                          cnic: rider.cnic || '',
+                                          city: rider.city,
+                                          vehicleType: rider.vehicleType,
+                                          vehiclePlate: rider.vehiclePlate,
+                                          loginId: rider.loginId || '',
+                                          monthlySalaryPkr: rider.monthlySalaryPkr ?? 25000,
+                                          selfiePhoto: rider.selfiePhoto,
+                                        });
+                                      }
+                                    }}
+                                    className="p-2 rounded-lg text-amber-300 hover:bg-amber-500/15 transition-colors"
+                                    title="Edit rider details"
+                                  >
+                                    {isEditingThisRider ? (
+                                      <X className="w-4 h-4" />
+                                    ) : (
+                                      <Edit3 className="w-4 h-4" />
+                                    )}
+                                  </button>
+                                </>
                               )}
                               <button
                                 type="button"
@@ -5614,7 +5889,7 @@ export function OperationsDashboard({
       )}
 
       {/* SECTION 3: SEPARATED SALARY MANAGEMENT (RIDERS SECTION & STAFF SECTION) */}
-      {activeSection === 'salary' && perms.canManageSalaries && (
+      {activeSection === 'salary' && (isOwner || perms.canManageSalaries || perms.canManageAccounting) && (
         <section className="space-y-6">
           {/* Combined Overview + Section Switcher & Search */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -6182,9 +6457,39 @@ export function OperationsDashboard({
               </div>
             </div>
 
+            {/* 1-Click Staff Role Presets */}
+            <div className="space-y-2">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-yellow-300">
+                Quick Staff Role Presets (Click to Auto-Configure Permissions)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {STAFF_ROLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setStaffRole(preset.role);
+                      setStaffPerms({ ...preset.permissions });
+                      setStaffLoginId(
+                        preset.role === 'manager'
+                          ? `MGR-${103 + staffMembers.length}`
+                          : `STF-${103 + staffMembers.length}`
+                      );
+                    }}
+                    className="text-left p-3 rounded-xl bg-zinc-950 border border-amber-500/35 hover:border-yellow-400 hover:bg-amber-500/10 transition-colors"
+                  >
+                    <p className="text-xs font-extrabold text-yellow-300">{preset.label}</p>
+                    <p className="text-[10px] font-medium text-zinc-400 mt-0.5 leading-snug">
+                      {preset.description}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
               {PERMISSION_LABELS.map(({ key, label }) => {
-                const checked = staffPerms[key];
+                const checked = Boolean(staffPerms[key]);
                 return (
                   <label
                     key={key}
@@ -6411,9 +6716,25 @@ export function OperationsDashboard({
                     </form>
                   )}
 
+                  <div className="flex flex-wrap items-center gap-1.5 no-print">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-400 mr-1">
+                      Apply Role Preset:
+                    </span>
+                    {STAFF_ROLE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onUpdateStaffPermissions(member.id, { ...preset.permissions })}
+                        className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-amber-500/35 text-[11px] font-extrabold text-yellow-300 hover:bg-amber-500 hover:text-zinc-950 transition-colors"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                     {PERMISSION_LABELS.map(({ key, label }) => {
-                      const enabled = member.permissions[key];
+                      const enabled = Boolean(member.permissions[key]);
                       return (
                         <label
                           key={key}
@@ -6873,7 +7194,7 @@ export function OperationsDashboard({
           riders={riders}
           liveDeliveryRates={liveDeliveryRates}
           highlightedWaOrderId={highlightedWaOrderId}
-          canManageOrders={isOwner || Boolean(activeStaffMember) || perms.canManageOrders}
+          canManageOrders={isOwner || perms.canHandleWhatsAppOrders || perms.canManageOrders}
           onClearHighlightedWaOrder={onClearHighlightedWaOrder}
           onConfirmWhatsAppOrder={onConfirmWhatsAppOrder}
           onRejectWhatsAppOrder={onRejectWhatsAppOrder}
@@ -7411,8 +7732,8 @@ export function OperationsDashboard({
                       type="text"
                       value={orderSearch}
                       onChange={(e) => setOrderSearch(e.target.value)}
-                      placeholder="Search order, store, customer, rider, ref..."
-                      className="pl-8 pr-3 py-2 text-xs font-semibold rounded-xl border border-zinc-700 bg-zinc-900 text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400 w-56"
+                      placeholder="Search order, Customer ID (CST-...), store, rider..."
+                      className="pl-8 pr-3 py-2 text-xs font-semibold rounded-xl border border-zinc-700 bg-zinc-900 text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400 w-64"
                     />
                   </div>
                   <select
@@ -7438,9 +7759,31 @@ export function OperationsDashboard({
                     <option value="preparing">Preparing</option>
                     <option value="on_the_way">On the Way</option>
                     <option value="delivered">Delivered</option>
+                    <option value="cancelled">Cancelled</option>
                   </select>
+                  {isOwner && onClearAllOrderHistory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClearHistoryConfirmed(false);
+                        setClearHistoryResult(null);
+                        setShowClearHistoryModal(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/70 border border-rose-500/45 text-rose-200 text-xs font-extrabold hover:bg-rose-900/70 transition-colors"
+                      title="Admin Only: Clear all previous delivered, pending & cancelled order history for launch"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear All History
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {clearHistoryResult && (
+                <div className="mx-5 mt-4 px-4 py-2.5 rounded-xl bg-emerald-950/60 border border-emerald-400/40 text-xs font-bold text-emerald-200">
+                  {clearHistoryResult}
+                </div>
+              )}
 
               {orderViewMode === 'zones' ? (
                 <div className="p-4 sm:p-5">
@@ -7460,13 +7803,13 @@ export function OperationsDashboard({
                   <thead>
                     <tr className="bg-zinc-900/70 border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400">
                       <th className="py-3.5 px-4 font-extrabold">Order ID</th>
-                      <th className="py-3.5 px-4 font-extrabold">Store &amp; City</th>
+                      <th className="py-3.5 px-4 font-extrabold">Store &amp; Customer ID</th>
                       <th className="py-3.5 px-4 font-extrabold text-right">Distance (km)</th>
                       <th className="py-3.5 px-4 font-extrabold">Assign Rider</th>
                       <th className="py-3.5 px-4 font-extrabold">Rider Pay (Editable)</th>
                       <th className="py-3.5 px-4 font-extrabold text-right">Order Bill</th>
                       <th className="py-3.5 px-4 font-extrabold">Status</th>
-                      <th className="py-3.5 px-4 font-extrabold text-right no-print">Invoice</th>
+                      <th className="py-3.5 px-4 font-extrabold text-right no-print">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/80">
@@ -7489,13 +7832,23 @@ export function OperationsDashboard({
                             </div>
                             <div className="text-[10px] font-semibold text-zinc-500">
                               {ord.paymentMethod}
+                              {(ord.walletUsedPkr ?? 0) > 0
+                                ? ` · Wallet -${formatPkr(ord.walletUsedPkr || 0)}`
+                                : ''}
                               {ord.whatsappAmountAlreadyPaid ? ' · Already Paid' : ''}
                             </div>
                           </td>
                           <td className="py-3.5 px-4">
                             <div className="font-extrabold text-white">{ord.restaurantName}</div>
-                            <div className="text-xs font-semibold text-zinc-400">
-                              {ord.city} · {ord.customerName}
+                            <div className="text-xs font-semibold text-zinc-400 flex flex-wrap items-center gap-1.5">
+                              <span>
+                                {ord.city} · {ord.customerName}
+                              </span>
+                              {ord.customerCode && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 font-mono text-[10px] font-extrabold text-amber-300">
+                                  {ord.customerCode}
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="py-3.5 px-4 text-right font-mono-tabular font-extrabold text-yellow-300 whitespace-nowrap">
@@ -7625,8 +7978,19 @@ export function OperationsDashboard({
                                 title="Print Invoice"
                               >
                                 <Printer className="w-3.5 h-3.5" />
-                                Print Invoice
+                                Invoice
                               </button>
+                              {isOwner && onDeleteOrder && (
+                                <button
+                                  type="button"
+                                  onClick={() => setOrderPendingDelete(ord)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/70 border border-rose-500/45 text-xs font-extrabold text-rose-200 hover:bg-rose-900/80 transition-colors"
+                                  title="Admin Only: Permanently delete this order"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Delete
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -7653,9 +8017,45 @@ export function OperationsDashboard({
         />
       )}
 
+      {/* SECTION: CUSTOMER WALLETS, REFUNDS & CUSTOMER ID DIRECTORY */}
+      {activeSection === 'wallets' &&
+        (isOwner ||
+          perms.canManageCustomerWallets ||
+          perms.canManageAccounting ||
+          perms.canHandleCustomerCare) &&
+        onCreditCustomerWallet && (
+          <AdminCustomerWalletsPanel
+            isOwner={isOwner}
+            canManageWallets={Boolean(isOwner || perms.canManageCustomerWallets)}
+            customerProfiles={customerProfiles}
+            orders={orders}
+            walletTransactions={walletTransactions}
+            supportMessages={supportMessages}
+            onCreditCustomerWallet={onCreditCustomerWallet}
+            onSearchOrdersByCustomerCode={(code) => {
+              setOrderSearch(code);
+              setStatusFilter('ALL');
+              setCityFilter('ALL');
+              setSection('overview');
+            }}
+          />
+        )}
+
       {/* SECTION 6: ONLINE PAYMENTS, PAYMENT RECEIVED METHOD, BUSINESS PAYOUTS & DAILY REPORTS */}
       {activeSection === 'payments' && (
         <div className="space-y-8">
+          {/* 0. Automatic Store Day-Closing WhatsApp Reports */}
+          {onMarkStoreClosingReportSent && (
+            <AdminDayClosingReportsPanel
+              restaurants={restaurants}
+              orders={orders}
+              adCampaigns={adCampaigns}
+              platformCommissionPercent={activePlatformFeePercent}
+              hspOfficialWhatsapp={appSettings.whatsappNumber || '+92 300 0000000'}
+              onMarkClosingReportSent={onMarkStoreClosingReportSent}
+            />
+          )}
+
           {/* 1. Online Payments & Payment Received Method */}
           <section className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
@@ -8548,11 +8948,32 @@ export function OperationsDashboard({
                                 onClick={async () => {
                                   if (!isPaid && onRecordDailySettlement) {
                                     const settledPayout = buildPayout('paid');
+                                    const historyRec = buildSettlementHistoryRecord(row, settledPayout);
                                     await onRecordDailySettlement(
                                       settledPayout,
-                                      buildSettlementHistoryRecord(row, settledPayout),
+                                      historyRec,
                                       pendingAdCampaigns.map((a) => a.id)
                                     );
+                                    const storeObj = restaurants.find((r) => r.id === record.restaurantId);
+                                    const waText = buildSettlementPaidWhatsAppMessage({
+                                      restaurantName: record.restaurantName,
+                                      amountPaidPkr: settledPayout.netPayablePkr,
+                                      grossSalesPkr: settledPayout.grossSubtotalPkr,
+                                      platformFeePkr: settledPayout.commissionPkr,
+                                      adChargesPkr: settledPayout.adChargesDeductedPkr,
+                                      payoutMethod: settledPayout.payoutMethod,
+                                      payoutAccountTitle: storeObj?.payoutAccountTitle,
+                                      payoutAccountNumber: storeObj?.payoutAccountNumber,
+                                      referenceId: settledPayout.paymentRef,
+                                      settledAtIso: settledPayout.paidAt,
+                                      hspOfficialWhatsapp: appSettings.whatsappNumber || '+92 300 0000000',
+                                    });
+                                    setSettlementWhatsappNotice({
+                                      restaurantName: record.restaurantName,
+                                      ownerPhone: storeObj?.ownerPhone,
+                                      amountPaidPkr: settledPayout.netPayablePkr,
+                                      whatsappUrl: buildWhatsAppUrl(storeObj?.ownerPhone, waText),
+                                    });
                                   } else {
                                     await onSaveBusinessPayout(
                                       buildPayout(isPaid ? 'pending' : 'paid')
@@ -9252,6 +9673,256 @@ export function OperationsDashboard({
           }}
           onRetry={() => openDeliveryProofModal(activeProofOrder)}
         />
+      )}
+
+      {/* Admin-Only Official HSP Rider ID Card Preview & PNG Download Modal */}
+      {isOwner && riderCardModalRider && (() => {
+        const activeRiderOrder =
+          orders.find(
+            (o) =>
+              o.status !== 'delivered' &&
+              o.status !== 'cancelled' &&
+              ((o.riderId && o.riderId === riderCardModalRider.id) ||
+                (o.riderEmail &&
+                  riderCardModalRider.email &&
+                  o.riderEmail.toLowerCase() === riderCardModalRider.email.toLowerCase()) ||
+                (o.riderLoginId &&
+                  riderCardModalRider.loginId &&
+                  o.riderLoginId.toUpperCase() === riderCardModalRider.loginId.toUpperCase()))
+          ) || null;
+        return (
+          <div
+            className="fixed inset-0 z-[150] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 no-print overflow-y-auto"
+            onClick={() => setRiderCardModalRider(null)}
+          >
+            <div
+              className="relative w-full max-w-lg bg-[#061229] border border-amber-500/45 rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xl my-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-amber-500/25 pb-3">
+                <div>
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-yellow-400">
+                    HSP Admin Office Only · Official Rider Card
+                  </p>
+                  <h3 className="text-sm sm:text-base font-extrabold text-white">
+                    {riderCardModalRider.name} ({riderCardModalRider.loginId || 'Pending ID'})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRiderCardModalRider(null)}
+                  className="p-2 rounded-xl bg-[#081734] border border-amber-500/35 text-yellow-300 hover:bg-amber-500 hover:text-zinc-950 transition-colors"
+                  aria-label="Close rider card modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <RiderIdCard
+                rider={riderCardModalRider}
+                activeOrderCode={activeRiderOrder?.orderCode || null}
+                canDownload={isOwner}
+              />
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Admin-Only Confirm Delete Single Order Modal */}
+      {isOwner && orderPendingDelete && onDeleteOrder && (
+        <div
+          className="fixed inset-0 z-[155] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 no-print"
+          onClick={() => setOrderPendingDelete(null)}
+        >
+          <div
+            className="w-full max-w-md bg-[#061229] border border-rose-500/50 rounded-2xl p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-300">
+                  Admin Only · Permanent Order Deletion
+                </p>
+                <h3 className="text-base font-extrabold text-white mt-0.5">
+                  Delete Order #{orderPendingDelete.orderCode}?
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrderPendingDelete(null)}
+                className="p-1.5 rounded-lg bg-white/5 text-slate-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              This will permanently remove order <strong className="text-amber-300">#{orderPendingDelete.orderCode}</strong>{' '}
+              ({orderPendingDelete.restaurantName} · {orderPendingDelete.customerName} ·{' '}
+              {formatPkr(orderPendingDelete.totalPkr)}) from Firestore and all portals. This action cannot be undone.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setOrderPendingDelete(null)}
+                className="px-4 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingOrderId === orderPendingDelete.id}
+                onClick={async () => {
+                  setDeletingOrderId(orderPendingDelete.id);
+                  try {
+                    await onDeleteOrder(orderPendingDelete.id);
+                    setOrderPendingDelete(null);
+                  } finally {
+                    setDeletingOrderId(null);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-500 text-white text-xs font-extrabold hover:bg-rose-400 disabled:opacity-50"
+              >
+                {deletingOrderId === orderPendingDelete.id ? 'Deleting...' : 'Yes, Permanently Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin-Only Pre-Launch Clear All Previous Order History Modal */}
+      {isOwner && showClearHistoryModal && onClearAllOrderHistory && (
+        <div
+          className="fixed inset-0 z-[155] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 no-print"
+          onClick={() => !clearingAllHistory && setShowClearHistoryModal(false)}
+        >
+          <div
+            className="w-full max-w-md bg-[#061229] border border-rose-500/55 rounded-2xl p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-300">
+                  Admin Only · Launch Clean Slate
+                </p>
+                <h3 className="text-base font-extrabold text-white mt-0.5">
+                  Clear All Previous Order History?
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={clearingAllHistory}
+                onClick={() => setShowClearHistoryModal(false)}
+                className="p-1.5 rounded-lg bg-white/5 text-slate-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              This will permanently delete <strong className="text-amber-300">all existing delivered, pending, and cancelled orders</strong>{' '}
+              from Firestore so your app starts 100% clean for real customers and stores. Registered stores, menus, riders, and staff accounts will NOT be deleted.
+            </p>
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-950/40 border border-rose-500/35 text-xs text-rose-100 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearHistoryConfirmed}
+                onChange={(e) => setClearHistoryConfirmed(e.target.checked)}
+                className="mt-0.5 accent-rose-500"
+              />
+              <span>
+                I understand this permanently clears all previous delivered and pending order history from HSP delivery.
+              </span>
+            </label>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={clearingAllHistory}
+                onClick={() => setShowClearHistoryModal(false)}
+                className="px-4 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!clearHistoryConfirmed || clearingAllHistory}
+                onClick={async () => {
+                  setClearingAllHistory(true);
+                  try {
+                    const res = await onClearAllOrderHistory();
+                    setClearHistoryResult(
+                      `Clean slate complete! Deleted ${res.deletedOrdersCount} previous order record(s). Your app is ready for launch.`
+                    );
+                    setShowClearHistoryModal(false);
+                  } finally {
+                    setClearingAllHistory(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-500 text-white text-xs font-extrabold hover:bg-rose-400 disabled:opacity-45"
+              >
+                {clearingAllHistory ? 'Clearing All Orders...' : 'Clear All Order History Now'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Settlement Paid — Send WhatsApp Confirmation to Store Owner Modal */}
+      {settlementWhatsappNotice && (
+        <div
+          className="fixed inset-0 z-[155] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 no-print"
+          onClick={() => setSettlementWhatsappNotice(null)}
+        >
+          <div
+            className="w-full max-w-md bg-[#061229] border border-emerald-400/55 rounded-2xl p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
+                  Settlement Recorded · Notify Store Owner
+                </p>
+                <h3 className="text-base font-extrabold text-white mt-0.5">
+                  Send Bank Transfer Confirmation on WhatsApp
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettlementWhatsappNotice(null)}
+                className="p-1.5 rounded-lg bg-white/5 text-slate-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-200 leading-relaxed">
+              Settlement of{' '}
+              <strong className="text-amber-300">
+                {formatPkr(settlementWhatsappNotice.amountPaidPkr)}
+              </strong>{' '}
+              for <strong className="text-white">{settlementWhatsappNotice.restaurantName}</strong>{' '}
+              has been saved. Tap below to immediately send the official date &amp; time payout confirmation message from HSP WhatsApp to{' '}
+              <strong className="text-emerald-300">
+                {settlementWhatsappNotice.ownerPhone || 'the Store Owner'}
+              </strong>.
+            </p>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setSettlementWhatsappNotice(null)}
+                className="px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-200"
+              >
+                Close
+              </button>
+              <a
+                href={settlementWhatsappNotice.whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setSettlementWhatsappNotice(null)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-green-400 text-zinc-950 text-xs font-extrabold hover:brightness-105"
+              >
+                <MessageCircle className="w-4 h-4" />
+                Send Confirmation on WhatsApp
+              </a>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

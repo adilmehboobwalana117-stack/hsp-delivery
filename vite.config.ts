@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
-  const APP_RELEASE_VERSION = '2.7.0';
+  const APP_RELEASE_VERSION = '2.9.0';
   const APP_BUILD_ID = String(Date.now());
   const versionPayload = JSON.stringify({
     releaseVersion: APP_RELEASE_VERSION,

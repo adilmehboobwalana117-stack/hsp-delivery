@@ -66,7 +66,7 @@ declare global {
   }
 }
 
-const SW_RELEASE_TAG = 'hsp-sw-2.7.0-r7';
+const SW_RELEASE_TAG = 'hsp-sw-2.9.0-r9';
 const sw = self as unknown as SWGlobalScopeLike;
 
 // Activate updated service worker immediately
