@@ -83,6 +83,7 @@ import {
   SettlementHistoryRecord,
   StaffMember,
   StaffPermissions,
+  StoreStaffAccount,
   SupportMessage,
   UserProfileRecord,
   UserRoleMode,
@@ -118,7 +119,7 @@ import {
   SystemNotificationPermission,
 } from './utils/orderAlerts';
 import { getLoyaltyTier } from './utils/loyalty';
-import { hashEmailForPass } from './utils/hash';
+import { createPasswordCredential, hashEmailForPass } from './utils/hash';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoyaltyBadge } from './components/LoyaltyBadge';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -1133,7 +1134,11 @@ export default function App() {
       ];
       if (!ownerSignedIn) {
         if (sessionGrant.role === 'business') {
-          constraints.push(where('restaurantOwnerId', '==', user.uid));
+          if (sessionGrant.businessId) {
+            constraints.push(where('restaurantId', '==', sessionGrant.businessId));
+          } else {
+            constraints.push(where('restaurantOwnerId', '==', user.uid));
+          }
         } else if (sessionGrant.role === 'rider') {
           constraints.push(where('riderId', '==', user.uid));
         } else {
@@ -1146,7 +1151,7 @@ export default function App() {
       constraints.push(limit(PAST_ORDERS_PAGE_SIZE));
       return query(ordersRef, ...constraints);
     },
-    [user, sessionGrant.role]
+    [user, sessionGrant.role, sessionGrant.businessId]
   );
 
   const handleLoadMorePastOrders = useCallback(async () => {
@@ -1362,6 +1367,16 @@ export default function App() {
         )
       );
       if (sessionGrant.role === 'business') {
+        if (sessionGrant.businessId && user.emailVerified) {
+          attachActiveOrderQuery(
+            'bizById',
+            query(
+              ordersRef,
+              where('restaurantId', '==', sessionGrant.businessId),
+              where('status', 'in', ACTIVE_ORDER_STATUSES)
+            )
+          );
+        }
         attachActiveOrderQuery(
           'bizUid',
           query(
@@ -1400,6 +1415,16 @@ export default function App() {
             where('status', 'in', ACTIVE_ORDER_STATUSES)
           )
         );
+        if (sessionGrant.riderId) {
+          attachActiveOrderQuery(
+            'riderRecordId',
+            query(
+              ordersRef,
+              where('riderId', '==', sessionGrant.riderId),
+              where('status', 'in', ACTIVE_ORDER_STATUSES)
+            )
+          );
+        }
         if (user.emailVerified && user.email) {
           attachActiveOrderQuery(
             'riderEmail',
@@ -1576,6 +1601,50 @@ export default function App() {
       unsubPayouts = () => ownerUnsubs.forEach((fn) => fn());
     }
 
+    if (!ownerSignedIn && user.emailVerified && sessionGrant.role === 'rider') {
+      const mergeRiderDocs = (docs: Rider[]) => {
+        if (docs.length === 0) return;
+        setRiders((prev) => {
+          const map = new Map<string, Rider>();
+          prev.forEach((r) => map.set(r.id, r));
+          docs.forEach((r) => map.set(r.id, r));
+          return Array.from(map.values());
+        });
+      };
+      const riderUnsubs: Array<() => void> = [];
+      if (sessionGrant.riderId) {
+        riderUnsubs.push(
+          onSnapshot(
+            doc(db, 'riders', sessionGrant.riderId),
+            (snap) => {
+              if (snap.exists()) {
+                mergeRiderDocs([{ id: snap.id, ...(snap.data() as Omit<Rider, 'id'>) }]);
+              }
+            },
+            (err) => {
+              console.warn('Rider profile sync info:', err.message);
+            }
+          )
+        );
+      }
+      if (user.email) {
+        riderUnsubs.push(
+          onSnapshot(
+            query(collection(db, 'riders'), where('email', '==', user.email.toLowerCase())),
+            (snap) => {
+              mergeRiderDocs(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Rider, 'id'>) }))
+              );
+            },
+            (err) => {
+              console.warn('Rider email profile sync info:', err.message);
+            }
+          )
+        );
+      }
+      unsubRiders = () => riderUnsubs.forEach((fn) => fn());
+    }
+
     return () => {
       unsubOrders();
       unsubSupport();
@@ -1589,6 +1658,9 @@ export default function App() {
     user,
     soundMuted,
     sessionGrant.role,
+    sessionGrant.businessId,
+    sessionGrant.riderId,
+    sessionGrant.loginId,
     pushNotification,
     publishMergedOrders,
     buildPastOrdersPrimaryQuery,
@@ -1773,20 +1845,32 @@ export default function App() {
     };
   }, [authReady, user, payoutIdsKey]);
 
-  const syncAccessPass = async (pass: AccessPass, email?: string) => {
-    if (!isOwner || !pass.passId) return;
+  const syncAccessPass = async (
+    pass: AccessPass,
+    email?: string,
+    rawPassword?: string
+  ): Promise<{ passwordUpdatedAt?: string } | null> => {
+    if (!isOwner || !pass.passId) return null;
     try {
       const emailHash = email ? await hashEmailForPass(email) : pass.emailHash;
+      const passwordCred =
+        rawPassword && rawPassword.trim().length >= 6
+          ? await createPasswordCredential(rawPassword)
+          : null;
       await setDoc(
         doc(db, 'accessPasses', pass.passId.toUpperCase()),
         stripUndefined({
           ...pass,
           passId: pass.passId.toUpperCase(),
           ...(emailHash ? { emailHash } : {}),
-        })
+          ...(passwordCred || {}),
+        }),
+        { merge: true }
       );
+      return passwordCred ? { passwordUpdatedAt: passwordCred.passwordUpdatedAt } : {};
     } catch (err) {
       console.warn('AccessPass sync info:', err);
+      return null;
     }
   };
 
@@ -1950,6 +2034,9 @@ export default function App() {
         ? Math.round(payload.riderEarningPkr)
         : calculateRiderDeliveryEarningPkr(payload.distanceKm, appSettings);
 
+    const liveRestaurant =
+      restaurants.find((r) => r.id === cartRestaurant.id) || cartRestaurant;
+
     const newOrderRaw: Order = {
       id: orderId,
       orderCode,
@@ -1957,13 +2044,13 @@ export default function App() {
       customerCode: resolvedCustomerCode,
       customerName: clampText(payload.customerName, 100) || 'HSP Customer',
       customerPhone: clampText(payload.customerPhone, 30) || '',
-      restaurantId: cartRestaurant.id,
-      restaurantName: clampText(cartRestaurant.name, 120) || 'Store',
-      restaurantOwnerId: cartRestaurant.ownerId || undefined,
-      restaurantOwnerEmail: cartRestaurant.ownerEmail?.toLowerCase().slice(0, 160) || undefined,
-      restaurantLat: cartRestaurant.lat,
-      restaurantLng: cartRestaurant.lng,
-      city: clampText(cartRestaurant.city, 60) || 'Hasilpur',
+      restaurantId: liveRestaurant.id,
+      restaurantName: clampText(liveRestaurant.name, 120) || 'Store',
+      restaurantOwnerId: liveRestaurant.ownerId || undefined,
+      restaurantOwnerEmail: liveRestaurant.ownerEmail?.trim().toLowerCase().slice(0, 160) || undefined,
+      restaurantLat: liveRestaurant.lat,
+      restaurantLng: liveRestaurant.lng,
+      city: clampText(liveRestaurant.city, 60) || 'Hasilpur',
       items: cartItems.slice(0, 50),
       subtotalPkr: Math.max(0, Math.min(500000, Math.round(subtotalPkr))),
       deliveryFeePkr: Math.max(0, Math.min(50000, Math.round(payload.deliveryFeePkr))),
@@ -2073,7 +2160,12 @@ export default function App() {
         // Non-blocking profile sync
       });
     } else {
-      setOrders((prev) => [newOrder, ...prev]);
+      pushNotification(
+        'Sign In Required for Live Orders',
+        'Please sign in with Google so your order is sent live to the store and rider.',
+        'status'
+      );
+      throw new Error('Please sign in with Google first so your order reaches the store live.');
     }
 
     pushNotification(
@@ -2381,12 +2473,18 @@ export default function App() {
     };
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
 
-    if (user) {
+    if (user && user.emailVerified) {
       try {
         await updateDoc(doc(db, 'orders', orderId), updates);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
       }
+    } else {
+      pushNotification(
+        'Sign In Required to Confirm Live',
+        'Please sign in with Google so accepted orders go live to all riders immediately.',
+        'status'
+      );
     }
 
     const availableInCity = riders.filter(
@@ -2600,7 +2698,7 @@ export default function App() {
     const updates = stripUndefined<Partial<Order>>({
       status,
       updatedAt: nowIso,
-      ...(status === 'confirmed' && !target?.riderId
+      ...((status === 'confirmed' || status === 'preparing') && !target?.riderId
         ? { awaitingRiderDispatch: true, acceptedByBusinessAt: target?.acceptedByBusinessAt || nowIso }
         : {}),
       ...(isPickupStep
@@ -3181,7 +3279,8 @@ export default function App() {
   const handleUpdateBusinessApproval = async (
     restaurantId: string,
     status: 'approved' | 'rejected',
-    businessLoginId?: string
+    businessLoginId?: string,
+    rawPassword?: string
   ) => {
     const canApprove =
       isOwner || Boolean(sessionGrant.staffMember?.permissions.canApproveBusinesses);
@@ -3200,13 +3299,18 @@ export default function App() {
       businessLoginId?.trim().toUpperCase() ||
       target?.businessLoginId ||
       `BIZ-${107 + restaurants.length}`;
+    const hasNewPassword = Boolean(rawPassword && rawPassword.trim().length >= 6);
+    const passwordMeta =
+      status === 'approved' && hasNewPassword
+        ? { hasPassword: true, passwordUpdatedAt: updatedAt }
+        : {};
 
     const nextRestaurants = restaurants.map((r) =>
       r.id === restaurantId
         ? {
             ...r,
             approvalStatus: status,
-            ...(status === 'approved' ? { businessLoginId: assignedCode } : {}),
+            ...(status === 'approved' ? { businessLoginId: assignedCode, ...passwordMeta } : {}),
           }
         : r
     );
@@ -3220,6 +3324,7 @@ export default function App() {
           stripUndefined({
             approvalStatus: status,
             businessLoginId: status === 'approved' ? assignedCode : undefined,
+            ...passwordMeta,
             updatedAt,
           })
         );
@@ -3237,7 +3342,8 @@ export default function App() {
           label: target?.name || 'Business Store',
           active: true,
         },
-        target?.ownerEmail
+        target?.ownerEmail,
+        rawPassword
       );
     }
 
@@ -3246,7 +3352,7 @@ export default function App() {
         ? `Business Approved · ID ${assignedCode}`
         : 'Business Registration Rejected',
       status === 'approved'
-        ? `${target?.name || 'Business'} is live. Share Business Login ID ${assignedCode} with the owner.`
+        ? `${target?.name || 'Business'} is live. Share Login ID ${assignedCode}${hasNewPassword ? ' and issued password' : ''} with the owner.`
         : `${target?.name || 'Business'} was marked as rejected.`,
       'status'
     );
@@ -3353,19 +3459,34 @@ export default function App() {
     }
   }, [authReady, isOwner, user, restaurants, handlePublishAllStores]);
 
-  const handleAssignBusinessLoginId = async (restaurantId: string, businessLoginId: string) => {
+  const handleAssignBusinessLoginId = async (
+    restaurantId: string,
+    businessLoginId: string,
+    rawPassword?: string
+  ) => {
     const cleanCode = businessLoginId.trim().toUpperCase().slice(0, 32);
     if (!cleanCode) return;
     const target = restaurants.find((r) => r.id === restaurantId);
+    const nowIso = new Date().toISOString();
+    const hasNewPassword = Boolean(rawPassword && rawPassword.trim().length >= 6);
+    const passwordMeta = hasNewPassword
+      ? { hasPassword: true, passwordUpdatedAt: nowIso }
+      : {};
     setRestaurants((prev) =>
-      prev.map((r) => (r.id === restaurantId ? { ...r, businessLoginId: cleanCode } : r))
+      prev.map((r) =>
+        r.id === restaurantId ? { ...r, businessLoginId: cleanCode, ...passwordMeta } : r
+      )
     );
     if (isOwner) {
       try {
-        await updateDoc(doc(db, 'restaurants', restaurantId), {
-          businessLoginId: cleanCode,
-          updatedAt: new Date().toISOString(),
-        });
+        await updateDoc(
+          doc(db, 'restaurants', restaurantId),
+          stripUndefined({
+            businessLoginId: cleanCode,
+            ...passwordMeta,
+            updatedAt: nowIso,
+          })
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `restaurants/${restaurantId}`);
       }
@@ -3385,11 +3506,111 @@ export default function App() {
             }
           : {}),
       },
-      target?.ownerEmail
+      target?.ownerEmail,
+      rawPassword
     );
     pushNotification(
-      'Business Login ID Saved',
-      `${target?.name || 'Store'} Login ID updated to ${cleanCode}.`,
+      hasNewPassword ? 'Store ID & Password Saved' : 'Business Login ID Saved',
+      hasNewPassword
+        ? `${target?.name || 'Store'} Login ID (${cleanCode}) and password are ready to share.`
+        : `${target?.name || 'Store'} Login ID updated to ${cleanCode}.`,
+      'status'
+    );
+  };
+
+  const handleSaveStoreStaffByAdmin = async (
+    restaurantId: string,
+    staffPayload: Omit<StoreStaffAccount, 'hasPassword' | 'passwordUpdatedAt' | 'createdAt' | 'updatedAt'>,
+    rawPassword?: string
+  ) => {
+    if (!isOwner) return;
+    const target = restaurants.find((r) => r.id === restaurantId);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const cleanCode = staffPayload.loginId.trim().toUpperCase().slice(0, 32);
+    const cleanEmail = staffPayload.email.trim().toLowerCase().slice(0, 160);
+    const prevCode = target.storeStaff?.loginId?.trim().toUpperCase();
+    const hasNewPassword = Boolean(rawPassword && rawPassword.trim().length >= 6);
+    const nextHasPassword = hasNewPassword || Boolean(target.storeStaff?.hasPassword);
+    const nextPasswordUpdatedAt = hasNewPassword
+      ? nowIso
+      : target.storeStaff?.passwordUpdatedAt;
+
+    const nextStaff: StoreStaffAccount = {
+      name: staffPayload.name.trim().slice(0, 100),
+      email: cleanEmail,
+      phone: staffPayload.phone.trim().slice(0, 30),
+      loginId: cleanCode,
+      active: Boolean(staffPayload.active),
+      hasPassword: nextHasPassword,
+      ...(nextPasswordUpdatedAt ? { passwordUpdatedAt: nextPasswordUpdatedAt } : {}),
+      permissions: staffPayload.permissions,
+      createdAt: target.storeStaff?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    const nextRestaurants = restaurants.map((r) =>
+      r.id === restaurantId ? { ...r, storeStaff: nextStaff } : r
+    );
+    setRestaurants(nextRestaurants);
+    writeRestaurantsCache(nextRestaurants, menuItems);
+
+    try {
+      await updateDoc(doc(db, 'restaurants', restaurantId), {
+        storeStaff: stripUndefined(nextStaff),
+        updatedAt: nowIso,
+      });
+      if (prevCode && prevCode !== cleanCode) {
+        await deleteDoc(doc(db, 'accessPasses', prevCode)).catch(() => undefined);
+      }
+      await syncAccessPass(
+        {
+          passId: cleanCode,
+          roleType: 'store_staff',
+          targetId: restaurantId,
+          businessId: restaurantId,
+          label: nextStaff.name,
+          active: nextStaff.active,
+          storeStaffPermissions: nextStaff.permissions,
+        },
+        cleanEmail,
+        rawPassword
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `restaurants/${restaurantId}`);
+    }
+
+    pushNotification(
+      hasNewPassword ? 'Store Staff ID & Password Issued' : 'Store Staff Account Updated',
+      `${nextStaff.name} (${cleanCode}) saved for ${target.name}.`,
+      'status'
+    );
+  };
+
+  const handleRemoveStoreStaffByAdmin = async (restaurantId: string) => {
+    if (!isOwner) return;
+    const target = restaurants.find((r) => r.id === restaurantId);
+    const oldCode = target?.storeStaff?.loginId?.trim().toUpperCase();
+    const nowIso = new Date().toISOString();
+    const nextRestaurants = restaurants.map((r) =>
+      r.id === restaurantId ? { ...r, storeStaff: null } : r
+    );
+    setRestaurants(nextRestaurants);
+    writeRestaurantsCache(nextRestaurants, menuItems);
+    try {
+      await updateDoc(doc(db, 'restaurants', restaurantId), {
+        storeStaff: null,
+        updatedAt: nowIso,
+      });
+      if (oldCode) {
+        await deleteDoc(doc(db, 'accessPasses', oldCode)).catch(() => undefined);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `restaurants/${restaurantId}`);
+    }
+    pushNotification(
+      'Store Staff Removed',
+      `Removed store staff access from ${target?.name || 'store'}.`,
       'status'
     );
   };
@@ -3574,7 +3795,6 @@ export default function App() {
             payoutBankName: cleaned.payoutBankName,
             payoutAccountTitle: cleaned.payoutAccountTitle,
             payoutAccountNumber: cleaned.payoutAccountNumber,
-            ...('storeStaff' in updates ? { storeStaff: updates.storeStaff ?? null } : {}),
             updatedAt: cleaned.updatedAt,
           });
       try {
@@ -3707,6 +3927,11 @@ export default function App() {
       if (target?.businessLoginId) {
         await deleteDoc(
           doc(db, 'accessPasses', target.businessLoginId.toUpperCase())
+        ).catch(() => undefined);
+      }
+      if (target?.storeStaff?.loginId) {
+        await deleteDoc(
+          doc(db, 'accessPasses', target.storeStaff.loginId.toUpperCase())
         ).catch(() => undefined);
       }
     }
@@ -4414,10 +4639,13 @@ export default function App() {
     phone: string;
     city: string;
     loginId: string;
+    password?: string;
     monthlySalaryPkr: number;
     permissions: StaffPermissions;
   }) => {
     const id = `staff-${Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const hasNewPassword = Boolean(payload.password && payload.password.trim().length >= 6);
     const newStaffRaw: StaffMember = {
       id,
       name: payload.name,
@@ -4426,10 +4654,11 @@ export default function App() {
       phone: payload.phone,
       city: payload.city,
       loginId: payload.loginId.trim().toUpperCase(),
+      ...(hasNewPassword ? { hasPassword: true, passwordUpdatedAt: nowIso } : {}),
       monthlySalaryPkr: payload.monthlySalaryPkr,
       permissions: payload.permissions,
       active: true,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
     const newStaff = stripUndefined(newStaffRaw);
     setStaffMembers((prev) => [newStaff, ...prev]);
@@ -4447,7 +4676,8 @@ export default function App() {
             active: true,
             permissions: newStaff.permissions,
           },
-          newStaff.email
+          newStaff.email,
+          payload.password
         );
         await syncWalletOperatorAccess(
           newStaff.email,
@@ -4465,12 +4695,19 @@ export default function App() {
     );
   };
 
-  const handleUpdateStaffDetails = async (staffId: string, updates: Partial<StaffMember>) => {
+  const handleUpdateStaffDetails = async (
+    staffId: string,
+    updates: Partial<StaffMember>,
+    rawPassword?: string
+  ) => {
     const target = staffMembers.find((s) => s.id === staffId);
+    const nowIso = new Date().toISOString();
+    const hasNewPassword = Boolean(rawPassword && rawPassword.trim().length >= 6);
     const cleaned = stripUndefined({
       ...updates,
       ...(updates.loginId ? { loginId: updates.loginId.trim().toUpperCase() } : {}),
       ...(updates.email ? { email: updates.email.trim().toLowerCase() } : {}),
+      ...(hasNewPassword ? { hasPassword: true, passwordUpdatedAt: nowIso } : {}),
     });
     setStaffMembers((prev) => prev.map((s) => (s.id === staffId ? { ...s, ...cleaned } : s)));
     if (isOwner) {
@@ -4494,7 +4731,8 @@ export default function App() {
           active: nextActive,
           permissions: nextPerms,
         },
-        nextEmail
+        nextEmail,
+        rawPassword
       );
     }
     await syncWalletOperatorAccess(
@@ -4502,7 +4740,11 @@ export default function App() {
       nextActive,
       Boolean(nextPerms?.canManageCustomerWallets)
     );
-    pushNotification('Staff Details Saved', `${cleaned.name || target?.name || 'Staff'} updated.`, 'status');
+    pushNotification(
+      hasNewPassword ? 'Staff Details & Password Saved' : 'Staff Details Saved',
+      `${cleaned.name || target?.name || 'Staff'} updated.`,
+      'status'
+    );
   };
 
   const handleUpdateStaffPermissions = async (
@@ -4577,6 +4819,9 @@ export default function App() {
     if (isOwner) {
       try {
         await deleteDoc(doc(db, 'staffMembers', staffId));
+        if (target?.loginId) {
+          await deleteDoc(doc(db, 'accessPasses', target.loginId.toUpperCase())).catch(() => undefined);
+        }
         await syncWalletOperatorAccess(target?.email, false, false);
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `staffMembers/${staffId}`);
@@ -5254,7 +5499,7 @@ export default function App() {
   const [sessionNowMs, setSessionNowMs] = useState<number>(() => Date.now());
   const [remotePassSuspension, setRemotePassSuspension] = useState<{
     passId: string;
-    roleType: 'rider' | 'business' | 'staff';
+    roleType: AccessPass['roleType'];
     label?: string;
     suspendedUntil?: string;
     suspensionReason?: string;
@@ -6328,6 +6573,8 @@ export default function App() {
                     cancellationPolicies={cancellationPolicies}
                     onOpenPolicy={() => openPolicyModal('business')}
                     isAdmin={isOwner}
+                    isGoogleSignedIn={isVerifiedUser}
+                    onRequestGoogleSignIn={() => signInWithGoogle()}
                     lockedBusinessId={effectiveRole === 'business' ? sessionGrant.businessId : null}
                     activeStoreStaff={
                       effectiveRole === 'business' ? sessionGrant.storeStaffMember || null : null
@@ -6383,6 +6630,12 @@ export default function App() {
                     deliveryRates={deliveryRates}
                     selectedOrderId={selectedOrderId}
                     lockedRiderId={effectiveRole === 'rider' ? sessionGrant.riderId : null}
+                    currentUserUid={user?.uid || null}
+                    riderEmail={sessionGrant.customerEmail || user?.email || null}
+                    riderLoginId={sessionGrant.loginId || null}
+                    riderDisplayName={user?.displayName || null}
+                    isGoogleSignedIn={isVerifiedUser}
+                    onRequestGoogleSignIn={() => signInWithGoogle()}
                     riderBellCountdown={riderBellCountdown}
                     onAcceptOrder={handleAcceptOrderByRider}
                     onUpdateRiderLocation={handleUpdateRiderLocation}
@@ -6444,6 +6697,8 @@ export default function App() {
                   onUpdateBusinessApproval={handleUpdateBusinessApproval}
                   onPublishAllStores={() => handlePublishAllStores(false)}
                   onAssignBusinessLoginId={handleAssignBusinessLoginId}
+                  onSaveStoreStaffByAdmin={handleSaveStoreStaffByAdmin}
+                  onRemoveStoreStaffByAdmin={handleRemoveStoreStaffByAdmin}
                   onUpdateBusinessDetails={handleUpdateBusinessDetails}
                   onSuspendBusiness={handleSuspendBusiness}
                   onLiftBusinessSuspension={handleLiftBusinessSuspension}
@@ -7052,6 +7307,8 @@ export default function App() {
                 onUpdateQty={handleUpdateCartQty}
                 onClearCart={handleClearCart}
                 onPlaceOrder={handlePlaceOrder}
+                isGoogleSignedIn={isVerifiedUser}
+                onRequestGoogleSignIn={() => signInWithGoogle()}
               />
             )}
 

@@ -102,7 +102,7 @@ service cloud.firestore {
           'minOrderPkr', 'isOpen',
           'businessOpenTime', 'businessCloseTime', 'deliveryOpenTime', 'deliveryCloseTime',
           'ownerId', 'ownerEmail', 'ownerPhone', 'ownerCnic', 'ownerIdFrontPhoto', 'ownerIdBackPhoto',
-          'businessLoginId',
+          'businessLoginId', 'hasPassword', 'passwordUpdatedAt',
           'approvalStatus',
           'payoutAccountMethod', 'payoutBankName', 'payoutAccountTitle', 'payoutAccountNumber',
           'freeDelivery', 'freeDeliveryMinOrderPkr',
@@ -126,6 +126,8 @@ service cloud.firestore {
         (!('ownerIdFrontPhoto' in data) || (data.ownerIdFrontPhoto is string && data.ownerIdFrontPhoto.size() <= 120000)) &&
         (!('ownerIdBackPhoto' in data) || (data.ownerIdBackPhoto is string && data.ownerIdBackPhoto.size() <= 120000)) &&
         (!('businessLoginId' in data) || (data.businessLoginId is string && data.businessLoginId.size() <= 32)) &&
+        (!('hasPassword' in data) || data.hasPassword is bool) &&
+        (!('passwordUpdatedAt' in data) || (data.passwordUpdatedAt is string && data.passwordUpdatedAt.size() <= 40)) &&
         (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
         (!('suspendedUntil' in data) || (data.suspendedUntil is string && data.suspendedUntil.size() <= 40)) &&
         (!('suspendedAt' in data) || (data.suspendedAt is string && data.suspendedAt.size() <= 40)) &&
@@ -161,6 +163,8 @@ service cloud.firestore {
           data.storeStaff.email is string && data.storeStaff.email.size() >= 5 && data.storeStaff.email.size() <= 160 &&
           data.storeStaff.loginId is string && data.storeStaff.loginId.size() >= 3 && data.storeStaff.loginId.size() <= 32 &&
           data.storeStaff.active is bool &&
+          (!('hasPassword' in data.storeStaff) || data.storeStaff.hasPassword is bool) &&
+          (!('passwordUpdatedAt' in data.storeStaff) || (data.storeStaff.passwordUpdatedAt is string && data.storeStaff.passwordUpdatedAt.size() <= 40)) &&
           data.storeStaff.permissions is map
         )) &&
         (!('menuItems' in data) || (
@@ -394,13 +398,19 @@ service cloud.firestore {
 
     function isValidStaffMember(data) {
       return data.keys().hasAll(['name', 'role', 'phone', 'city', 'loginId', 'monthlySalaryPkr', 'permissions', 'active', 'createdAt']) &&
-        data.keys().hasOnly(['name', 'role', 'email', 'phone', 'city', 'loginId', 'monthlySalaryPkr', 'permissions', 'active', 'createdAt']) &&
+        data.keys().hasOnly([
+          'name', 'role', 'email', 'phone', 'city', 'loginId',
+          'hasPassword', 'passwordUpdatedAt',
+          'monthlySalaryPkr', 'permissions', 'active', 'createdAt'
+        ]) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
         data.role in ['manager', 'staff'] &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
         data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 30 &&
         data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
         data.loginId is string && data.loginId.size() >= 3 && data.loginId.size() <= 32 &&
+        (!('hasPassword' in data) || data.hasPassword is bool) &&
+        (!('passwordUpdatedAt' in data) || (data.passwordUpdatedAt is string && data.passwordUpdatedAt.size() <= 40)) &&
         data.monthlySalaryPkr is number && data.monthlySalaryPkr >= 0 && data.monthlySalaryPkr <= 500000 &&
         data.permissions is map &&
         data.active is bool &&
@@ -431,15 +441,23 @@ service cloud.firestore {
     function isValidAccessPass(data) {
       return data.keys().hasAll(['passId', 'roleType', 'targetId', 'label', 'active']) &&
         data.keys().hasOnly([
-          'passId', 'roleType', 'targetId', 'label', 'emailHash', 'active', 'permissions',
+          'passId', 'roleType', 'targetId', 'businessId', 'label', 'emailHash', 'active',
+          'permissions', 'storeStaffPermissions',
+          'passwordSalt', 'passwordHash', 'passwordAlgo', 'passwordUpdatedAt',
           'suspendedUntil', 'suspensionReason'
         ]) &&
         data.passId is string && data.passId.size() >= 3 && data.passId.size() <= 32 &&
-        data.roleType in ['rider', 'business', 'staff'] &&
+        data.roleType in ['rider', 'business', 'staff', 'store_staff'] &&
         data.targetId is string && data.targetId.size() <= 128 &&
+        (!('businessId' in data) || (data.businessId is string && data.businessId.size() <= 128)) &&
         data.label is string && data.label.size() <= 120 &&
         (!('emailHash' in data) || (data.emailHash is string && data.emailHash.size() <= 64)) &&
         (!('permissions' in data) || data.permissions is map) &&
+        (!('storeStaffPermissions' in data) || data.storeStaffPermissions is map) &&
+        (!('passwordSalt' in data) || (data.passwordSalt is string && data.passwordSalt.size() >= 16 && data.passwordSalt.size() <= 64)) &&
+        (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() >= 32 && data.passwordHash.size() <= 128)) &&
+        (!('passwordAlgo' in data) || (data.passwordAlgo is string && data.passwordAlgo.size() <= 40)) &&
+        (!('passwordUpdatedAt' in data) || (data.passwordUpdatedAt is string && data.passwordUpdatedAt.size() <= 40)) &&
         (!('suspendedUntil' in data) || (data.suspendedUntil is string && data.suspendedUntil.size() <= 40)) &&
         (!('suspensionReason' in data) || (data.suspensionReason is string && data.suspensionReason.size() <= 240)) &&
         data.active is bool;
@@ -728,6 +746,7 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           !incoming().diff(existing()).affectedKeys().hasAny([
             'approvalStatus', 'businessLoginId', 'ownerEmail',
+            'hasPassword', 'passwordUpdatedAt', 'storeStaff',
             'freeDelivery', 'freeDeliveryMinOrderPkr',
             'useCustomDeliveryRates', 'customBaseKm', 'customBaseFeePkr', 'customExtraPerKmPkr',
             'suspendedUntil', 'suspendedAt', 'suspensionReason', 'suspendedByEmail'
@@ -791,24 +810,47 @@ service cloud.firestore {
       }
     }
 
-    // 3. Orders (Customer, Store Owner, Available/Assigned Rider, or Admin)
+    // Store Owner / Store Staff helper (supports UID, case-insensitive ownerEmail, or active storeStaff email on parent restaurant)
+    function isStoreMemberForOrder(orderData) {
+      return isSignedIn() && (
+        ('restaurantOwnerId' in orderData && orderData.restaurantOwnerId == request.auth.uid) ||
+        ('restaurantOwnerEmail' in orderData && isUserEmail(orderData.restaurantOwnerEmail)) ||
+        (
+          isVerified() &&
+          'restaurantId' in orderData &&
+          isValidId(orderData.restaurantId) &&
+          exists(/databases/$(database)/documents/restaurants/$(orderData.restaurantId)) &&
+          (
+            get(/databases/$(database)/documents/restaurants/$(orderData.restaurantId)).data.ownerId == request.auth.uid ||
+            ('ownerEmail' in get(/databases/$(database)/documents/restaurants/$(orderData.restaurantId)).data &&
+              isUserEmail(get(/databases/$(database)/documents/restaurants/$(orderData.restaurantId)).data.ownerEmail)) ||
+            (
+              'storeStaff' in get(/databases/$(database)/documents/restaurants/$(orderData.restaurantId)).data &&
+              get(/databases/$(database)/documents/restaurants/$(orderData.restaurantId)).data.storeStaff is map &&
+              get(/databases/$(database)/documents/restaurants/$(orderData.restaurantId)).data.storeStaff.active == true &&
+              isUserEmail(get(/databases/$(database)/documents/restaurants/$(orderData.restaurantId)).data.storeStaff.email)
+            )
+          )
+        )
+      );
+    }
+
+    // 3. Orders (Customer, Store Owner/Staff, Available/Assigned Rider, or Admin)
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && isSignedIn() && (
         isAdmin() ||
         existing().customerId == request.auth.uid ||
         existing().riderId == request.auth.uid ||
-        (isVerified() && 'riderEmail' in existing() && existing().riderEmail == request.auth.token.email) ||
-        ('restaurantOwnerId' in existing() && existing().restaurantOwnerId == request.auth.uid) ||
-        (isVerified() && 'restaurantOwnerEmail' in existing() && existing().restaurantOwnerEmail == request.auth.token.email) ||
+        ('riderEmail' in existing() && isUserEmail(existing().riderEmail)) ||
+        isStoreMemberForOrder(existing()) ||
         (isVerified() && 'awaitingRiderDispatch' in existing() && existing().awaitingRiderDispatch == true && existing().status in ['confirmed', 'preparing'])
       );
       allow list: if isSignedIn() && (
         isAdmin() ||
         resource.data.customerId == request.auth.uid ||
         resource.data.riderId == request.auth.uid ||
-        (isVerified() && 'riderEmail' in resource.data && resource.data.riderEmail == request.auth.token.email) ||
-        ('restaurantOwnerId' in resource.data && resource.data.restaurantOwnerId == request.auth.uid) ||
-        (isVerified() && 'restaurantOwnerEmail' in resource.data && resource.data.restaurantOwnerEmail == request.auth.token.email) ||
+        ('riderEmail' in resource.data && isUserEmail(resource.data.riderEmail)) ||
+        isStoreMemberForOrder(resource.data) ||
         (isVerified() && 'awaitingRiderDispatch' in resource.data && resource.data.awaitingRiderDispatch == true && resource.data.status in ['confirmed', 'preparing'])
       );
       allow create: if isValidId(orderId) && isVerified() &&
@@ -833,17 +875,7 @@ service cloud.firestore {
             )
           )) ||
           (
-            (
-              ('restaurantOwnerId' in existing() && existing().restaurantOwnerId == request.auth.uid) ||
-              ('restaurantOwnerEmail' in existing() && existing().restaurantOwnerEmail == request.auth.token.email) ||
-              (
-                exists(/databases/$(database)/documents/restaurants/$(existing().restaurantId)) &&
-                'storeStaff' in get(/databases/$(database)/documents/restaurants/$(existing().restaurantId)).data &&
-                get(/databases/$(database)/documents/restaurants/$(existing().restaurantId)).data.storeStaff is map &&
-                get(/databases/$(database)/documents/restaurants/$(existing().restaurantId)).data.storeStaff.active == true &&
-                isUserEmail(get(/databases/$(database)/documents/restaurants/$(existing().restaurantId)).data.storeStaff.email)
-              )
-            ) &&
+            isStoreMemberForOrder(existing()) &&
             existing().status != 'delivered' &&
             (incoming().status != 'cancelled' || existing().status in ['placed', 'confirmed', 'preparing']) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -867,7 +899,7 @@ service cloud.firestore {
           (
             (
               existing().riderId == request.auth.uid ||
-              ('riderEmail' in existing() && existing().riderEmail == request.auth.token.email)
+              ('riderEmail' in existing() && isUserEmail(existing().riderEmail))
             ) &&
             existing().status != 'cancelled' &&
             (
@@ -899,7 +931,7 @@ service cloud.firestore {
                 get(/databases/$(database)/documents/orders/$(orderId)).data.riderId == request.auth.uid ||
                 (
                   'riderEmail' in get(/databases/$(database)/documents/orders/$(orderId)).data &&
-                  get(/databases/$(database)/documents/orders/$(orderId)).data.riderEmail == request.auth.token.email
+                  isUserEmail(get(/databases/$(database)/documents/orders/$(orderId)).data.riderEmail)
                 )
               )
             )
@@ -919,13 +951,15 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 5. Riders Fleet Roster (PII isolated to App Owners; verified riders may submit pending registration with CNIC + policy acceptance)
+    // 5. Riders Fleet Roster (PII isolated to App Owners; verified riders can read their own profile and submit pending registration)
     match /riders/{riderId} {
       allow get: if isValidId(riderId) && (
         isAdmin() ||
-        (isSignedIn() && 'applicantUid' in resource.data && resource.data.applicantUid == request.auth.uid)
+        (isSignedIn() && 'applicantUid' in resource.data && resource.data.applicantUid == request.auth.uid) ||
+        ('email' in resource.data && isUserEmail(resource.data.email))
       );
-      allow list: if isAdmin();
+      allow list: if isAdmin() ||
+        ('email' in resource.data && isUserEmail(resource.data.email));
       allow create: if isValidId(riderId) && isValidRider(incoming()) && (
         isAdmin() ||
         (

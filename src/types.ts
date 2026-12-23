@@ -59,6 +59,8 @@ export interface Restaurant {
   ownerIdFrontPhoto?: string;
   ownerIdBackPhoto?: string;
   businessLoginId?: string;
+  hasPassword?: boolean;
+  passwordUpdatedAt?: string;
   approvalStatus?: BusinessApprovalStatus;
   suspendedUntil?: string;
   suspendedAt?: string;
@@ -96,6 +98,8 @@ export interface StoreStaffAccount {
   phone: string;
   loginId: string;
   active: boolean;
+  hasPassword?: boolean;
+  passwordUpdatedAt?: string;
   permissions: StoreStaffPermissions;
   createdAt: string;
   updatedAt?: string;
@@ -337,6 +341,8 @@ export interface StaffMember {
   phone: string;
   city: string;
   loginId: string;
+  hasPassword?: boolean;
+  passwordUpdatedAt?: string;
   monthlySalaryPkr: number;
   permissions: StaffPermissions;
   active: boolean;
@@ -361,14 +367,30 @@ export interface SalaryPayment {
 
 export interface AccessPass {
   passId: string;
-  roleType: 'rider' | 'business' | 'staff';
+  roleType: 'rider' | 'business' | 'staff' | 'store_staff';
   targetId: string;
+  businessId?: string;
   label: string;
   emailHash?: string;
   active: boolean;
   suspendedUntil?: string;
   suspensionReason?: string;
   permissions?: StaffPermissions;
+  storeStaffPermissions?: StoreStaffPermissions;
+  passwordSalt?: string;
+  passwordHash?: string;
+  passwordAlgo?: string;
+  passwordUpdatedAt?: string;
+}
+
+export interface CredentialHandoffPayload {
+  roleLabel: string;
+  accountName: string;
+  email?: string;
+  loginId: string;
+  password: string;
+  phone?: string;
+  storeName?: string;
 }
 
 export interface DeliveryRates {

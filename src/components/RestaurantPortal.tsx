@@ -112,6 +112,8 @@ interface RestaurantPortalProps {
   businessRegistrationEnabled?: boolean;
   onOpenPolicy?: () => void;
   isAdmin: boolean;
+  isGoogleSignedIn?: boolean;
+  onRequestGoogleSignIn?: () => Promise<unknown>;
   lockedBusinessId?: string | null;
   activeStoreStaff?: StoreStaffAccount | null;
   defaultOpenRegisterForm?: boolean;
@@ -199,6 +201,8 @@ export function RestaurantPortal({
   businessRegistrationEnabled = true,
   onOpenPolicy,
   isAdmin,
+  isGoogleSignedIn = true,
+  onRequestGoogleSignIn,
   lockedBusinessId,
   activeStoreStaff = null,
   defaultOpenRegisterForm = false,
@@ -298,8 +302,10 @@ export function RestaurantPortal({
   useEffect(() => {
     if (lockedBusinessId) {
       setSelectedRestaurantId(lockedBusinessId);
+    } else if (!selectedRestaurantId && (accessibleBusinesses[0]?.id || restaurants[0]?.id)) {
+      setSelectedRestaurantId(accessibleBusinesses[0]?.id || restaurants[0]?.id || '');
     }
-  }, [lockedBusinessId]);
+  }, [lockedBusinessId, selectedRestaurantId, accessibleBusinesses, restaurants]);
 
   useEffect(() => {
     if (defaultOpenRegisterForm) {
@@ -1264,6 +1270,30 @@ export function RestaurantPortal({
   return (
     <div className="space-y-6 pb-28">
       <div className="space-y-6">
+        {!isGoogleSignedIn && (
+          <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-400/50 flex flex-wrap items-center justify-between gap-3 shadow-lg no-print">
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-sm font-extrabold text-yellow-300">
+                Sign in with Google to receive live customer orders
+              </p>
+              <p className="text-xs font-semibold text-zinc-200">
+                Connect your store&apos;s Google account so incoming orders appear live and confirmed orders dispatch immediately to riders.
+              </p>
+            </div>
+            {onRequestGoogleSignIn && (
+              <button
+                type="button"
+                onClick={() => {
+                  void onRequestGoogleSignIn().catch(() => {});
+                }}
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 shrink-0"
+              >
+                Sign in with Google
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Clean Minimal Store Top Header — Main Focus: Store Name, Today's Orders & Today's Income */}
         <div className="bg-[#081734] border border-[#d4af37]/35 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4 no-print">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1520,187 +1550,140 @@ export function RestaurantPortal({
             />
           )}
 
-        {/* Dedicated Tab: Store Owner 1-Staff Member & Permissions */}
+        {/* Dedicated Tab: Store Owner Staff Overview (Issued by HSP App Owner) */}
         {portalTab === 'staff' && !isStaffSession && allowStoreStaffFeature && selectedBusiness && (
           <section className="p-5 sm:p-6 bg-[#081734] border border-[#d4af37]/35 rounded-2xl space-y-5 shadow-xl no-print">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-yellow-400/15 border border-[#d4af37]/40 text-yellow-300 flex items-center justify-center shrink-0">
-                  <UserPlus className="w-5 h-5" />
+                  <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
                   <h2 className="text-base font-extrabold text-white">
                     Store Staff Account (Maximum 1 Staff Member)
                   </h2>
                   <p className="text-xs text-[#fde68a]/85">
-                    Add 1 trusted staff member for {selectedBusiness.name} and choose exactly what they can access.
+                    Store Staff Login IDs and Passwords for {selectedBusiness.name} are issued and reset exclusively by the HSP App Owner.
                   </p>
                 </div>
               </div>
               {selectedBusiness.storeStaff && (
-                <button
-                  type="button"
-                  disabled={savingStaff}
-                  onClick={handleRemoveStoreStaff}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#040d21] border border-yellow-400/40 text-xs font-bold text-yellow-300 hover:bg-yellow-400/15 cursor-pointer"
+                <span
+                  className={`px-3 py-1 rounded-xl text-xs font-extrabold border ${
+                    selectedBusiness.storeStaff.active
+                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                      : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                  }`}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Remove Staff
-                </button>
+                  {selectedBusiness.storeStaff.active ? 'Active Access' : 'Paused by Admin'}
+                </span>
               )}
             </div>
 
-            <form onSubmit={handleSaveStoreStaff} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-bold text-[#fde68a] mb-1">
-                    Staff Full Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={80}
-                    value={staffName}
-                    onChange={(e) => setStaffName(e.target.value)}
-                    placeholder="e.g., Bilal Ahmed"
-                    className="w-full px-3.5 py-2.5 text-sm font-semibold bg-[#040d21] text-white rounded-xl border border-[#d4af37]/35 focus:outline-none focus:border-yellow-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#fde68a] mb-1">
-                    Staff Login Email *
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    maxLength={120}
-                    value={staffEmail}
-                    onChange={(e) => setStaffEmail(e.target.value)}
-                    placeholder="staff@gmail.com"
-                    className="w-full px-3.5 py-2.5 text-sm font-semibold bg-[#040d21] text-white rounded-xl border border-[#d4af37]/35 focus:outline-none focus:border-yellow-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#fde68a] mb-1">
-                    Staff Mobile Number
-                  </label>
-                  <input
-                    type="tel"
-                    maxLength={30}
-                    value={staffPhone}
-                    onChange={(e) => setStaffPhone(e.target.value)}
-                    placeholder="+92 300 1234567"
-                    className="w-full px-3.5 py-2.5 text-sm font-mono font-semibold bg-[#040d21] text-white rounded-xl border border-[#d4af37]/35 focus:outline-none focus:border-yellow-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#fde68a] mb-1">
-                    Staff Login ID (Used in Business Portal Login) *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={30}
-                    value={staffLoginId}
-                    onChange={(e) => setStaffLoginId(e.target.value.toUpperCase())}
-                    placeholder="BSTF-101"
-                    className="w-full px-3.5 py-2.5 text-sm font-mono font-bold uppercase bg-[#040d21] text-yellow-300 rounded-xl border border-[#d4af37]/45 focus:outline-none focus:border-yellow-400"
-                  />
-                </div>
-              </div>
-
-              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#040d21] border border-[#d4af37]/30 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={staffActive}
-                  onChange={(e) => setStaffActive(e.target.checked)}
-                  className="accent-yellow-400 w-4 h-4"
-                />
-                <span className="text-xs font-bold text-white">
-                  Staff Login Active (uncheck to temporarily block this staff member without deleting)
-                </span>
-              </label>
-
-              <div className="space-y-2.5">
-                <p className="text-xs font-extrabold text-yellow-300">
-                  Grant Store Permissions to This Staff Member
+            {!selectedBusiness.storeStaff ? (
+              <div className="p-5 rounded-2xl bg-[#040d21] border border-[#d4af37]/25 space-y-2 text-center">
+                <p className="text-sm font-extrabold text-white">
+                  No Store Staff Account Assigned Yet
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {(
-                    [
-                      {
-                        key: 'canManageOrders',
-                        label: 'Accept, Reject & Prepare Live Orders',
-                      },
-                      {
-                        key: 'canVerifyRiderHandover',
-                        label: 'Check Rider HSP Card & Hand Off Orders',
-                      },
-                      {
-                        key: 'canManageMenu',
-                        label: 'Add / Edit Products & Stock Availability',
-                      },
-                      {
-                        key: 'canViewTodayIncome',
-                        label: "View Today's Income & Order Amounts",
-                      },
-                      {
-                        key: 'canManageStoreSettings',
-                        label: 'Edit Store Open/Close & Timings',
-                      },
-                      {
-                        key: 'canViewPayouts',
-                        label: 'View Sales Reports & Daily Settlements',
-                      },
-                    ] as const
-                  ).map((item) => (
-                    <label
-                      key={item.key}
-                      className="flex items-center gap-2.5 p-3 rounded-xl bg-[#040d21] border border-[#d4af37]/25 hover:border-yellow-400/50 cursor-pointer"
+                <p className="text-xs text-sky-100/75 max-w-md mx-auto leading-relaxed">
+                  Contact the HSP App Owner with your staff member&apos;s Name, Email, Mobile Number, and desired permissions to receive their Login ID and Password.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-[#040d21] border border-zinc-800">
+                    <p className="text-zinc-400 font-semibold">Staff Name</p>
+                    <p className="text-sm font-extrabold text-white mt-0.5">
+                      {selectedBusiness.storeStaff.name}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#040d21] border border-zinc-800">
+                    <p className="text-zinc-400 font-semibold">Approved Email</p>
+                    <p className="text-xs font-mono font-bold text-sky-200 mt-1 break-all">
+                      {selectedBusiness.storeStaff.email}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#040d21] border border-[#d4af37]/35">
+                    <p className="text-zinc-400 font-semibold">Login ID</p>
+                    <p className="text-sm font-mono font-black text-yellow-300 mt-0.5">
+                      {selectedBusiness.storeStaff.loginId}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#040d21] border border-zinc-800">
+                    <p className="text-zinc-400 font-semibold">Password Status</p>
+                    <p
+                      className={`text-xs font-extrabold mt-1 ${
+                        selectedBusiness.storeStaff.hasPassword
+                          ? 'text-emerald-300'
+                          : 'text-amber-300'
+                      }`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={staffPermsDraft[item.key]}
-                        onChange={(e) =>
-                          setStaffPermsDraft((prev) => ({
-                            ...prev,
-                            [item.key]: e.target.checked,
-                          }))
-                        }
-                        className="accent-yellow-400 w-4 h-4 shrink-0"
-                      />
-                      <span className="text-xs font-semibold text-white">{item.label}</span>
-                    </label>
-                  ))}
+                      {selectedBusiness.storeStaff.hasPassword
+                        ? 'Issued by App Owner'
+                        : 'Pending App Owner Setup'}
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              {staffError && (
-                <p className="text-xs font-bold text-yellow-200 bg-yellow-400/15 border border-yellow-400/40 rounded-xl px-3 py-2">
-                  {staffError}
-                </p>
-              )}
-              {staffNotice && (
-                <p className="text-xs font-bold text-yellow-300 bg-yellow-400/15 border border-[#d4af37]/45 rounded-xl px-3 py-2">
-                  {staffNotice}
-                </p>
-              )}
+                <div className="space-y-2">
+                  <p className="text-xs font-extrabold text-yellow-300">
+                    Granted Store Permissions
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(
+                      [
+                        {
+                          key: 'canManageOrders',
+                          label: 'Accept, Reject & Prepare Live Orders',
+                        },
+                        {
+                          key: 'canVerifyRiderHandover',
+                          label: 'Check Rider HSP Card & Hand Off Orders',
+                        },
+                        {
+                          key: 'canManageMenu',
+                          label: 'Add / Edit Products & Stock Availability',
+                        },
+                        {
+                          key: 'canViewTodayIncome',
+                          label: "View Today's Income & Order Amounts",
+                        },
+                        {
+                          key: 'canManageStoreSettings',
+                          label: 'Edit Store Open/Close & Timings',
+                        },
+                        {
+                          key: 'canViewPayouts',
+                          label: 'View Sales Reports & Daily Settlements',
+                        },
+                      ] as const
+                    ).map((item) => {
+                      const enabled = Boolean(selectedBusiness.storeStaff?.permissions?.[item.key]);
+                      return (
+                        <div
+                          key={item.key}
+                          className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-xs font-semibold ${
+                            enabled
+                              ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-200'
+                              : 'bg-[#040d21] border-zinc-800 text-zinc-500'
+                          }`}
+                        >
+                          <span>{item.label}</span>
+                          <span className="font-extrabold uppercase text-[10px]">
+                            {enabled ? 'Allowed' : 'Off'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
 
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingStaff}
-                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-yellow-400 to-[#d4af37] text-zinc-950 text-xs font-extrabold hover:brightness-105 disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  {savingStaff
-                    ? 'Saving Staff...'
-                    : selectedBusiness.storeStaff
-                      ? 'Update Staff & Permissions'
-                      : 'Add Store Staff Member'}
-                </button>
+                <p className="text-[11px] text-sky-100/75 bg-[#040d21] border border-sky-400/20 rounded-xl px-3.5 py-2.5 leading-relaxed">
+                  To reset your staff member&apos;s password, update permissions, or replace the staff account, please contact the HSP App Owner office.
+                </p>
               </div>
-            </form>
+            )}
           </section>
         )}
 

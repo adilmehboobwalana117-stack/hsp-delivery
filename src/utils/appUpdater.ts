@@ -5,7 +5,7 @@ export const CURRENT_APP_BUILD_ID: string =
   typeof __HSP_BUILD_ID__ !== 'undefined' ? __HSP_BUILD_ID__ : 'dev';
 
 export const CURRENT_APP_RELEASE_VERSION: string =
-  typeof __HSP_RELEASE_VERSION__ !== 'undefined' ? __HSP_RELEASE_VERSION__ : '2.5.0';
+  typeof __HSP_RELEASE_VERSION__ !== 'undefined' ? __HSP_RELEASE_VERSION__ : '3.0.0';
 
 declare global {
   interface Window {

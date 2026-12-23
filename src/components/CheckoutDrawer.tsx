@@ -63,6 +63,8 @@ interface CheckoutDrawerProps {
   defaultCustomerPhone?: string;
   customerCode?: string;
   walletBalancePkr?: number;
+  isGoogleSignedIn?: boolean;
+  onRequestGoogleSignIn?: () => Promise<unknown>;
   onOpenPolicy?: () => void;
   onUpdateQty: (menuItemId: string, delta: number) => void;
   onClearCart: () => void;
@@ -104,6 +106,8 @@ export function CheckoutDrawer({
   defaultCustomerPhone,
   customerCode,
   walletBalancePkr = 0,
+  isGoogleSignedIn = true,
+  onRequestGoogleSignIn,
   onOpenPolicy,
   onUpdateQty,
   onClearCart,
@@ -261,6 +265,10 @@ export function CheckoutDrawer({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!isGoogleSignedIn) {
+      setError('Please sign in with Google first so your order is sent live to the store and rider.');
+      return;
+    }
     if (orderingPaused) {
       setError(
         appSettings?.maintenanceMode && appSettings?.maintenanceMessage
@@ -371,6 +379,29 @@ export function CheckoutDrawer({
 
         {/* Scrollable body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+          {!isGoogleSignedIn && (
+            <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-400/50 space-y-2.5">
+              <p className="text-xs font-extrabold text-yellow-300">
+                Google Sign-In required to send live orders
+              </p>
+              <p className="text-[11px] font-semibold text-zinc-200 leading-relaxed">
+                Sign in with Google so the store receives your order instantly and dispatches a rider live.
+              </p>
+              {onRequestGoogleSignIn && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    void onRequestGoogleSignIn().catch(() => {});
+                  }}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105"
+                >
+                  Sign in with Google
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Cart Items */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">

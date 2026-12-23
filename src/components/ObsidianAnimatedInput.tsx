@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { CheckCircle2, X } from 'lucide-react';
+import { CheckCircle2, Eye, EyeOff, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 
 export interface ObsidianAnimatedInputProps {
   id: string;
   label: string;
-  type?: 'email' | 'text';
+  type?: 'email' | 'text' | 'password';
   value: string;
   onChange: (value: string) => void;
   icon: React.ComponentType<{ className?: string }>;
@@ -43,7 +43,10 @@ export const ObsidianAnimatedInput: React.FC<ObsidianAnimatedInputProps> = ({
 }) => {
   const [isFocused, setIsFocused] = useState(false);
   const [focusGlintNonce, setFocusGlintNonce] = useState(0);
+  const [showPassword, setShowPassword] = useState(false);
 
+  const isPasswordType = type === 'password';
+  const effectiveType = isPasswordType && showPassword ? 'text' : type;
   const hasValue = value.length > 0;
   const isFloating = isFocused || hasValue;
 
@@ -120,7 +123,7 @@ export const ObsidianAnimatedInput: React.FC<ObsidianAnimatedInputProps> = ({
           </label>
           <input
             id={id}
-            type={type}
+            type={effectiveType}
             required={required}
             disabled={disabled}
             autoFocus={autoFocus}
@@ -141,6 +144,16 @@ export const ObsidianAnimatedInput: React.FC<ObsidianAnimatedInputProps> = ({
 
         {/* Trailing Quick-Clear & Live Animated Validation Checkmark */}
         <div className="pr-3 pl-1 flex items-center gap-1 shrink-0">
+          {isPasswordType && !disabled && (
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-sky-300/75 hover:text-[#F2CA52] hover:bg-white/5 transition-colors"
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          )}
           <AnimatePresence initial={false}>
             {hasValue && !disabled && (
               <motion.button

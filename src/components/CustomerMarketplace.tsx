@@ -136,6 +136,8 @@ export function CustomerMarketplace({
     businessCategories && businessCategories.length > 0 ? businessCategories : BUSINESS_TYPES;
   const [businessFilter, setBusinessFilter] = useState<'ALL' | BusinessType>('ALL');
   const [activeRestaurantId, setActiveRestaurantId] = useState<string | null>(null);
+  const [storeSearchQuery, setStoreSearchQuery] = useState('');
+  const [activeStoreCategory, setActiveStoreCategory] = useState<string>('ALL');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'delivered' | 'active'>('all');
   const [showPreviousOrders, setShowPreviousOrders] = useState(false);
 
@@ -178,6 +180,8 @@ export function CustomerMarketplace({
   }, [selectedCity.name]);
 
   useEffect(() => {
+    setStoreSearchQuery('');
+    setActiveStoreCategory('ALL');
     if (activeRestaurantId && onLoadStoreReviews) {
       onLoadStoreReviews(activeRestaurantId);
     }
@@ -306,6 +310,37 @@ export function CustomerMarketplace({
     [menuItems, activeRestaurantId, boostedProductIds]
   );
 
+  const storeCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    activeMenu.forEach((item) => {
+      const cat = (item.category || '').trim() || 'General';
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [activeMenu]);
+
+  const filteredActiveMenu = useMemo(() => {
+    const q = storeSearchQuery.trim().toLowerCase();
+    return activeMenu.filter((item) => {
+      const cat = (item.category || '').trim() || 'General';
+      if (activeStoreCategory !== 'ALL' && cat !== activeStoreCategory) {
+        return false;
+      }
+      if (!q) return true;
+      const varietyMatch = (item.varieties || []).some((v) =>
+        (v.label || '').toLowerCase().includes(q)
+      );
+      return (
+        item.name.toLowerCase().includes(q) ||
+        cat.toLowerCase().includes(q) ||
+        (item.description || '').toLowerCase().includes(q) ||
+        varietyMatch
+      );
+    });
+  }, [activeMenu, activeStoreCategory, storeSearchQuery]);
+
   const activeReviews = useMemo(
     () => reviews.filter((rev) => rev.restaurantId === activeRestaurantId),
     [reviews, activeRestaurantId]
@@ -331,28 +366,130 @@ export function CustomerMarketplace({
   if (activeRestaurant) {
     return (
       <div className="space-y-8 pb-28 view-enter">
-        {/* High-Visibility Back to Menu Navigation Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-[#0E0E14] border border-amber-500/45 shadow-lg">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveRestaurantId(null);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            className="btn-shimmer group inline-flex items-center gap-2.5 px-4 py-2.5 min-h-[46px] rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-400 text-zinc-950 text-sm font-extrabold shadow-md shadow-amber-500/25 hover:brightness-105"
-          >
-            <ArrowLeft className="w-4 h-4 stroke-[2.8] transition-transform duration-150 group-hover:-translate-x-1" />
-            <span>Back to Menu</span>
-            <span className="hidden sm:inline text-xs font-bold opacity-80">
-              · {selectedCity.name} Shops
-            </span>
-          </button>
-          <div className="flex items-center gap-2 text-xs font-bold text-zinc-300 pr-1 min-w-0">
-            <span className="text-zinc-500 hidden sm:inline">Viewing:</span>
-            <span className="text-yellow-300 font-extrabold truncate max-w-[190px] sm:max-w-[260px]">
-              {activeRestaurant.name}
-            </span>
+        {/* Sticky Store Top Bar: Back + In-Store Search + Cart Button + Categories */}
+        <div className="sticky top-[68px] sm:top-[76px] z-20 p-3 sm:p-3.5 rounded-2xl bg-[#0E0E14]/95 backdrop-blur-xl border border-amber-500/45 shadow-[0_10px_30px_rgba(0,0,0,0.45)] space-y-2.5">
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveRestaurantId(null);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              aria-label="Back to Menu"
+              className="group inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2.5 min-h-[44px] rounded-xl bg-zinc-900 border border-amber-500/40 text-yellow-300 text-xs sm:text-sm font-extrabold hover:bg-amber-500/15 hover:border-yellow-400 transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4 stroke-[2.8] transition-transform duration-150 group-hover:-translate-x-0.5" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-yellow-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={storeSearchQuery}
+                onChange={(e) => setStoreSearchQuery(e.target.value)}
+                placeholder={`Search in ${activeRestaurant.name}...`}
+                className="w-full min-h-[44px] pl-9 pr-8 py-2 text-xs sm:text-sm font-semibold rounded-xl border border-amber-500/35 bg-[#09090D] text-white placeholder:text-zinc-500 focus:outline-none focus:border-yellow-400 transition-colors"
+              />
+              {storeSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setStoreSearchQuery('')}
+                  aria-label="Clear store search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-yellow-300 p-1"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenCheckout}
+              aria-label={`Open cart with ${cartCount} items`}
+              className={`inline-flex items-center gap-2 px-3 sm:px-4 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-extrabold transition-all shrink-0 cursor-pointer ${
+                cartCount > 0
+                  ? 'btn-shimmer bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-400 text-zinc-950 shadow-md shadow-amber-500/30 hover:brightness-105'
+                  : 'bg-zinc-900 border border-amber-500/40 text-yellow-300 hover:bg-amber-500/15 hover:border-yellow-400'
+              }`}
+            >
+              <div className="relative flex items-center">
+                <ShoppingBag className="w-4 h-4 stroke-[2.6]" />
+                {cartCount > 0 && (
+                  <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-zinc-950/20 text-[10px] font-mono-tabular font-extrabold">
+                    {cartCount}
+                  </span>
+                )}
+              </div>
+              <span className="hidden sm:inline font-mono-tabular">
+                {cartCount > 0 ? formatPkr(cartTotal) : 'Cart (0)'}
+              </span>
+            </button>
           </div>
+
+          {/* All Store Categories directly under the Search Bar */}
+          {activeMenu.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-0.5 px-0.5">
+              <button
+                type="button"
+                onClick={() => setActiveStoreCategory('ALL')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg text-[11px] font-extrabold border whitespace-nowrap shrink-0 transition-all ${
+                  activeStoreCategory === 'ALL'
+                    ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 border-yellow-300 shadow-sm shadow-amber-500/20'
+                    : 'bg-[#12121A] text-zinc-200 border-amber-500/25 hover:border-yellow-400 hover:text-yellow-300'
+                }`}
+              >
+                <span>All</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-extrabold ${
+                    activeStoreCategory === 'ALL'
+                      ? 'bg-zinc-950/15 text-zinc-950'
+                      : 'bg-amber-500/15 text-yellow-300'
+                  }`}
+                >
+                  {activeMenu.length}
+                </span>
+              </button>
+              {storeCategories.map((cat) => {
+                const isActive = activeStoreCategory === cat.name;
+                return (
+                  <button
+                    key={cat.name}
+                    type="button"
+                    onClick={() => setActiveStoreCategory(cat.name)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg text-[11px] font-extrabold border whitespace-nowrap shrink-0 transition-all ${
+                      isActive
+                        ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 border-yellow-300 shadow-sm shadow-amber-500/20'
+                        : 'bg-[#12121A] text-zinc-200 border-amber-500/25 hover:border-yellow-400 hover:text-yellow-300'
+                    }`}
+                  >
+                    <span>{cat.name}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-extrabold ${
+                        isActive
+                          ? 'bg-zinc-950/15 text-zinc-950'
+                          : 'bg-amber-500/15 text-yellow-300'
+                      }`}
+                    >
+                      {cat.count}
+                    </span>
+                  </button>
+                );
+              })}
+              {(activeStoreCategory !== 'ALL' || storeSearchQuery.trim() !== '') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveStoreCategory('ALL');
+                    setStoreSearchQuery('');
+                  }}
+                  className="px-2.5 py-1.5 text-[11px] font-bold text-amber-300 hover:text-yellow-200 underline underline-offset-2 whitespace-nowrap shrink-0"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Store / Business Hero Banner */}
@@ -485,12 +622,14 @@ export function CustomerMarketplace({
 
         {/* Store Products / Menu Items Grid */}
         <section className="space-y-5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-2xl font-extrabold text-white tracking-tight">
               Store Products &amp; Menu
             </h2>
             <span className="text-xs text-amber-400 font-mono-tabular font-bold">
-              {activeMenu.length} {activeMenu.length === 1 ? 'item' : 'items'} available
+              {filteredActiveMenu.length !== activeMenu.length
+                ? `${filteredActiveMenu.length} of ${activeMenu.length} items`
+                : `${activeMenu.length} ${activeMenu.length === 1 ? 'item' : 'items'} available`}
             </span>
           </div>
 
@@ -498,9 +637,25 @@ export function CustomerMarketplace({
             <div className="p-10 text-center bg-[#0E0E14] border border-zinc-800 rounded-2xl text-sm text-zinc-400">
               No products added yet for this business. Use the Business Portal tab to upload products and photos.
             </div>
+          ) : filteredActiveMenu.length === 0 ? (
+            <div className="p-10 text-center bg-[#0E0E14] border border-amber-500/30 rounded-2xl space-y-3">
+              <p className="text-sm font-bold text-zinc-200">
+                No products found matching your search or selected category.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveStoreCategory('ALL');
+                  setStoreSearchQuery('');
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105"
+              >
+                Show All Store Products
+              </button>
+            </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {activeMenu.map((item) => {
+              {filteredActiveMenu.map((item) => {
                 const varieties = (item.varieties || []).filter(
                   (v) => v.label.trim() && v.pricePkr > 0
                 );

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   KeyRound,
+  Lock,
   Mail,
   ShieldCheck,
   ShoppingBag,
@@ -24,7 +25,7 @@ import {
   StoreStaffAccount,
   UserRoleMode,
 } from '../types';
-import { hashEmailForPass } from '../utils/hash';
+import { hashEmailForPass, verifyPasswordAgainstPass } from '../utils/hash';
 import {
   formatSuspensionRemaining,
   formatSuspensionUntilDate,
@@ -75,13 +76,13 @@ const ROLE_CARDS: Array<{
   {
     id: 'business',
     title: 'Store Owner / Staff',
-    subtitle: 'Email + Login ID',
+    subtitle: 'Email + ID + Password',
     Icon: Store,
   },
   {
     id: 'staff',
     title: 'Staff / Manager',
-    subtitle: 'Email + Login ID',
+    subtitle: 'Email + ID + Password',
     Icon: UserCog,
   },
   {
@@ -114,6 +115,7 @@ export function RoleAccessModal({
   const [pendingRole, setPendingRole] = useState<'customer' | 'rider' | 'business' | 'staff' | null>(null);
   const [loginIdInput, setLoginIdInput] = useState('');
   const [partnerEmailInput, setPartnerEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
   const [customerEmailInput, setCustomerEmailInput] = useState(userEmail || '');
   const [verifying, setVerifying] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -147,6 +149,8 @@ export function RoleAccessModal({
   const isCustomerEmailValid = isValidEmail(customerEmailInput);
   const isPartnerEmailValid = isValidEmail(partnerEmailInput);
   const isLoginIdValid = loginIdInput.trim().length >= 3;
+  const requiresPassword = pendingRole === 'business' || pendingRole === 'staff';
+  const isPasswordValid = passwordInput.trim().length >= 6;
 
   const triggerError = (message: string) => {
     setSuspendedNotice(null);
@@ -158,6 +162,7 @@ export function RoleAccessModal({
     setAuthError(null);
     setSuspendedNotice(null);
     setLoginIdInput('');
+    setPasswordInput('');
     if (roleId === 'customer' && userEmail) {
       onSelectRole({ role: 'customer', customerEmail: userEmail });
       return;
@@ -181,6 +186,8 @@ export function RoleAccessModal({
 
     const enteredEmail = partnerEmailInput.trim().toLowerCase();
     const code = loginIdInput.trim().toUpperCase();
+    const enteredPassword = passwordInput.trim();
+    const needsPassword = pendingRole === 'business' || pendingRole === 'staff';
 
     if (!isValidEmail(enteredEmail)) {
       triggerError('Please enter your Owner-approved Email address.');
@@ -188,6 +195,10 @@ export function RoleAccessModal({
     }
     if (!code) {
       triggerError('Please enter your Owner-approved Login ID.');
+      return;
+    }
+    if (needsPassword && enteredPassword.length < 6) {
+      triggerError('Please enter the Password provided by the HSP App Owner (minimum 6 characters).');
       return;
     }
 
@@ -198,6 +209,7 @@ export function RoleAccessModal({
     try {
       const enteredHash = await hashEmailForPass(enteredEmail);
 
+      // Delivery Riders retain Email + Login ID sign-in
       if (pendingRole === 'rider') {
         const localRider = riders.find(
           (r) => (r.loginId || '').trim().toUpperCase() === code
@@ -228,175 +240,186 @@ export function RoleAccessModal({
         }
       }
 
-      if (pendingRole === 'business') {
-        const localBiz = restaurants.find(
-          (r) =>
-            (r.businessLoginId || '').trim().toUpperCase() === code &&
-            (!r.approvalStatus || r.approvalStatus === 'approved')
-        );
-        if (localBiz) {
-          if (localBiz.ownerEmail && localBiz.ownerEmail.trim().toLowerCase() !== enteredEmail) {
-            triggerError('Email ID does not match the Owner-approved email for this Business Login ID.');
-            return;
-          }
-          if (isAccountSuspended(localBiz) && localBiz.suspendedUntil) {
-            setSuspendedNotice({
-              name: localBiz.name,
-              roleLabel: 'Business Owner',
-              loginId: code,
-              suspendedUntil: localBiz.suspendedUntil,
-              reason: localBiz.suspensionReason,
-            });
-            setShakeNonce((n) => n + 1);
-            return;
-          }
-          onSelectRole({
-            role: 'business',
-            businessId: localBiz.id,
-            loginId: code,
-            customerEmail: enteredEmail,
-          });
-          return;
-        }
-
-        // Check Store Owner's 1-Staff Member login (Email + Store Staff Login ID)
-        const bizWithStaff = restaurants.find(
-          (r) =>
-            r.storeStaff &&
-            (r.storeStaff.loginId || '').trim().toUpperCase() === code &&
-            (!r.approvalStatus || r.approvalStatus === 'approved')
-        );
-        if (bizWithStaff && bizWithStaff.storeStaff) {
-          const st = bizWithStaff.storeStaff;
-          if (!st.active) {
-            triggerError('This Store Staff account has been paused by the Store Owner.');
-            return;
-          }
-          if (st.email && st.email.trim().toLowerCase() !== enteredEmail) {
-            triggerError('Email ID does not match the Store Owner-assigned email for this Store Staff ID.');
-            return;
-          }
-          if (isAccountSuspended(bizWithStaff) && bizWithStaff.suspendedUntil) {
-            setSuspendedNotice({
-              name: bizWithStaff.name,
-              roleLabel: 'Store (Staff Access Paused)',
-              loginId: code,
-              suspendedUntil: bizWithStaff.suspendedUntil,
-              reason: bizWithStaff.suspensionReason,
-            });
-            setShakeNonce((n) => n + 1);
-            return;
-          }
-          onSelectRole({
-            role: 'business',
-            businessId: bizWithStaff.id,
-            loginId: code,
-            customerEmail: enteredEmail,
-            storeStaffMember: st,
-          });
-          return;
-        }
-      }
-
-      if (pendingRole === 'staff') {
-        const localStaff = staffMembers.find(
-          (s) => s.loginId.trim().toUpperCase() === code && s.active
-        );
-        if (localStaff) {
-          if (localStaff.email && localStaff.email.trim().toLowerCase() !== enteredEmail) {
-            triggerError('Email ID does not match the Owner-approved email for this Staff Login ID.');
-            return;
-          }
-          onSelectRole({
-            role: 'staff',
-            staffMember: localStaff,
-            loginId: code,
-            customerEmail: enteredEmail,
-          });
-          return;
-        }
-      }
-
-      // Check Firestore accessPasses/{code} for Owner-issued credentials
+      // Check Firestore accessPasses/{code} for Owner-issued credentials (required for Password roles)
       try {
         const snap = await getDoc(doc(db, 'accessPasses', code));
         if (snap.exists()) {
           const pass = snap.data() as AccessPass;
-          if (pass.active && pass.roleType === pendingRole) {
-            if (pass.emailHash && pass.emailHash !== enteredHash) {
-              triggerError('Email ID does not match the Owner-approved email for this Login ID.');
+          const matchesRole =
+            pendingRole === 'business'
+              ? pass.roleType === 'business' || pass.roleType === 'store_staff'
+              : pass.roleType === pendingRole;
+
+          if (!matchesRole) {
+            triggerError('This Login ID does not match the selected role.');
+            return;
+          }
+          if (!pass.active) {
+            triggerError(
+              pass.roleType === 'store_staff'
+                ? 'This Store Staff account is paused by the HSP App Owner.'
+                : 'This account has been deactivated by the HSP App Owner.'
+            );
+            return;
+          }
+          if (pass.emailHash && pass.emailHash !== enteredHash) {
+            triggerError('Email ID does not match the Owner-approved email for this Login ID.');
+            return;
+          }
+
+          if (needsPassword) {
+            if (!pass.passwordSalt || !pass.passwordHash) {
+              triggerError(
+                'Password not set yet for this ID — please ask the HSP App Owner to issue your password.'
+              );
               return;
             }
-            if (
-              (pendingRole === 'rider' || pendingRole === 'business') &&
-              isAccountSuspended(pass) &&
-              pass.suspendedUntil
-            ) {
+            const ok = await verifyPasswordAgainstPass(enteredPassword, pass);
+            if (!ok) {
+              triggerError('Incorrect password. Please check the password issued by the HSP App Owner.');
+              return;
+            }
+          }
+
+          if (
+            (pass.roleType === 'rider' || pass.roleType === 'business') &&
+            isAccountSuspended(pass) &&
+            pass.suspendedUntil
+          ) {
+            setSuspendedNotice({
+              name: pass.label,
+              roleLabel: pass.roleType === 'rider' ? 'Delivery Rider' : 'Business Owner',
+              loginId: code,
+              suspendedUntil: pass.suspendedUntil,
+              reason: pass.suspensionReason,
+            });
+            setShakeNonce((n) => n + 1);
+            return;
+          }
+
+          if (pass.roleType === 'rider') {
+            onSelectRole({
+              role: 'rider',
+              riderId: pass.targetId,
+              loginId: code,
+              customerEmail: enteredEmail,
+            });
+            return;
+          }
+
+          if (pass.roleType === 'business') {
+            const localBiz = restaurants.find((r) => r.id === pass.targetId);
+            if (localBiz && isAccountSuspended(localBiz) && localBiz.suspendedUntil) {
               setSuspendedNotice({
-                name: pass.label,
-                roleLabel: pendingRole === 'rider' ? 'Delivery Rider' : 'Business Owner',
+                name: localBiz.name,
+                roleLabel: 'Business Owner',
                 loginId: code,
-                suspendedUntil: pass.suspendedUntil,
-                reason: pass.suspensionReason,
+                suspendedUntil: localBiz.suspendedUntil,
+                reason: localBiz.suspensionReason,
               });
               setShakeNonce((n) => n + 1);
               return;
             }
-            if (pendingRole === 'rider') {
-              onSelectRole({
-                role: 'rider',
-                riderId: pass.targetId,
+            onSelectRole({
+              role: 'business',
+              businessId: pass.targetId,
+              loginId: code,
+              customerEmail: enteredEmail,
+            });
+            return;
+          }
+
+          if (pass.roleType === 'store_staff') {
+            const bizId = pass.businessId || pass.targetId;
+            const biz = restaurants.find((r) => r.id === bizId);
+            if (biz && isAccountSuspended(biz) && biz.suspendedUntil) {
+              setSuspendedNotice({
+                name: biz.name,
+                roleLabel: 'Store (Staff Access Paused)',
                 loginId: code,
-                customerEmail: enteredEmail,
+                suspendedUntil: biz.suspendedUntil,
+                reason: biz.suspensionReason,
               });
+              setShakeNonce((n) => n + 1);
               return;
             }
-            if (pendingRole === 'business') {
-              onSelectRole({
-                role: 'business',
-                businessId: pass.targetId,
-                loginId: code,
-                customerEmail: enteredEmail,
-              });
-              return;
-            }
-            if (pendingRole === 'staff') {
-              const staffMember: StaffMember = {
-                id: pass.targetId,
-                name: pass.label,
-                role: 'manager',
-                email: enteredEmail,
-                phone: '',
-                city: 'Hasilpur',
-                loginId: code,
-                monthlySalaryPkr: 0,
-                permissions: pass.permissions || {
-                  canApproveBusinesses: false,
-                  canManageRiders: true,
-                  canEditRiderEarnings: false,
-                  canManageSalaries: false,
-                  canManageOrders: true,
-                  canViewAnalytics: true,
-                },
-                active: true,
-                createdAt: new Date().toISOString(),
-              };
-              onSelectRole({
-                role: 'staff',
-                staffMember,
-                loginId: code,
-                customerEmail: enteredEmail,
-              });
-              return;
-            }
+            const storeStaffMember: StoreStaffAccount = biz?.storeStaff &&
+              (biz.storeStaff.loginId || '').trim().toUpperCase() === code
+              ? biz.storeStaff
+              : {
+                  name: pass.label,
+                  email: enteredEmail,
+                  phone: biz?.storeStaff?.phone || '',
+                  loginId: code,
+                  active: true,
+                  hasPassword: true,
+                  passwordUpdatedAt: pass.passwordUpdatedAt,
+                  permissions: pass.storeStaffPermissions || {
+                    canManageOrders: true,
+                    canVerifyRiderHandover: true,
+                    canManageMenu: false,
+                    canViewTodayIncome: false,
+                    canManageStoreSettings: false,
+                    canViewPayouts: false,
+                  },
+                  createdAt: new Date().toISOString(),
+                };
+            onSelectRole({
+              role: 'business',
+              businessId: bizId,
+              loginId: code,
+              customerEmail: enteredEmail,
+              storeStaffMember,
+            });
+            return;
+          }
+
+          if (pass.roleType === 'staff') {
+            const matchedLocal = staffMembers.find((s) => s.id === pass.targetId);
+            const staffMember: StaffMember = matchedLocal
+              ? { ...matchedLocal, email: matchedLocal.email || enteredEmail, loginId: code, active: true }
+              : {
+                  id: pass.targetId,
+                  name: pass.label,
+                  role: 'manager',
+                  email: enteredEmail,
+                  phone: '',
+                  city: 'Hasilpur',
+                  loginId: code,
+                  hasPassword: true,
+                  passwordUpdatedAt: pass.passwordUpdatedAt,
+                  monthlySalaryPkr: 0,
+                  permissions: pass.permissions || {
+                    canApproveBusinesses: false,
+                    canManageRiders: true,
+                    canEditRiderEarnings: false,
+                    canManageSalaries: false,
+                    canManageOrders: true,
+                    canViewAnalytics: true,
+                  },
+                  active: true,
+                  createdAt: new Date().toISOString(),
+                };
+            onSelectRole({
+              role: 'staff',
+              staffMember,
+              loginId: code,
+              customerEmail: enteredEmail,
+            });
+            return;
           }
         }
       } catch {
-        // Ignore network/offline errors and fall through
+        triggerError(
+          'Unable to verify credentials right now. Please check your internet connection and try again.'
+        );
+        return;
       }
 
       triggerError(
-        'Invalid or unapproved Email & Login ID combination. Only Owner-approved accounts can sign in.'
+        needsPassword
+          ? 'Invalid Email, Login ID, or Password. Only HSP App Owner-issued credentials can sign in.'
+          : 'Invalid or unapproved Email & Login ID combination. Only Owner-approved accounts can sign in.'
       );
     } finally {
       setVerifying(false);
@@ -637,7 +660,7 @@ export function RoleAccessModal({
                     pendingRole === 'rider'
                       ? 'Rider Login ID (e.g. RDR-101)'
                       : pendingRole === 'business'
-                        ? 'Business Login ID (e.g. BIZ-101)'
+                        ? 'Store or Staff ID (BIZ-101 / BSTF-101)'
                         : 'Staff Login ID (e.g. MGR-101)'
                   }
                   type="text"
@@ -655,6 +678,30 @@ export function RoleAccessModal({
                   }}
                 />
               </div>
+
+              {requiresPassword && (
+                <div className="space-y-1.5">
+                  <ObsidianAnimatedInput
+                    id="hsp-partner-password-input"
+                    label="Owner-Issued Password"
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    icon={Lock}
+                    value={passwordInput}
+                    isValid={isPasswordValid}
+                    hasError={Boolean(authError) && !isPasswordValid}
+                    disabled={verifying}
+                    onChange={(val) => {
+                      setPasswordInput(val);
+                      if (authError) setAuthError(null);
+                    }}
+                  />
+                  <p className="text-[11px] text-zinc-400 px-1">
+                    Enter the Email, Login ID, and Password issued by the HSP App Owner.
+                  </p>
+                </div>
+              )}
 
               <button
                 type="submit"

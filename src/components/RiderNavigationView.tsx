@@ -47,6 +47,12 @@ interface RiderNavigationViewProps {
   deliveryRates?: DeliveryRates;
   selectedOrderId?: string | null;
   lockedRiderId?: string | null;
+  currentUserUid?: string | null;
+  riderEmail?: string | null;
+  riderLoginId?: string | null;
+  riderDisplayName?: string | null;
+  isGoogleSignedIn?: boolean;
+  onRequestGoogleSignIn?: () => Promise<unknown>;
   riderBellCountdown?: number | null;
   onAcceptOrder: (orderId: string, rider: Rider) => Promise<void>;
   onUpdateRiderLocation: (orderId: string, lat: number, lng: number, etaMin: number) => Promise<void>;
@@ -67,6 +73,12 @@ export function RiderNavigationView({
   deliveryRates,
   selectedOrderId: externalSelectedOrderId,
   lockedRiderId,
+  currentUserUid = null,
+  riderEmail = null,
+  riderLoginId = null,
+  riderDisplayName = null,
+  isGoogleSignedIn = true,
+  onRequestGoogleSignIn,
   riderBellCountdown = null,
   onAcceptOrder,
   onUpdateRiderLocation,
@@ -97,24 +109,11 @@ export function RiderNavigationView({
     [orders]
   );
 
-  const acceptedDeliveries = useMemo(
-    () =>
-      orders.filter((o) => {
-        if (!o.riderId || o.status === 'delivered' || o.status === 'cancelled') return false;
-        if (lockedRiderId && o.riderId !== lockedRiderId) return false;
-        return true;
-      }),
-    [orders, lockedRiderId]
-  );
-
   const availableRiders = useMemo(
     () => riders.filter((r) => r.status === 'available'),
     [riders]
   );
 
-  const [selectedOrderId, setSelectedOrderId] = useState<string>(
-    externalSelectedOrderId || acceptedDeliveries[0]?.id || ''
-  );
   const [actingRiderId, setActingRiderId] = useState<string>(
     lockedRiderId || availableRiders[0]?.id || riders[0]?.id || ''
   );
@@ -129,21 +128,81 @@ export function RiderNavigationView({
     }
   }, [lockedRiderId]);
 
+  const fallbackRiderProfile = useMemo<Rider | null>(() => {
+    if (!lockedRiderId && !riderLoginId && !riderEmail && !currentUserUid) return null;
+    const displayName =
+      riderDisplayName?.trim() ||
+      (riderEmail ? riderEmail.split('@')[0] : '') ||
+      riderLoginId ||
+      'HSP Rider';
+    return {
+      id: lockedRiderId || currentUserUid || 'rider-self',
+      name: displayName,
+      email: riderEmail?.trim().toLowerCase() || undefined,
+      phone: '',
+      city: 'Hasilpur',
+      vehicleType: 'motorbike',
+      vehiclePlate: riderLoginId || 'HSP',
+      loginId: riderLoginId?.trim().toUpperCase() || undefined,
+      monthlySalaryPkr: 0,
+      walletBonusPkr: 0,
+      status: 'available',
+      rating: 5,
+      completedDeliveries: 0,
+      createdAt: new Date().toISOString(),
+    };
+  }, [lockedRiderId, riderLoginId, riderEmail, currentUserUid, riderDisplayName]);
+
   const activeRider =
     riders.find((r) => r.id === (lockedRiderId || actingRiderId)) ||
+    (riderEmail
+      ? riders.find((r) => (r.email || '').toLowerCase() === riderEmail.trim().toLowerCase())
+      : undefined) ||
+    (riderLoginId
+      ? riders.find((r) => (r.loginId || '').toUpperCase() === riderLoginId.trim().toUpperCase())
+      : undefined) ||
     availableRiders[0] ||
     riders[0] ||
-    null;
+    fallbackRiderProfile;
+
+  const doesOrderBelongToLockedRider = (o: Order): boolean => {
+    if (!lockedRiderId) return true;
+    if (o.riderId === lockedRiderId) return true;
+    if (currentUserUid && o.riderId === currentUserUid) return true;
+    const normalizedEmail = (activeRider?.email || riderEmail || '').trim().toLowerCase();
+    if (normalizedEmail && (o.riderEmail || '').trim().toLowerCase() === normalizedEmail) {
+      return true;
+    }
+    const normalizedLoginId = (activeRider?.loginId || riderLoginId || '').trim().toUpperCase();
+    if (normalizedLoginId && (o.riderLoginId || '').trim().toUpperCase() === normalizedLoginId) {
+      return true;
+    }
+    return false;
+  };
+
+  const acceptedDeliveries = useMemo(
+    () =>
+      orders.filter((o) => {
+        if (!o.riderId || o.status === 'delivered' || o.status === 'cancelled') return false;
+        if (lockedRiderId && !doesOrderBelongToLockedRider(o)) return false;
+        return true;
+      }),
+    [orders, lockedRiderId, currentUserUid, activeRider?.email, activeRider?.loginId, riderEmail, riderLoginId]
+  );
+
+  const [selectedOrderId, setSelectedOrderId] = useState<string>(
+    externalSelectedOrderId || acceptedDeliveries[0]?.id || ''
+  );
 
   const onlinePaidOrders = useMemo(
     () =>
       orders.filter((o) => {
         const isOnlinePaid = o.paymentMethod !== 'COD' || o.paymentStatus === 'paid';
         if (!isOnlinePaid || o.status === 'cancelled') return false;
-        if (lockedRiderId) return o.riderId === lockedRiderId;
-        return !activeRider || !o.riderId || o.riderId === activeRider.id;
+        if (lockedRiderId) return doesOrderBelongToLockedRider(o);
+        return !activeRider || !o.riderId || o.riderId === activeRider.id || (Boolean(currentUserUid) && o.riderId === currentUserUid);
       }),
-    [orders, lockedRiderId, activeRider]
+    [orders, lockedRiderId, activeRider, currentUserUid, riderEmail, riderLoginId]
   );
 
   // Completed WhatsApp orders for this rider (Step 5: Amount Already Paid option applies ONLY to WhatsApp orders)
@@ -151,10 +210,10 @@ export function RiderNavigationView({
     () =>
       orders.filter((o) => {
         if (o.orderSource !== 'whatsapp' || o.status !== 'delivered') return false;
-        if (lockedRiderId) return o.riderId === lockedRiderId;
-        return !activeRider || o.riderId === activeRider.id;
+        if (lockedRiderId) return doesOrderBelongToLockedRider(o);
+        return !activeRider || o.riderId === activeRider.id || (Boolean(currentUserUid) && o.riderId === currentUserUid);
       }),
-    [orders, lockedRiderId, activeRider]
+    [orders, lockedRiderId, activeRider, currentUserUid, riderEmail, riderLoginId]
   );
 
   // Only Cash on Delivery orders that aren't already paid online or marked already paid on WhatsApp add to rider cash-in-hand
@@ -386,9 +445,13 @@ export function RiderNavigationView({
   const handleAcceptBroadcast = async (ord: Order) => {
     const chosenRider =
       riders.find((r) => r.id === (lockedRiderId || actingRiderId)) ||
+      (riderEmail
+        ? riders.find((r) => (r.email || '').toLowerCase() === riderEmail.trim().toLowerCase())
+        : undefined) ||
       availableRiders.find((r) => r.city === ord.city) ||
       availableRiders[0] ||
-      riders[0];
+      riders[0] ||
+      fallbackRiderProfile;
     if (!chosenRider) return;
     setAcceptingId(ord.id);
     try {
@@ -408,6 +471,30 @@ export function RiderNavigationView({
 
   return (
     <div className="space-y-6 pb-24">
+      {!isGoogleSignedIn && (
+        <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-400/50 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+          <div className="space-y-0.5 min-w-0">
+            <p className="text-sm font-extrabold text-yellow-300">
+              Sign in with Google to receive live orders
+            </p>
+            <p className="text-xs font-semibold text-zinc-200">
+              Connect your approved Rider Google account to get live confirmed order broadcasts from stores and accept deliveries.
+            </p>
+          </div>
+          {onRequestGoogleSignIn && (
+            <button
+              type="button"
+              onClick={() => {
+                void onRequestGoogleSignIn().catch(() => {});
+              }}
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold hover:brightness-105 shrink-0"
+            >
+              Sign in with Google
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Top Bar: Rider Interface Sub-Tabs + Active Rider Selector + Vehicle Mode */}
       <div className="flex flex-col gap-4 bg-[#0E0E14] border border-amber-500/30 rounded-2xl p-5 sm:p-6 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-4">

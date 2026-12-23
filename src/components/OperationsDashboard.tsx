@@ -35,6 +35,7 @@ import {
   ImagePlus,
   KeyRound,
   Landmark,
+  Lock,
   MapPin,
   Megaphone,
   MessageCircle,
@@ -43,6 +44,7 @@ import {
   Phone,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Route,
   Save,
@@ -66,6 +68,9 @@ import { WhatsAppOrdersPanel } from './WhatsAppOrdersPanel';
 import { RiderIdCard } from './RiderIdCard';
 import { AdminCustomerWalletsPanel } from './AdminCustomerWalletsPanel';
 import { AdminDayClosingReportsPanel } from './AdminDayClosingReportsPanel';
+import { AdminStoreStaffModal } from './AdminStoreStaffModal';
+import { CredentialHandoffCard } from './CredentialHandoffCard';
+import { generateStrongPassword } from '../utils/hash';
 import { buildSettlementPaidWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsappReports';
 import {
   AdCampaign,
@@ -73,6 +78,7 @@ import {
   BusinessApprovalStatus,
   BusinessPayout,
   BusinessType,
+  CredentialHandoffPayload,
   DeliveryProofRecord,
   MenuItem,
   MenuItemVariety,
@@ -90,6 +96,7 @@ import {
   SettlementOrderSnapshot,
   StaffMember,
   StaffPermissions,
+  StoreStaffAccount,
   SupportMessage,
   UserProfileRecord,
   WalletTransaction,
@@ -201,10 +208,21 @@ interface OperationsDashboardProps {
   onUpdateBusinessApproval: (
     restaurantId: string,
     status: 'approved' | 'rejected',
-    businessLoginId?: string
+    businessLoginId?: string,
+    rawPassword?: string
   ) => Promise<void>;
   onPublishAllStores?: () => Promise<void>;
-  onAssignBusinessLoginId: (restaurantId: string, businessLoginId: string) => Promise<void>;
+  onAssignBusinessLoginId: (
+    restaurantId: string,
+    businessLoginId: string,
+    rawPassword?: string
+  ) => Promise<void>;
+  onSaveStoreStaffByAdmin?: (
+    restaurantId: string,
+    staffPayload: Omit<StoreStaffAccount, 'hasPassword' | 'passwordUpdatedAt' | 'createdAt' | 'updatedAt'>,
+    rawPassword?: string
+  ) => Promise<void>;
+  onRemoveStoreStaffByAdmin?: (restaurantId: string) => Promise<void>;
   onUpdateBusinessDetails: (restaurantId: string, updates: Partial<Restaurant>) => Promise<void>;
   onSuspendBusiness?: (restaurantId: string, suspendedUntilIso: string, reason: string) => Promise<void>;
   onLiftBusinessSuspension?: (restaurantId: string) => Promise<void>;
@@ -217,10 +235,15 @@ interface OperationsDashboardProps {
     phone: string;
     city: string;
     loginId: string;
+    password?: string;
     monthlySalaryPkr: number;
     permissions: StaffPermissions;
   }) => Promise<void>;
-  onUpdateStaffDetails: (staffId: string, updates: Partial<StaffMember>) => Promise<void>;
+  onUpdateStaffDetails: (
+    staffId: string,
+    updates: Partial<StaffMember>,
+    rawPassword?: string
+  ) => Promise<void>;
   onUpdateStaffPermissions: (staffId: string, permissions: StaffPermissions) => Promise<void>;
   onToggleStaffActive: (staffId: string, active: boolean) => Promise<void>;
   onDeleteStaffMember: (staffId: string) => Promise<void>;
@@ -421,6 +444,8 @@ export function OperationsDashboard({
   onUpdateBusinessApproval,
   onPublishAllStores,
   onAssignBusinessLoginId,
+  onSaveStoreStaffByAdmin,
+  onRemoveStoreStaffByAdmin,
   onUpdateBusinessDetails,
   onSuspendBusiness,
   onLiftBusinessSuspension,
@@ -722,8 +747,11 @@ export function OperationsDashboard({
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [editingEarningVal, setEditingEarningVal] = useState<string>('');
 
-  // Business Login ID inputs
+  // Business Login ID & Password inputs
   const [bizLoginInputs, setBizLoginInputs] = useState<Record<string, string>>({});
+  const [bizPasswordInputs, setBizPasswordInputs] = useState<Record<string, string>>({});
+  const [credentialHandoff, setCredentialHandoff] = useState<CredentialHandoffPayload | null>(null);
+  const [storeStaffModalBiz, setStoreStaffModalBiz] = useState<Restaurant | null>(null);
 
   // Full Business Edit state (HSP Admin Office)
   const [editingBizId, setEditingBizId] = useState<string | null>(null);
@@ -738,6 +766,7 @@ export function OperationsDashboard({
   // Full Staff Edit state (HSP Admin Office)
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
   const [staffDraft, setStaffDraft] = useState<Partial<StaffMember>>({});
+  const [staffDraftPassword, setStaffDraftPassword] = useState<string>('');
 
   // Catalog / Product Price & Picture Editor state
   const [catalogStoreId, setCatalogStoreId] = useState<string>(restaurants[0]?.id || '');
@@ -814,6 +843,7 @@ export function OperationsDashboard({
   const [staffPhone, setStaffPhone] = useState('+92 300 ');
   const [staffCity, setStaffCity] = useState('Hasilpur');
   const [staffLoginId, setStaffLoginId] = useState(`MGR-${103 + staffMembers.length}`);
+  const [staffPassword, setStaffPassword] = useState(() => generateStrongPassword(10));
   const [staffSalary, setStaffSalary] = useState('45000');
   const [staffPerms, setStaffPerms] = useState<StaffPermissions>({
     canApproveBusinesses: false,
@@ -1114,22 +1144,37 @@ export function OperationsDashboard({
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!staffName.trim() || !staffLoginId.trim()) return;
+    const rawPass = staffPassword.trim() || generateStrongPassword(10);
+    if (rawPass.length < 6) return;
     setSavingStaff(true);
     try {
       const cleanedEmail = staffEmail.trim().toLowerCase();
+      const issuedLoginId = staffLoginId.trim().toUpperCase();
+      const issuedName = staffName.trim();
+      const issuedPhone = staffPhone.trim() || '+92 300 0000000';
       await onAddStaffMember({
-        name: staffName.trim(),
+        name: issuedName,
         role: staffRole,
         ...(cleanedEmail.includes('@') ? { email: cleanedEmail } : {}),
-        phone: staffPhone.trim() || '+92 300 0000000',
+        phone: issuedPhone,
         city: staffCity,
-        loginId: staffLoginId.trim().toUpperCase(),
+        loginId: issuedLoginId,
+        password: rawPass,
         monthlySalaryPkr: Math.max(5000, Number(staffSalary) || 35000),
         permissions: staffPerms,
+      });
+      setCredentialHandoff({
+        roleLabel: staffRole === 'manager' ? 'Manager' : 'Staff Member',
+        accountName: issuedName,
+        email: cleanedEmail.includes('@') ? cleanedEmail : undefined,
+        loginId: issuedLoginId,
+        password: rawPass,
+        phone: issuedPhone,
       });
       setStaffName('');
       setStaffEmail('');
       setStaffPhone('+92 300 ');
+      setStaffPassword(generateStrongPassword(10));
       setStaffLoginId(
         staffRole === 'manager'
           ? `MGR-${104 + staffMembers.length}`
@@ -3632,15 +3677,55 @@ export function OperationsDashboard({
                           placeholder="BIZ-107"
                           className="w-28 px-3 py-2 rounded-xl bg-zinc-900 border border-amber-500/40 font-mono-tabular text-xs font-extrabold uppercase text-yellow-300 focus:outline-none focus:border-yellow-400"
                         />
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={bizPasswordInputs[biz.id] ?? ''}
+                            onChange={(e) =>
+                              setBizPasswordInputs((prev) => ({
+                                ...prev,
+                                [biz.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Set password"
+                            className="w-32 px-2.5 py-2 rounded-xl bg-zinc-900 border border-emerald-500/40 font-mono-tabular text-xs font-bold text-emerald-200 focus:outline-none focus:border-emerald-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBizPasswordInputs((prev) => ({
+                                ...prev,
+                                [biz.id]: generateStrongPassword(10),
+                              }))
+                            }
+                            title="Generate strong password"
+                            className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950 transition-colors"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                         <button
                           type="button"
-                          onClick={() =>
-                            onUpdateBusinessApproval(biz.id, 'approved', suggestedId.trim().toUpperCase())
-                          }
+                          onClick={async () => {
+                            const issuedCode = suggestedId.trim().toUpperCase();
+                            const issuedPass = (bizPasswordInputs[biz.id] || '').trim();
+                            const finalPass = issuedPass.length >= 6 ? issuedPass : generateStrongPassword(10);
+                            await onUpdateBusinessApproval(biz.id, 'approved', issuedCode, finalPass);
+                            setCredentialHandoff({
+                              roleLabel: 'Store Owner',
+                              accountName: biz.name,
+                              email: biz.ownerEmail,
+                              loginId: issuedCode,
+                              password: finalPass,
+                              phone: biz.ownerPhone,
+                              storeName: biz.name,
+                            });
+                            setBizPasswordInputs((prev) => ({ ...prev, [biz.id]: '' }));
+                          }}
                           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-extrabold hover:bg-emerald-400 transition-colors"
                         >
                           <CheckCircle2 className="w-4 h-4" />
-                          Approve &amp; Grant ID
+                          Approve &amp; Issue ID/Pass
                         </button>
                         <button
                           type="button"
@@ -3870,6 +3955,16 @@ export function OperationsDashboard({
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-extrabold text-white truncate">{biz.name}</p>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase border inline-flex items-center gap-1 ${
+                              biz.hasPassword
+                                ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                                : 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                            }`}
+                          >
+                            <Lock className="w-2.5 h-2.5" />
+                            {biz.hasPassword ? 'Password Set' : 'Password Not Set'}
+                          </span>
                           {biz.freeDelivery && (
                             <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-extrabold text-emerald-300 uppercase">
                               Free Delivery
@@ -4005,15 +4100,77 @@ export function OperationsDashboard({
                               [biz.id]: e.target.value.toUpperCase(),
                             }))
                           }
-                          className="w-28 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 font-mono-tabular text-xs font-extrabold uppercase text-yellow-300 focus:outline-none focus:border-amber-400"
+                          className="w-24 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 font-mono-tabular text-xs font-extrabold uppercase text-yellow-300 focus:outline-none focus:border-amber-400"
                         />
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={bizPasswordInputs[biz.id] ?? ''}
+                            onChange={(e) =>
+                              setBizPasswordInputs((prev) => ({
+                                ...prev,
+                                [biz.id]: e.target.value,
+                              }))
+                            }
+                            placeholder={biz.hasPassword ? 'New password' : 'Set password'}
+                            className="w-28 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-emerald-500/35 font-mono-tabular text-xs font-bold text-emerald-200 focus:outline-none focus:border-emerald-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBizPasswordInputs((prev) => ({
+                                ...prev,
+                                [biz.id]: generateStrongPassword(10),
+                              }))
+                            }
+                            title="Generate strong password"
+                            className="p-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950 transition-colors"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => onAssignBusinessLoginId(biz.id, draftId.trim().toUpperCase())}
-                          className="px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-xs font-extrabold text-yellow-300 hover:bg-amber-500 hover:text-zinc-950 transition-colors"
+                          onClick={async () => {
+                            const issuedCode = draftId.trim().toUpperCase();
+                            const enteredPass = (bizPasswordInputs[biz.id] || '').trim();
+                            await onAssignBusinessLoginId(
+                              biz.id,
+                              issuedCode,
+                              enteredPass.length >= 6 ? enteredPass : undefined
+                            );
+                            if (enteredPass.length >= 6) {
+                              setCredentialHandoff({
+                                roleLabel: 'Store Owner',
+                                accountName: biz.name,
+                                email: biz.ownerEmail,
+                                loginId: issuedCode,
+                                password: enteredPass,
+                                phone: biz.ownerPhone,
+                                storeName: biz.name,
+                              });
+                              setBizPasswordInputs((prev) => ({ ...prev, [biz.id]: '' }));
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-xs font-extrabold text-yellow-300 hover:bg-amber-500 hover:text-zinc-950 transition-colors whitespace-nowrap"
                         >
-                          Save ID
+                          {(bizPasswordInputs[biz.id] || '').trim().length >= 6
+                            ? 'Save ID & Pass'
+                            : 'Save ID'}
                         </button>
+                        {isOwner && onSaveStoreStaffByAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setStoreStaffModalBiz(biz)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 border border-sky-400/40 text-xs font-extrabold text-sky-200 hover:bg-sky-500 hover:text-zinc-950 transition-colors whitespace-nowrap"
+                            title="Issue or reset Store Staff Login ID & Password"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            {biz.storeStaff
+                              ? `Staff: ${biz.storeStaff.loginId}${biz.storeStaff.hasPassword ? '' : ' (No Pass)'}`
+                              : 'Issue Store Staff'}
+                          </button>
+                        )}
                         {(isOwner || perms.canApproveBusinesses) && onSuspendBusiness && (
                           <>
                             <button
@@ -6431,6 +6588,30 @@ export function OperationsDashboard({
                 />
               </div>
               <div>
+                <label className="block text-xs font-bold text-emerald-300 mb-1.5">
+                  Owner-Issued Password *
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    required
+                    minLength={6}
+                    value={staffPassword}
+                    onChange={(e) => setStaffPassword(e.target.value)}
+                    placeholder="Min 6 chars"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono-tabular font-bold bg-zinc-950 text-emerald-300 rounded-xl border border-emerald-500/40 focus:outline-none focus:border-emerald-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setStaffPassword(generateStrongPassword(10))}
+                    title="Generate strong password"
+                    className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950 transition-colors shrink-0"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div>
                 <label className="block text-xs font-bold text-zinc-400 mb-1.5">City</label>
                 <select
                   value={staffCity}
@@ -6559,6 +6740,16 @@ export function OperationsDashboard({
                         <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-[11px] font-extrabold uppercase text-yellow-300 font-mono-tabular">
                           ID: {member.loginId}
                         </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase border inline-flex items-center gap-1 ${
+                            member.hasPassword
+                              ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                              : 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                          }`}
+                        >
+                          <Lock className="w-2.5 h-2.5" />
+                          {member.hasPassword ? 'Password Set' : 'Password Not Set'}
+                        </span>
                         <span className="text-xs font-bold uppercase text-amber-400">
                           {member.role} · {member.city}
                         </span>
@@ -6575,8 +6766,10 @@ export function OperationsDashboard({
                         onClick={() => {
                           if (isEditingThisStaff) {
                             setEditingStaffId(null);
+                            setStaffDraftPassword('');
                           } else {
                             setEditingStaffId(member.id);
+                            setStaffDraftPassword('');
                             setStaffDraft({
                               name: member.name,
                               role: member.role,
@@ -6630,7 +6823,23 @@ export function OperationsDashboard({
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
-                        await onUpdateStaffDetails(member.id, staffDraft);
+                        const newPass = staffDraftPassword.trim();
+                        await onUpdateStaffDetails(
+                          member.id,
+                          staffDraft,
+                          newPass.length >= 6 ? newPass : undefined
+                        );
+                        if (newPass.length >= 6) {
+                          setCredentialHandoff({
+                            roleLabel: (staffDraft.role || member.role) === 'manager' ? 'Manager' : 'Staff Member',
+                            accountName: staffDraft.name || member.name,
+                            email: staffDraft.email || member.email,
+                            loginId: (staffDraft.loginId || member.loginId).toUpperCase(),
+                            password: newPass,
+                            phone: staffDraft.phone || member.phone,
+                          });
+                        }
+                        setStaffDraftPassword('');
                         setEditingStaffId(null);
                       }}
                       className="p-4 rounded-xl bg-zinc-900/90 border border-amber-500/35 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 no-print"
@@ -6706,12 +6915,29 @@ export function OperationsDashboard({
                         placeholder="Monthly Salary"
                         className="px-3 py-2 text-xs font-mono-tabular font-bold bg-zinc-950 text-emerald-400 rounded-lg border border-zinc-700"
                       />
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={staffDraftPassword}
+                          onChange={(e) => setStaffDraftPassword(e.target.value)}
+                          placeholder={member.hasPassword ? 'Reset password (optional)' : 'Set password (required)'}
+                          className="w-full px-3 py-2 text-xs font-mono-tabular font-bold bg-zinc-950 text-emerald-300 rounded-lg border border-emerald-500/40"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setStaffDraftPassword(generateStrongPassword(10))}
+                          title="Generate strong password"
+                          className="p-2 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950 shrink-0"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                       <button
                         type="submit"
-                        className="px-4 py-2 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+                        className="sm:col-span-2 lg:col-span-4 px-4 py-2 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-zinc-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
                       >
                         <Save className="w-3.5 h-3.5" />
-                        Save Staff Details
+                        Save Staff Details{staffDraftPassword.trim().length >= 6 ? ' & Reset Password' : ''}
                       </button>
                     </form>
                   )}
@@ -9924,6 +10150,31 @@ export function OperationsDashboard({
           </div>
         </div>
       )}
+
+      {onSaveStoreStaffByAdmin && onRemoveStoreStaffByAdmin && (
+        <AdminStoreStaffModal
+          business={storeStaffModalBiz}
+          onClose={() => setStoreStaffModalBiz(null)}
+          onSave={onSaveStoreStaffByAdmin}
+          onRemove={onRemoveStoreStaffByAdmin}
+          onShowHandoff={(issuedPassword, st) =>
+            setCredentialHandoff({
+              roleLabel: 'Store Staff',
+              accountName: st.name,
+              email: st.email,
+              loginId: st.loginId,
+              password: issuedPassword,
+              phone: st.phone,
+              storeName: st.storeName,
+            })
+          }
+        />
+      )}
+
+      <CredentialHandoffCard
+        credential={credentialHandoff}
+        onClose={() => setCredentialHandoff(null)}
+      />
     </div>
   );
 }
