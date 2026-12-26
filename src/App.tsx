@@ -62,6 +62,7 @@ import {
   AppTab,
   BusinessApprovalStatus,
   BusinessPayout,
+  BusinessType,
   CityConfig,
   DeliveryProofRecord,
   Language,
@@ -132,6 +133,8 @@ import { CancellationPolicyModal, PolicyModalTab } from './components/Cancellati
 import { openGlobalInstallModal } from './hooks/usePWAInstall';
 
 import { CustomerMarketplace } from './components/CustomerMarketplace';
+import { CustomerBottomNav, CustomerNavTab } from './components/CustomerBottomNav';
+import { CustomerAccountSheet } from './components/CustomerAccountSheet';
 
 function lazyWithRetry<T extends ComponentType<any>>(
   factory: () => Promise<{ default: T }>
@@ -277,6 +280,13 @@ export default function App() {
   const [language, setLanguage] = useState<Language>('en');
   const [selectedCity, setSelectedCity] = useState<CityConfig>(PAKISTAN_CITIES[0]);
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
+  const [customerBusinessFilter, setCustomerBusinessFilter] = useState<'ALL' | BusinessType>('ALL');
+  const [customerShowFavorites, setCustomerShowFavorites] = useState(false);
+  const [customerAccountOpen, setCustomerAccountOpen] = useState(false);
+  const [customerResetSignal, setCustomerResetSignal] = useState(0);
+  const [customerFavoriteCount, setCustomerFavoriteCount] = useState(0);
+  const [customerNavFocus, setCustomerNavFocus] = useState<CustomerNavTab>('home');
+  const customerSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [soundMuted, setSoundMuted] = useState(false);
   const [openBusinessRegisterForm, setOpenBusinessRegisterForm] = useState(false);
 
@@ -5872,6 +5882,24 @@ export default function App() {
     );
   };
 
+  const isCustomerHomeView =
+    effectiveRole === 'customer' &&
+    activeTab === 'order' &&
+    !(!isOwner && appSettings.maintenanceMode);
+  const customerCartCount = cartItems.reduce((sum, i) => sum + i.quantity, 0);
+  const customerActiveOrdersCount = orders.filter(
+    (o) => o.status !== 'delivered' && o.status !== 'cancelled'
+  ).length;
+  const activeCustomerNavTab: CustomerNavTab = customerAccountOpen
+    ? 'account'
+    : checkoutOpen
+      ? 'cart'
+      : customerNavFocus === 'search'
+        ? 'search'
+        : customerBusinessFilter === 'Grocery & Superstore' && activeTab === 'order'
+          ? 'grocery'
+          : 'home';
+
   return (
     <ErrorBoundary>
       <APIProvider apiKey={MAPS_API_KEY} language={language} region="PK">
@@ -5879,7 +5907,13 @@ export default function App() {
           {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
         </AnimatePresence>
 
-        <div className="min-h-screen flex flex-col bg-[#061229] text-white bg-[radial-gradient(ellipse_at_top_left,_rgba(0,168,204,0.16),_transparent_48%),radial-gradient(ellipse_at_top_right,_rgba(0,56,147,0.26),_transparent_52%)]">
+        <div
+          className={`min-h-screen flex flex-col ${
+            isCustomerHomeView
+              ? 'bg-white text-[#061229]'
+              : 'bg-[#061229] text-white bg-[radial-gradient(ellipse_at_top_left,_rgba(0,168,204,0.16),_transparent_48%),radial-gradient(ellipse_at_top_right,_rgba(0,56,147,0.26),_transparent_52%)]'
+          }`}
+        >
           {/* Mandatory Demo Key Quota Banner */}
           {mapsQuotaExceeded && (
             <div className="bg-amber-950/90 border-b border-amber-500/40 text-amber-200 px-4 py-2.5 text-xs md:text-sm font-semibold text-center sticky top-0 z-50 shadow-sm">
@@ -5908,7 +5942,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Flagship Royal Blue, Turquoise & Heritage Gold Top Navigation Bar */}
+          {/* Flagship Royal Blue, Turquoise & Heritage Gold Top Navigation Bar (Hidden on Customer Home — integrated inside CustomerMarketplace header) */}
+          {!isCustomerHomeView && (
           <header className="sticky top-0 z-30 bg-[#071530]/95 backdrop-blur-xl border-b border-[#00A8CC]/25 shadow-[0_10px_35px_rgba(3,10,24,0.75)] no-print">
             <div className="h-1 w-full bg-gradient-to-r from-[#003893] via-[#00A8CC] to-[#E2B743]" />
             <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-2.5">
@@ -6101,6 +6136,7 @@ export default function App() {
               )}
             </div>
           </header>
+          )}
 
           {/* Automatic Store Day-Closing WhatsApp Report Queue Banner (Admin / Staff when delivery close time finishes) */}
           {(isOwner || effectiveRole === 'staff') && (() => {
@@ -6408,7 +6444,13 @@ export default function App() {
           )}
 
           {/* Main Content Workspace (Code-Split via Suspense for fast load) */}
-          <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4">
+          <main
+            className={
+              isCustomerHomeView
+                ? 'flex-1 w-full p-0'
+                : 'flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4'
+            }
+          >
             <motion.div
               key={activeTab}
               initial={{ opacity: 0, y: 8 }}
@@ -6516,6 +6558,16 @@ export default function App() {
                     setRolePromptReason('App Installed · Select Your Account Role');
                     setRoleModalOpen(true);
                   }}
+                  externalBusinessFilter={customerBusinessFilter}
+                  onBusinessFilterChange={(f) => {
+                    setCustomerBusinessFilter(f);
+                    setCustomerNavFocus(f === 'Grocery & Superstore' ? 'grocery' : 'home');
+                  }}
+                  externalShowFavorites={customerShowFavorites}
+                  onToggleFavoritesView={setCustomerShowFavorites}
+                  externalResetSignal={customerResetSignal}
+                  searchInputRef={customerSearchInputRef}
+                  onFavoriteCountChange={setCustomerFavoriteCount}
                 />
               )}
 
@@ -6734,8 +6786,8 @@ export default function App() {
             </motion.div>
           </main>
 
-          {/* Customer Menu & Account Controls (Cleanly Tucked Down Below Content) */}
-          {effectiveRole === 'customer' && (
+          {/* Legacy dark Customer Menu replaced by CustomerAccountSheet when effectiveRole === 'customer' */}
+          {false && effectiveRole === 'customer' && (
             <section
               id="customer-bottom-menu"
               aria-label="Customer menu and settings"
@@ -6901,19 +6953,169 @@ export default function App() {
             </section>
           )}
 
-          {/* Direct App Download QR Code Section at End of App */}
-          <QRDownloadFooter
-            onOpenRoleSetup={() => {
-              setRolePromptReason('Select Your Account Role & Login ID');
-              setRoleModalOpen(true);
-            }}
-            onOpenPolicy={openPolicyModal}
-          />
+          {/* Direct App Download QR Code Section at End of App (hidden on Customer Home for clean mobile feed) */}
+          {!isCustomerHomeView && (
+            <QRDownloadFooter
+              onOpenRoleSetup={() => {
+                setRolePromptReason('Select Your Account Role & Login ID');
+                setRoleModalOpen(true);
+              }}
+              onOpenPolicy={openPolicyModal}
+            />
+          )}
 
-          {/* Clean Black & Gold Fixed Bottom Tab Navigation (Always visible at bottom for Customer; Mobile/Tablet for other roles) */}
+          {/* Customer Floating White Pill 5-Tab Navigation Bar + Account Slide-Up Sheet */}
+          {effectiveRole === 'customer' && (
+            <>
+              <CustomerBottomNav
+                activeTab={activeCustomerNavTab}
+                cartCount={customerCartCount}
+                onSelectHome={() => {
+                  setCustomerAccountOpen(false);
+                  setCustomerBusinessFilter('ALL');
+                  setCustomerShowFavorites(false);
+                  setCustomerNavFocus('home');
+                  setGlobalSearchQuery('');
+                  setCustomerResetSignal((n) => n + 1);
+                  if (activeTab !== 'order') setActiveTab('order');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onSelectGrocery={() => {
+                  setCustomerAccountOpen(false);
+                  setCustomerShowFavorites(false);
+                  setCustomerBusinessFilter('Grocery & Superstore');
+                  setCustomerNavFocus('grocery');
+                  if (activeTab !== 'order') setActiveTab('order');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onSelectSearch={() => {
+                  setCustomerAccountOpen(false);
+                  setCustomerNavFocus('search');
+                  if (activeTab !== 'order') setActiveTab('order');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  window.setTimeout(() => {
+                    customerSearchInputRef.current?.focus();
+                  }, 180);
+                }}
+                onSelectCart={() => {
+                  setCustomerAccountOpen(false);
+                  setCheckoutOpen(true);
+                }}
+                onSelectAccount={() => {
+                  setCustomerAccountOpen(true);
+                }}
+              />
+              <CustomerAccountSheet
+                open={customerAccountOpen}
+                onClose={() => setCustomerAccountOpen(false)}
+                customerName={customerProfileName}
+                customerCode={customerCode}
+                customerWalletBalancePkr={customerWalletBalancePkr}
+                selectedCityName={selectedCity.name}
+                loyaltyTier={loyaltyTier}
+                completedOrdersCount={completedOrdersCount}
+                favoritesCount={customerFavoriteCount}
+                activeOrdersCount={customerActiveOrdersCount}
+                language={language}
+                soundMuted={soundMuted}
+                notifications={notifications}
+                unreadCount={unreadCount}
+                notifPermission={notifPermission}
+                dismissedNotifBanner={dismissedNotifBanner}
+                isSignedIn={Boolean(user)}
+                isOwner={isOwner}
+                effectiveRole={effectiveRole}
+                roleLabel={ROLE_LABELS[effectiveRole]}
+                showWhatsAppOrder={appSettings.whatsappOrdersEnabled !== false}
+                onOpenWallet={() => setWalletModalOpen(true)}
+                onOpenTrack={() => setActiveTab('track')}
+                onOpenHistory={() => {
+                  if (activeTab !== 'order') setActiveTab('order');
+                  window.setTimeout(() => {
+                    document.getElementById('customer-order-history')?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    });
+                  }, 150);
+                }}
+                onOpenFavorites={() => {
+                  setCustomerShowFavorites(true);
+                  setCustomerBusinessFilter('ALL');
+                  if (activeTab !== 'order') setActiveTab('order');
+                  window.setTimeout(() => {
+                    document.getElementById('customer-stores-section')?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    });
+                  }, 150);
+                }}
+                onOpenWhatsAppOrder={() => setWhatsappOrderModalOpen(true)}
+                onToggleLanguage={() => setLanguage((l) => (l === 'en' ? 'ur' : 'en'))}
+                onToggleSound={() => setSoundMuted((m) => !m)}
+                onMarkNotificationsRead={() =>
+                  setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+                }
+                onTestSound={() => playOrderReceivedSound(false)}
+                onEnableBackgroundAlerts={handleEnableBackgroundAlerts}
+                onOpenRoleModal={() => {
+                  setRolePromptReason('Switch Account Role & Login ID');
+                  setRoleModalOpen(true);
+                }}
+                onSwitchOwnerRole={(role) =>
+                  handleSelectRole({ role, customerEmail: user?.email || undefined })
+                }
+                onOpenBusinessPortal={() => {
+                  if (!isOwner && appSettings.businessRegistrationEnabled === false) {
+                    pushNotification(
+                      'Business Registration Paused',
+                      'New business onboarding is currently paused by the administrator. Please contact support.',
+                      'status'
+                    );
+                    return;
+                  }
+                  setOpenBusinessRegisterForm(true);
+                  setSessionGrant({ role: 'business' });
+                  setActiveTab('restaurant');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onOpenSupport={() => setSupportOpen(true)}
+                onOpenPolicy={(tab) => openPolicyModal(tab)}
+                onSignIn={() => {
+                  void signInWithGoogle().catch((err: unknown) => {
+                    const msg = err instanceof Error ? err.message : '';
+                    if (
+                      !msg.includes('popup-closed-by-user') &&
+                      !msg.includes('cancelled-popup-request')
+                    ) {
+                      pushNotification(
+                        'Sign-In Cancelled',
+                        'Google sign-in popup was closed or blocked. Please allow popups and try again.',
+                        'status'
+                      );
+                    }
+                  });
+                }}
+                onSignOut={() => {
+                  void signOutUser().catch(() => {
+                    pushNotification(
+                      'Sign Out Notice',
+                      'Could not complete sign out. Please try again.',
+                      'status'
+                    );
+                  });
+                }}
+                onInstalledRolePrompt={() => {
+                  setRolePromptReason('Select Your Account Role');
+                  setRoleModalOpen(true);
+                }}
+              />
+            </>
+          )}
+
+          {/* Clean Black & Gold Fixed Bottom Tab Navigation (Partner / Staff / Admin Mobile & Tablet) */}
           <nav
             className={`${
-              effectiveRole === 'customer' ? '' : 'lg:hidden'
+              effectiveRole === 'customer' ? 'hidden' : 'lg:hidden'
             } fixed bottom-0 left-0 right-0 z-40 bg-[#0B0B10]/95 backdrop-blur-xl border-t border-amber-500/25 shadow-[0_-8px_25px_rgba(0,0,0,0.45)] pb-safe no-print`}
           >
             <div
